@@ -7,6 +7,17 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
+### Geändert & Hinzugefügt
+- **Native GTK3-Oberfläche an Vorschau angeglichen (`clockenstein_ng/`):**
+  - 3-Zonen-Topbar (Marke, Datumsnavigation mit KW & Ansichts-Umschalter `Monat | Woche | Tag | Agenda`, laufendes Fokus-Timer-Badge, `Schnelleingabe`, Theme-Auswahl mit GTK3-Vorrang).
+  - 264px-Seitenleiste mit `+ Neuer Termin`, vertikaler Navigation inkl. Live-Zählern, Mini-Kalender mit Kalenderwochen & Terminmarkierungen sowie farbigen Kalenderfiltern + Sync.
+  - Vollständige Kalenderansichten (`clockenstein_ng/calendar_views.py`): 6×7-Monatsraster mit KW & farbigen Termin-Chips, präzises 24-Stunden-Cairo-Zeitraster für Woche & Tag inkl. Konfliktwarnung und roter Jetzt-Linie, Tages-Seitenleiste mit Freie-Zeit-Finder sowie durchsuchbare 45-Tage-Agenda.
+  - Vollständige GTK3-Dialoge (`clockenstein_ng/dialogs.py`): Termin-Editor mit Live-Konflikt- & Nur-Lesen-Warnungen, Duplizieren/Löschen und deutschsprachiger Schnelleingabe (`Strg+K`).
+  - Erweiterte Arbeitsbereiche (`clockenstein_ng/workspaces.py`): Aufgaben mit Filtern & Ein-Klick-Zeitblockung, Mo–So-Wecker mit Test-Benachrichtigung, Pomodoro-Fokus-Timer mit Fortschrittsbalken, Weltzeituhr mit interaktivem Zeitversatz-Regler sowie Quellen-/ICS-/Arbeitszeiten-Verwaltung.
+- **Paketierung (`meson.build`, `debian/control`, `install.sh`):** Neue Module und `python3-gi-cairo` / `gir1.2-pango-1.0` als Abhängigkeiten ergänzt.
+
 ## [1.0.1] - 2026-12-21
 
 ### Behoben

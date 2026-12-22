@@ -13,10 +13,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:-user}"
 
 check_python_gtk3() {
-  if ! python3 -c "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk" >/dev/null 2>&1; then
-    echo "Fehlende Systempakete: python3-gi / gir1.2-gtk-3.0."
+  if ! python3 -c "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('PangoCairo', '1.0'); from gi.repository import Gtk, PangoCairo; import cairo" >/dev/null 2>&1; then
+    echo "Fehlende Systempakete: python3-gi / python3-gi-cairo / gir1.2-gtk-3.0."
     echo "Bitte installieren Sie diese zuerst mit:"
-    echo "  sudo apt update && sudo apt install -y python3 python3-gi gir1.2-gtk-3.0 libnotify-bin"
+    echo "  sudo apt update && sudo apt install -y python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin"
     exit 1
   fi
 }
@@ -24,7 +24,7 @@ check_python_gtk3() {
 if [ "${MODE}" = "--deb" ]; then
   echo "==> Baue natives Debian-Paket (.deb) fuer clockenstein-ng..."
   sudo apt-get update
-  sudo apt-get install -y debhelper dpkg-dev meson ninja-build python3 python3-gi gir1.2-gtk-3.0 libnotify-bin
+  sudo apt-get install -y debhelper dpkg-dev meson ninja-build python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin
   cd "${REPO_DIR}"
   dpkg-buildpackage -us -uc -b
   DEB_FILE="$(ls -t ../clockenstein-ng_*.deb | head -n 1)"

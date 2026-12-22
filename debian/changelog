@@ -1,3 +1,13 @@
+clockenstein-ng (1.1.0-1) unstable; urgency=medium
+
+  * Native GTK3-Oberflaeche vollstaendig an die Vorschau angeglichen:
+    3-Zonen-Topbar, 264px-Seitenleiste mit Mini-Kalender (KW) & Kalenderfiltern,
+    Monats-6x7-Raster, 24h-Cairo-Zeitraster fuer Woche/Tag, Freie-Zeit-Finder,
+    durchsuchbare Agenda, Schnelleingabe (Strg+K), Konfliktwarnungen, Aufgaben
+    mit Zeitblockung, Mo-So-Wecker, Fokus-Timer, Weltzeit-Regler und ICS.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 22:38:00 +0100
+
 clockenstein-ng (1.0.1-1) unstable; urgency=high
 
   * Behoben: GTK3-Fenster zeigte weder Inhalt noch Fensterschaltflaechen

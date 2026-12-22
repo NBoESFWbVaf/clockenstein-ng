@@ -1,769 +1,701 @@
-"""Native GTK3-Systemanwendung fuer clockenstein-ng (Linux Mint / XApp)."""
+"""Hauptfenster der nativen Linux-GTK3-Systemanwendung clockenstein-ng (Layout 1:1 zur Vorschau)."""
 
 from __future__ import annotations
 
+import calendar
 import sys
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gio", "2.0")
-gi.require_version("GLib", "2.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __app_id__, __app_name__, __version__
+from .calendar_views import CalendarViewsWidget
 from .daemon import send_desktop_notification
-from .ics import export_ics, import_ics
+from .dialogs import open_event_editor_dialog, open_quick_add_dialog
 from .storage import (
-    event_occurs_on_date,
-    find_next_free_slot,
+    GERMAN_MONTHS,
+    default_store,
+    format_german_date,
+    get_day_instances,
     load_store,
-    parse_dt,
     save_store,
+    start_of_week,
 )
-from .theme import apply_preferred_gtk3_theme
+from .theme import apply_preferred_gtk3_theme, install_app_css
+from .workspaces import ClocksPage, SourcesPage, TasksPage, WorldClockPage
+
+
+SECTION_TITLES = {
+    "calendar": "Kalender",
+    "tasks": "Aufgaben & Zeitblockung",
+    "clocks": "Wecker & Fokus-Timer",
+    "worldclock": "Weltzeituhr & Zeitzonen-Planer",
+    "sources": "Kalenderquellen & Synchronisation",
+}
 
 
 class ClockensteinWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application) -> None:
-        super().__init__(application=app, title=f"{__app_name__} v{__version__}")
-        self.set_default_size(1120, 720)
-        self.set_icon_name("x-office-calendar")
+        super().__init__(application=app, title=__app_name__)
+        # Native Fensterdekoration des Window Managers beibehalten (Minimieren/Maximieren/Schliessen)
+        self.set_default_size(1280, 780)
+        self.set_position(Gtk.WindowPosition.CENTER)
 
+        install_app_css()
         self.store: dict[str, Any] = load_store()
+        self.active_section: str = "calendar"
+        self.view_mode: str = "week"
         self.selected_date: date = date.today()
-        self.timer_seconds_left: int = 25 * 60
         self.timer_running: bool = False
-        self.timer_source_id: int | None = None
+        self.timer_left: int = 0
 
-        # GTK3-Theme-Vorrang direkt anwenden
-        apply_preferred_gtk3_theme(
-            mode=self.store["settings"].get("theme", "system"),
-            prefer_gtk3=self.store["settings"].get("prefer_gtk3_theme", True),
-        )
+        self._syncing_ui: bool = False
+        self._syncing_calendar: bool = False
 
-        # Haupt-Container: native Fensterleiste (WM-Schaltflaechen Minimieren/Maximieren/Schliessen)
-        # + obere Werkzeugleiste + Seiten-Stack
-        main_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.apply_theme()
 
-        self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(150)
+        # Hauptcontainer: 3-Zonen-Topbar oben + [264px Sidebar | Arbeitsbereich] darunter
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add(root)
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        toolbar.set_border_width(8)
-        toolbar.get_style_context().add_class("primary-toolbar")
+        self._build_topbar(root)
 
-        new_event_btn = Gtk.Button.new_with_label("Neuer Termin")
-        new_event_btn.get_style_context().add_class("suggested-action")
-        new_event_btn.connect("clicked", lambda *_: self.open_event_dialog())
-        toolbar.pack_start(new_event_btn, False, False, 0)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        root.pack_start(body, True, True, 0)
 
-        switcher = Gtk.StackSwitcher()
-        switcher.set_stack(self.stack)
-        switcher.set_halign(Gtk.Align.CENTER)
-        toolbar.pack_start(switcher, True, True, 0)
+        self._build_sidebar(body)
+        self._build_main_stack(body)
+
+        self.connect("key-press-event", self._on_key_press)
+        GLib.timeout_add_seconds(60, self._on_minute_tick)
+
+        self.refresh_all()
+        # GTK 3: explizites show_all(), sonst bleibt das Fenster leer
+        self.show_all()
+        self._update_topbar_mode()
+        self._update_timer_badge()
+
+    # ------------------------------------------------------------------
+    # TOPBAR (3 Zonen: Marke | Datumsnavigation & Ansichten | Aktionen)
+    # ------------------------------------------------------------------
+    def _build_topbar(self, parent: Gtk.Box) -> None:
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        bar.get_style_context().add_class("cn-topbar")
+
+        # Zone 1: Marke
+        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand_box.set_size_request(246, -1)
+        icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        brand_lbl = Gtk.Label(label=__app_name__)
+        brand_lbl.get_style_context().add_class("cn-brand")
+        brand_lbl.set_xalign(0.0)
+        brand_box.pack_start(icon, False, False, 0)
+        brand_box.pack_start(brand_lbl, False, False, 0)
+        bar.pack_start(brand_box, False, False, 0)
+
+        # Zone 2a: Kalender-Navigation + Ansichten (nur in section == 'calendar')
+        self.cal_controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+
+        today_btn = Gtk.Button.new_with_label("Heute")
+        today_btn.set_tooltip_text("Zu heute springen (Taste T)")
+        today_btn.connect("clicked", lambda *_: self.go_today())
+        self.cal_controls_box.pack_start(today_btn, False, False, 0)
+
+        nav_linked = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        nav_linked.get_style_context().add_class("linked")
+        prev_btn = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON)
+        prev_btn.set_tooltip_text("Vorheriger Zeitraum")
+        prev_btn.connect("clicked", lambda *_: self.step_period(-1))
+        next_btn = Gtk.Button.new_from_icon_name("go-next-symbolic", Gtk.IconSize.BUTTON)
+        next_btn.set_tooltip_text("Nächster Zeitraum")
+        next_btn.connect("clicked", lambda *_: self.step_period(1))
+        nav_linked.pack_start(prev_btn, False, False, 0)
+        nav_linked.pack_start(next_btn, False, False, 0)
+        self.cal_controls_box.pack_start(nav_linked, False, False, 0)
+
+        self.period_label = Gtk.Label()
+        self.period_label.set_xalign(0.0)
+        self.period_label.set_margin_start(4)
+        self.cal_controls_box.pack_start(self.period_label, True, True, 0)
+
+        view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        view_box.get_style_context().add_class("linked")
+        self.view_buttons: dict[str, Gtk.ToggleButton] = {}
+        for mode_id, mode_lbl, shortcut in [
+            ("month", "Monat", "M"),
+            ("week", "Woche", "W"),
+            ("day", "Tag", "D"),
+            ("agenda", "Agenda", "A"),
+        ]:
+            tb = Gtk.ToggleButton(label=mode_lbl)
+            tb.set_tooltip_text(f"{mode_lbl}-Ansicht (Taste {shortcut})")
+            tb.set_active(mode_id == self.view_mode)
+            tb.connect("toggled", self._on_view_button_toggled, mode_id)
+            self.view_buttons[mode_id] = tb
+            view_box.pack_start(tb, False, False, 0)
+        self.cal_controls_box.pack_end(view_box, False, False, 0)
+        bar.pack_start(self.cal_controls_box, True, True, 0)
+
+        # Zone 2b: Titel fuer Nicht-Kalender-Bereiche
+        self.section_header_lbl = Gtk.Label()
+        self.section_header_lbl.set_xalign(0.0)
+        self.section_header_lbl.get_style_context().add_class("cn-section-title")
+        bar.pack_start(self.section_header_lbl, True, True, 0)
+
+        # Zone 3: Timer-Badge, Schnelleingabe (Strg+K), Theme-Auswahl (GTK3-Vorrang)
+        right_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        self.timer_badge_btn = Gtk.Button.new_with_label("Timer 25:00")
+        self.timer_badge_btn.get_style_context().add_class("cn-primary-btn")
+        self.timer_badge_btn.get_style_context().add_class("cn-mono")
+        self.timer_badge_btn.set_tooltip_text("Laufenden Fokus-Timer öffnen")
+        self.timer_badge_btn.connect("clicked", lambda *_: self.switch_section("clocks"))
+        right_box.pack_start(self.timer_badge_btn, False, False, 0)
+
+        quick_btn = Gtk.Button.new_with_label("Schnelleingabe")
+        quick_btn.set_tooltip_text("Termin in natürlicher Sprache anlegen (Strg+K)")
+        quick_btn.connect("clicked", lambda *_: self.open_quick_add())
+        right_box.pack_start(quick_btn, False, False, 0)
 
         self.theme_combo = Gtk.ComboBoxText()
         self.theme_combo.append("system", "GTK3 / System")
         self.theme_combo.append("light", "Hell")
         self.theme_combo.append("dark", "Dunkel")
         self.theme_combo.set_active_id(self.store["settings"].get("theme", "system"))
-        self.theme_combo.connect("changed", self.on_theme_changed)
-        toolbar.pack_end(self.theme_combo, False, False, 0)
+        self.theme_combo.set_tooltip_text("Farbschema (GTK3-Systemtheme hat Vorrang)")
+        self.theme_combo.connect("changed", self._on_theme_combo_changed)
+        right_box.pack_start(self.theme_combo, False, False, 0)
 
-        main_vbox.pack_start(toolbar, False, False, 0)
-        main_vbox.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
-
-        # Seiten aufbauen
-        self.stack.add_titled(self._build_calendar_page(), "calendar", "Kalender")
-        self.stack.add_titled(self._build_tasks_page(), "tasks", "Aufgaben")
-        self.stack.add_titled(self._build_clocks_page(), "clocks", "Wecker & Timer")
-        self.stack.add_titled(self._build_worldclock_page(), "worldclock", "Weltzeit")
-        self.stack.add_titled(self._build_sources_page(), "sources", "Quellen & ICS")
-
-        main_vbox.pack_start(self.stack, True, True, 0)
-        self.add(main_vbox)
-        self.refresh_all()
-        self.show_all()
-
-        # Weltzeituhr alle 15 Sekunden aktualisieren
-        GLib.timeout_add_seconds(15, self._tick_world_clocks)
-
-    def persist(self) -> None:
-        save_store(self.store)
-
-    def on_theme_changed(self, combo: Gtk.ComboBoxText) -> None:
-        mode = combo.get_active_id() or "system"
-        self.store["settings"]["theme"] = mode
-        self.persist()
-        apply_preferred_gtk3_theme(
-            mode=mode,
-            prefer_gtk3=self.store["settings"].get("prefer_gtk3_theme", True),
-        )
+        bar.pack_end(right_box, False, False, 0)
+        parent.pack_start(bar, False, False, 0)
 
     # ------------------------------------------------------------------
-    # 1. KALENDER
+    # LINKE SEITENLEISTE (264px: + Neuer Termin, Navigation, Mini-Kalender, Filter)
     # ------------------------------------------------------------------
-    def _build_calendar_page(self) -> Gtk.Widget:
-        paned = Gtk.Paned.new(Gtk.Orientation.HORIZONTAL)
-        paned.set_position(320)
+    def _build_sidebar(self, parent: Gtk.Box) -> None:
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        sidebar.set_size_request(264, -1)
+        sidebar.get_style_context().add_class("cn-sidebar")
 
-        left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        left_box.set_border_width(14)
+        # Primaere Schaltflaeche "+ Neuer Termin"
+        cta_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        cta_wrap.set_border_width(12)
+        new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
+        new_ev_btn.get_style_context().add_class("cn-primary-btn")
+        new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
+        cta_wrap.pack_start(new_ev_btn, False, False, 0)
+        sidebar.pack_start(cta_wrap, False, False, 0)
 
-        self.gtk_calendar = Gtk.Calendar()
-        self.gtk_calendar.set_display_options(
+        # Scrollbarer Mittelteil der Sidebar
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+
+        # Vertikale Navigation
+        self.nav_list = Gtk.ListBox()
+        self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.nav_list.get_style_context().add_class("cn-sidebar-nav")
+        self.nav_rows: dict[str, Gtk.ListBoxRow] = {}
+        self.nav_badges: dict[str, Gtk.Label] = {}
+
+        nav_items = [
+            ("calendar", "Kalender", "x-office-calendar-symbolic"),
+            ("tasks", "Aufgaben", "emblem-ok-symbolic"),
+            ("clocks", "Wecker & Timer", "alarm-symbolic"),
+            ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
+            ("sources", "Kalenderquellen", "network-server-symbolic"),
+        ]
+        for sec_id, label, icon_name in nav_items:
+            row = Gtk.ListBoxRow()
+            row.section_id = sec_id  # type: ignore[attr-defined]
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            ic = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
+            lbl = Gtk.Label(label=label)
+            lbl.set_xalign(0.0)
+            badge = Gtk.Label(label="")
+            badge.get_style_context().add_class("dim-label")
+            badge.get_style_context().add_class("cn-mono")
+            hbox.pack_start(ic, False, False, 0)
+            hbox.pack_start(lbl, True, True, 0)
+            hbox.pack_end(badge, False, False, 0)
+            row.add(hbox)
+            self.nav_rows[sec_id] = row
+            self.nav_badges[sec_id] = badge
+            self.nav_list.add(row)
+
+        self.nav_list.select_row(self.nav_rows["calendar"])
+        self.nav_list.connect("row-selected", self._on_nav_row_selected)
+        scroll_inner.pack_start(self.nav_list, False, False, 0)
+
+        scroll_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        # Mini-Kalender mit KW
+        cal_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        cal_wrap.set_margin_start(10)
+        cal_wrap.set_margin_end(10)
+        self.mini_calendar = Gtk.Calendar()
+        self.mini_calendar.set_display_options(
             Gtk.CalendarDisplayOptions.SHOW_HEADING
             | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
             | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
         )
-        self.gtk_calendar.connect("day-selected", self.on_calendar_day_selected)
-        left_box.pack_start(self.gtk_calendar, False, False, 0)
+        self.mini_calendar.connect("day-selected", self._on_mini_calendar_day_selected)
+        self.mini_calendar.connect("month-changed", lambda *_: self._refresh_mini_calendar_marks())
+        cal_wrap.pack_start(self.mini_calendar, False, False, 0)
+        scroll_inner.pack_start(cal_wrap, False, False, 0)
 
-        today_btn = Gtk.Button.new_with_label("Heute auswählen")
-        today_btn.connect("clicked", self.on_jump_today)
-        left_box.pack_start(today_btn, False, False, 0)
+        scroll_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
 
-        cal_header = Gtk.Label(label="<b>Kalenderfilter</b>")
-        cal_header.set_use_markup(True)
-        cal_header.set_xalign(0.0)
-        left_box.pack_start(cal_header, False, False, 4)
+        # Kalender-Filter-Liste
+        cal_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cal_sec.set_margin_start(12)
+        cal_sec.set_margin_end(12)
+        cal_sec.set_margin_bottom(12)
 
-        self.source_filter_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        left_box.pack_start(self.source_filter_box, False, False, 0)
+        cal_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ch_lbl = Gtk.Label()
+        ch_lbl.set_markup("<small><b>KALENDER</b></small>")
+        ch_lbl.set_xalign(0.0)
+        ch_lbl.get_style_context().add_class("dim-label")
+        sync_btn = Gtk.Button.new_with_label("Sync")
+        sync_btn.set_relief(Gtk.ReliefStyle.NONE)
+        sync_btn.set_tooltip_text("Kalenderquellen synchronisieren")
+        sync_btn.connect("clicked", self._on_sync_calendars)
+        cal_hdr.pack_start(ch_lbl, True, True, 0)
+        cal_hdr.pack_end(sync_btn, False, False, 0)
+        cal_sec.pack_start(cal_hdr, False, False, 0)
 
-        paned.pack1(left_box, False, False)
+        self.calendar_filter_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        cal_sec.pack_start(self.calendar_filter_box, False, False, 0)
+        scroll_inner.pack_start(cal_sec, False, False, 0)
 
-        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        right_box.set_border_width(14)
+        scrolled.add(scroll_inner)
+        sidebar.pack_start(scrolled, True, True, 0)
 
-        self.day_heading_label = Gtk.Label()
-        self.day_heading_label.set_xalign(0.0)
-        right_box.pack_start(self.day_heading_label, False, False, 0)
+        # Ruhige Fusszeile
+        sidebar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        footer = Gtk.Label(label=f"Lokal gespeichert · v{__version__}")
+        footer.set_xalign(0.0)
+        footer.set_margin_start(12)
+        footer.set_margin_end(12)
+        footer.set_margin_top(8)
+        footer.set_margin_bottom(8)
+        footer.get_style_context().add_class("dim-label")
+        sidebar.pack_start(footer, False, False, 0)
 
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        self.day_events_list = Gtk.ListBox()
-        self.day_events_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        scrolled.add(self.day_events_list)
-        right_box.pack_start(scrolled, True, True, 0)
+        parent.pack_start(sidebar, False, False, 0)
 
-        paned.pack2(right_box, True, False)
-        return paned
+    # ------------------------------------------------------------------
+    # RECHTER ARBEITSBEREICH (Gtk.Stack mit allen 5 Ansichten)
+    # ------------------------------------------------------------------
+    def _build_main_stack(self, parent: Gtk.Box) -> None:
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
 
-    def on_calendar_day_selected(self, cal: Gtk.Calendar) -> None:
-        year, month0, day = cal.get_date()
-        self.selected_date = date(year, month0 + 1, day)
-        self.refresh_day_events()
-
-    def on_jump_today(self, *_args: Any) -> None:
-        today = date.today()
-        self.selected_date = today
-        self.gtk_calendar.select_month(today.month - 1, today.year)
-        self.gtk_calendar.select_day(today.day)
-        self.refresh_day_events()
-
-    def refresh_source_filters(self) -> None:
-        for child in self.source_filter_box.get_children():
-            self.source_filter_box.remove(child)
-
-        for src in self.store["sources"]:
-            status = " (Nur-Lesen)" if (src.get("read_only") or src.get("sync_status") == "offline_readonly") else ""
-            cb = Gtk.CheckButton.new_with_label(f"{src['name']}{status}")
-            cb.set_active(bool(src.get("visible", True)))
-            cb.connect("toggled", self._on_toggle_source_vis, src["id"])
-            self.source_filter_box.pack_start(cb, False, False, 0)
-
-        self.source_filter_box.show_all()
-
-    def _on_toggle_source_vis(self, btn: Gtk.CheckButton, source_id: str) -> None:
-        for src in self.store["sources"]:
-            if src["id"] == source_id:
-                src["visible"] = btn.get_active()
-        self.persist()
-        self.refresh_day_events()
-
-    def refresh_day_events(self) -> None:
-        self.day_heading_label.set_markup(
-            f"<big><b>Termine am {self.selected_date.strftime('%d.%m.%Y')} (KW {self.selected_date.isocalendar().week})</b></big>"
+        self.calendar_views = CalendarViewsWidget(
+            store=self.store,
+            on_select_date=self.set_selected_date,
+            on_change_view=self.set_view_mode,
+            on_click_event=self.open_event_by_id,
+            on_create_slot=lambda s, e: self.open_event_editor(None, (s, e)),
+        )
+        self.tasks_page = TasksPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+        )
+        self.clocks_page = ClocksPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_timer_state_changed=self._on_timer_state_changed,
+        )
+        self.world_clock_page = WorldClockPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_schedule_meeting=self._on_schedule_world_meeting,
+        )
+        self.sources_page = SourcesPage(
+            parent_win=self,
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_theme_setting_changed=self._on_theme_setting_changed,
+            on_reset_demo=self._on_reset_demo_data,
         )
 
-        for row in self.day_events_list.get_children():
-            self.day_events_list.remove(row)
+        self.stack.add_named(self.calendar_views, "calendar")
+        self.stack.add_named(self.tasks_page, "tasks")
+        self.stack.add_named(self.clocks_page, "clocks")
+        self.stack.add_named(self.world_clock_page, "worldclock")
+        self.stack.add_named(self.sources_page, "sources")
 
-        visible_ids = {s["id"] for s in self.store["sources"] if s.get("visible", True)}
-        source_map = {s["id"]: s for s in self.store["sources"]}
+        parent.pack_start(self.stack, True, True, 0)
 
-        day_items: list[tuple[datetime, datetime, dict[str, Any]]] = []
-        for ev in self.store["events"]:
-            if ev.get("calendar_id") not in visible_ids:
-                continue
-            occ = event_occurs_on_date(ev, self.selected_date)
-            if occ:
-                day_items.append((occ[0], occ[1], ev))
+    # ------------------------------------------------------------------
+    # THEME, NAVIGATION & AKTUALISIERUNG
+    # ------------------------------------------------------------------
+    def apply_theme(self) -> None:
+        mode = self.store["settings"].get("theme", "system")
+        prefer_gtk3 = bool(self.store["settings"].get("prefer_gtk3_theme", True))
+        apply_preferred_gtk3_theme(mode=mode, prefer_gtk3=prefer_gtk3)
 
-        day_items.sort(key=lambda item: item[0])
-
-        if not day_items:
-            empty = Gtk.Label(label="Keine Termine für diesen Tag.")
-            empty.set_margin_top(24)
-            self.day_events_list.add(empty)
-        else:
-            for start_dt, end_dt, ev in day_items:
-                src = source_map.get(ev["calendar_id"], {})
-                locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
-                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                row_box.set_border_width(10)
-
-                time_text = "Ganztägig" if ev.get("all_day") else f"{start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')}"
-                time_lbl = Gtk.Label(label=f"<tt>{time_text}</tt>")
-                time_lbl.set_use_markup(True)
-                time_lbl.set_width_chars(13)
-                time_lbl.set_xalign(0.0)
-                row_box.pack_start(time_lbl, False, False, 0)
-
-                info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                title_lbl = Gtk.Label()
-                title_lbl.set_markup(f"<b>{GLib.markup_escape_text(ev['title'])}</b>")
-                title_lbl.set_xalign(0.0)
-                info_box.pack_start(title_lbl, False, False, 0)
-
-                meta_parts = [src.get("name", "Kalender")]
-                if ev.get("location"):
-                    meta_parts.append(ev["location"])
-                if ev.get("recurrence", "none") != "none":
-                    meta_parts.append(f"Serie: {ev['recurrence']}")
-                if locked:
-                    meta_parts.append("Nur-Lesen")
-                meta_lbl = Gtk.Label(label=" · ".join(meta_parts))
-                meta_lbl.set_xalign(0.0)
-                meta_lbl.get_style_context().add_class("dim-label")
-                info_box.pack_start(meta_lbl, False, False, 0)
-                row_box.pack_start(info_box, True, True, 0)
-
-                if not locked:
-                    del_btn = Gtk.Button.new_with_label("Löschen")
-                    del_btn.connect("clicked", self._on_delete_event, ev["id"])
-                    row_box.pack_end(del_btn, False, False, 0)
-
-                self.day_events_list.add(row_box)
-
-        self.day_events_list.show_all()
-
-    def _on_delete_event(self, _btn: Gtk.Button, event_id: str) -> None:
-        self.store["events"] = [e for e in self.store["events"] if e["id"] != event_id]
-        self.persist()
-        self.refresh_day_events()
-
-    def open_event_dialog(self) -> None:
-        writable = [
-            s for s in self.store["sources"]
-            if not s.get("read_only") and s.get("sync_status") != "offline_readonly"
-        ]
-        if not writable:
+    def _on_theme_combo_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._syncing_ui:
             return
+        mode = combo.get_active_id() or "system"
+        self.store["settings"]["theme"] = mode
+        save_store(self.store)
+        self.apply_theme()
+        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
 
-        dialog = Gtk.Dialog(
-            title="Neuer Termin",
-            transient_for=self,
-            flags=Gtk.DialogFlags.MODAL,
-        )
-        dialog.add_buttons(
-            "Abbrechen", Gtk.ResponseType.CANCEL,
-            "Speichern", Gtk.ResponseType.OK,
-        )
-        dialog.set_default_size(440, 320)
-
-        grid = Gtk.Grid(column_spacing=10, row_spacing=10)
-        grid.set_border_width(14)
-
-        title_entry = Gtk.Entry(placeholder_text="Titel des Termins")
-        cal_combo = Gtk.ComboBoxText()
-        for src in writable:
-            cal_combo.append(src["id"], src["name"])
-        cal_combo.set_active(0)
-
-        date_entry = Gtk.Entry(text=self.selected_date.isoformat())
-        start_entry = Gtk.Entry(text="10:00")
-        end_entry = Gtk.Entry(text="11:00")
-        loc_entry = Gtk.Entry(placeholder_text="Ort (optional)")
-
-        rec_combo = Gtk.ComboBoxText()
-        for key, label in [
-            ("none", "Einmalig"),
-            ("daily", "Täglich"),
-            ("weekdays", "Werktags (Mo–Fr)"),
-            ("weekly", "Wöchentlich"),
-            ("monthly", "Monatlich"),
-            ("yearly", "Jährlich"),
-        ]:
-            rec_combo.append(key, label)
-        rec_combo.set_active_id("none")
-
-        rows = [
-            ("Titel:", title_entry),
-            ("Kalender:", cal_combo),
-            ("Datum (JJJJ-MM-TT):", date_entry),
-            ("Beginn (HH:MM):", start_entry),
-            ("Ende (HH:MM):", end_entry),
-            ("Wiederholung:", rec_combo),
-            ("Ort:", loc_entry),
-        ]
-        for idx, (label_text, widget) in enumerate(rows):
-            lbl = Gtk.Label(label=label_text)
-            lbl.set_xalign(0.0)
-            grid.attach(lbl, 0, idx, 1, 1)
-            widget.set_hexpand(True)
-            grid.attach(widget, 1, idx, 1, 1)
-
-        dialog.get_content_area().add(grid)
-        dialog.show_all()
-
-        if dialog.run() == Gtk.ResponseType.OK:
-            title = title_entry.get_text().strip()
-            if title:
-                day_str = date_entry.get_text().strip() or self.selected_date.isoformat()
-                s_str = f"{day_str}T{start_entry.get_text().strip() or '10:00'}"
-                e_str = f"{day_str}T{end_entry.get_text().strip() or '11:00'}"
-                self.store["events"].append(
-                    {
-                        "id": f"ev_{uuid.uuid4().hex[:8]}",
-                        "calendar_id": cal_combo.get_active_id() or writable[0]["id"],
-                        "title": title,
-                        "location": loc_entry.get_text().strip(),
-                        "description": "",
-                        "start": s_str,
-                        "end": e_str,
-                        "all_day": False,
-                        "reminder_minutes": 15,
-                        "recurrence": rec_combo.get_active_id() or "none",
-                    }
-                )
-                self.persist()
-                self.refresh_day_events()
-        dialog.destroy()
-
-    # ------------------------------------------------------------------
-    # 2. AUFGABEN & ZEITBLOCKUNG
-    # ------------------------------------------------------------------
-    def _build_tasks_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_border_width(16)
-
-        form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.task_entry = Gtk.Entry(placeholder_text="Neue Aufgabe hinzufügen…")
-        self.task_entry.set_hexpand(True)
-        self.task_entry.connect("activate", self.on_add_task)
-        self.task_duration_spin = Gtk.SpinButton.new_with_range(15, 240, 15)
-        self.task_duration_spin.set_value(45)
-        add_btn = Gtk.Button.new_with_label("Hinzufügen")
-        add_btn.connect("clicked", self.on_add_task)
-        form.pack_start(self.task_entry, True, True, 0)
-        form.pack_start(Gtk.Label(label="Min.:"), False, False, 0)
-        form.pack_start(self.task_duration_spin, False, False, 0)
-        form.pack_start(add_btn, False, False, 0)
-        box.pack_start(form, False, False, 0)
-
-        scrolled = Gtk.ScrolledWindow()
-        self.tasks_list = Gtk.ListBox()
-        self.tasks_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        scrolled.add(self.tasks_list)
-        box.pack_start(scrolled, True, True, 0)
-        return box
-
-    def on_add_task(self, *_args: Any) -> None:
-        title = self.task_entry.get_text().strip()
-        if not title:
-            return
-        self.store["tasks"].insert(
-            0,
-            {
-                "id": f"task_{uuid.uuid4().hex[:8]}",
-                "title": title,
-                "priority": "medium",
-                "duration_minutes": int(self.task_duration_spin.get_value()),
-                "due_date": date.today().isoformat(),
-                "calendar_id": self.store["sources"][0]["id"],
-                "completed": False,
-            },
-        )
-        self.task_entry.set_text("")
-        self.persist()
-        self.refresh_tasks()
-
-    def refresh_tasks(self) -> None:
-        for row in self.tasks_list.get_children():
-            self.tasks_list.remove(row)
-
-        for task in self.store["tasks"]:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            row.set_border_width(8)
-
-            cb = Gtk.CheckButton.new_with_label(
-                f"{task['title']} ({task.get('duration_minutes', 30)} Min.)"
-            )
-            cb.set_active(bool(task.get("completed")))
-            cb.connect("toggled", self._on_toggle_task, task["id"])
-            row.pack_start(cb, True, True, 0)
-
-            if not task.get("completed"):
-                tb_btn = Gtk.Button.new_with_label("Zeitblock planen")
-                tb_btn.connect("clicked", self._on_timebox_task, task["id"])
-                row.pack_start(tb_btn, False, False, 0)
-
-            del_btn = Gtk.Button.new_with_label("Löschen")
-            del_btn.connect("clicked", self._on_delete_task, task["id"])
-            row.pack_end(del_btn, False, False, 0)
-
-            self.tasks_list.add(row)
-        self.tasks_list.show_all()
-
-    def _on_toggle_task(self, btn: Gtk.CheckButton, task_id: str) -> None:
-        for t in self.store["tasks"]:
-            if t["id"] == task_id:
-                t["completed"] = btn.get_active()
-        self.persist()
-        self.refresh_tasks()
-
-    def _on_delete_task(self, _btn: Gtk.Button, task_id: str) -> None:
-        self.store["tasks"] = [t for t in self.store["tasks"] if t["id"] != task_id]
-        self.persist()
-        self.refresh_tasks()
-
-    def _on_timebox_task(self, _btn: Gtk.Button, task_id: str) -> None:
-        task = next((t for t in self.store["tasks"] if t["id"] == task_id), None)
-        if not task:
-            return
-        start_dt, end_dt = find_next_free_slot(self.store, int(task.get("duration_minutes", 45)))
-        self.store["events"].append(
-            {
-                "id": f"ev_tb_{uuid.uuid4().hex[:8]}",
-                "calendar_id": task.get("calendar_id", self.store["sources"][0]["id"]),
-                "title": f"Zeitblock: {task['title']}",
-                "location": "",
-                "description": "",
-                "start": start_dt.strftime("%Y-%m-%dT%H:%M"),
-                "end": end_dt.strftime("%Y-%m-%dT%H:%M"),
-                "all_day": False,
-                "reminder_minutes": 10,
-                "recurrence": "none",
-            }
-        )
-        self.persist()
-        self.refresh_day_events()
-        send_desktop_notification(
-            "Zeitblock eingeplant",
-            f"{task['title']} am {start_dt.strftime('%d.%m. %H:%M')}–{end_dt.strftime('%H:%M')}",
-        )
-
-    # ------------------------------------------------------------------
-    # 3. WECKER & FOKUS-TIMER
-    # ------------------------------------------------------------------
-    def _build_clocks_page(self) -> Gtk.Widget:
-        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        outer.set_border_width(16)
-
-        # Links: Wecker
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        left.set_hexpand(True)
-        lbl = Gtk.Label()
-        lbl.set_markup("<b>Wiederkehrende Wecker</b>")
-        lbl.set_xalign(0.0)
-        left.pack_start(lbl, False, False, 0)
-
-        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.alarm_time_entry = Gtk.Entry(text="07:30")
-        self.alarm_time_entry.set_width_chars(6)
-        self.alarm_label_entry = Gtk.Entry(placeholder_text="Beschriftung")
-        self.alarm_label_entry.set_hexpand(True)
-        self.alarm_label_entry.connect("activate", self.on_add_alarm)
-        add_alarm_btn = Gtk.Button.new_with_label("Hinzufügen")
-        add_alarm_btn.connect("clicked", self.on_add_alarm)
-        add_box.pack_start(self.alarm_time_entry, False, False, 0)
-        add_box.pack_start(self.alarm_label_entry, True, True, 0)
-        add_box.pack_start(add_alarm_btn, False, False, 0)
-        left.pack_start(add_box, False, False, 0)
-
-        self.alarms_list = Gtk.ListBox()
-        self.alarms_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        left.pack_start(self.alarms_list, True, True, 0)
-        outer.pack_start(left, True, True, 0)
-
-        # Rechts: Fokus-Timer
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        right.set_size_request(300, -1)
-        t_head = Gtk.Label()
-        t_head.set_markup("<b>Fokus- &amp; Pomodoro-Timer</b>")
-        t_head.set_xalign(0.0)
-        right.pack_start(t_head, False, False, 0)
-
-        self.timer_display = Gtk.Label()
-        self.timer_display.set_markup("<span size='32000' font_family='monospace'>25:00</span>")
-        right.pack_start(self.timer_display, False, False, 12)
-
-        ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.timer_toggle_btn = Gtk.Button.new_with_label("Starten")
-        self.timer_toggle_btn.connect("clicked", self.on_toggle_timer)
-        reset_btn = Gtk.Button.new_with_label("Zurücksetzen")
-        reset_btn.connect("clicked", self.on_reset_timer)
-        ctrl.pack_start(self.timer_toggle_btn, True, True, 0)
-        ctrl.pack_start(reset_btn, True, True, 0)
-        right.pack_start(ctrl, False, False, 0)
-
-        presets = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for mins in (5, 15, 25, 50):
-            p_btn = Gtk.Button.new_with_label(f"{mins} Min.")
-            p_btn.connect("clicked", self._set_timer_minutes, mins)
-            presets.pack_start(p_btn, True, True, 0)
-        right.pack_start(presets, False, False, 0)
-
-        outer.pack_start(right, False, False, 0)
-        return outer
-
-    def on_add_alarm(self, *_args: Any) -> None:
-        t_val = self.alarm_time_entry.get_text().strip() or "07:30"
-        lbl = self.alarm_label_entry.get_text().strip() or "Wecker"
-        self.store["alarms"].append(
-            {
-                "id": f"alarm_{uuid.uuid4().hex[:8]}",
-                "label": lbl,
-                "time": t_val,
-                "days": [1, 2, 3, 4, 5],
-                "enabled": True,
-                "snooze_minutes": 10,
-            }
-        )
-        self.alarm_label_entry.set_text("")
-        self.persist()
-        self.refresh_alarms()
-
-    def refresh_alarms(self) -> None:
-        for row in self.alarms_list.get_children():
-            self.alarms_list.remove(row)
-        for alarm in self.store["alarms"]:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.set_border_width(8)
-            lbl = Gtk.Label()
-            lbl.set_markup(f"<tt><b>{alarm['time']}</b></tt>  {GLib.markup_escape_text(alarm['label'])}")
-            lbl.set_xalign(0.0)
-            row.pack_start(lbl, True, True, 0)
-
-            sw = Gtk.Switch()
-            sw.set_active(bool(alarm.get("enabled")))
-            sw.connect("notify::active", self._on_toggle_alarm, alarm["id"])
-            row.pack_start(sw, False, False, 0)
-
-            del_btn = Gtk.Button.new_with_label("Löschen")
-            del_btn.connect("clicked", self._on_delete_alarm, alarm["id"])
-            row.pack_end(del_btn, False, False, 0)
-            self.alarms_list.add(row)
-        self.alarms_list.show_all()
-
-    def _on_toggle_alarm(self, sw: Gtk.Switch, _pspec: Any, alarm_id: str) -> None:
-        for a in self.store["alarms"]:
-            if a["id"] == alarm_id:
-                a["enabled"] = sw.get_active()
-        self.persist()
-
-    def _on_delete_alarm(self, _btn: Gtk.Button, alarm_id: str) -> None:
-        self.store["alarms"] = [a for a in self.store["alarms"] if a["id"] != alarm_id]
-        self.persist()
-        self.refresh_alarms()
-
-    def _update_timer_label(self) -> None:
-        mins, secs = divmod(self.timer_seconds_left, 60)
-        self.timer_display.set_markup(
-            f"<span size='32000' font_family='monospace'>{mins:02d}:{secs:02d}</span>"
-        )
-
-    def _set_timer_minutes(self, _btn: Gtk.Button, mins: int) -> None:
-        self.timer_running = False
-        self.timer_toggle_btn.set_label("Starten")
-        self.timer_seconds_left = mins * 60
-        self._update_timer_label()
-
-    def on_toggle_timer(self, *_args: Any) -> None:
-        self.timer_running = not self.timer_running
-        self.timer_toggle_btn.set_label("Pausieren" if self.timer_running else "Starten")
-        if self.timer_running and self.timer_source_id is None:
-            self.timer_source_id = GLib.timeout_add_seconds(1, self._tick_timer)
-
-    def on_reset_timer(self, *_args: Any) -> None:
-        self.timer_running = False
-        self.timer_toggle_btn.set_label("Starten")
-        self.timer_seconds_left = 25 * 60
-        self._update_timer_label()
-
-    def _tick_timer(self) -> bool:
-        if not self.timer_running:
-            self.timer_source_id = None
-            return False
-        if self.timer_seconds_left <= 1:
-            self.timer_seconds_left = 0
-            self.timer_running = False
-            self.timer_source_id = None
-            self.timer_toggle_btn.set_label("Starten")
-            self._update_timer_label()
-            send_desktop_notification("Fokus-Timer abgelaufen", "Ihre Fokusphase ist beendet.")
-            return False
-        self.timer_seconds_left -= 1
-        self._update_timer_label()
-        return True
-
-    # ------------------------------------------------------------------
-    # 4. WELTZEITUHR
-    # ------------------------------------------------------------------
-    def _build_worldclock_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_border_width(16)
-        self.worldclock_list = Gtk.ListBox()
-        self.worldclock_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        box.pack_start(self.worldclock_list, True, True, 0)
-        return box
-
-    def _tick_world_clocks(self) -> bool:
-        self.refresh_world_clocks()
-        return True
-
-    def refresh_world_clocks(self) -> None:
-        for row in self.worldclock_list.get_children():
-            self.worldclock_list.remove(row)
-        now_utc = datetime.now(ZoneInfo("UTC"))
-        for entry in self.store.get("world_clocks", []):
-            tz = ZoneInfo(entry["time_zone"])
-            local_dt = now_utc.astimezone(tz)
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.set_border_width(10)
-            name_lbl = Gtk.Label()
-            name_lbl.set_markup(
-                f"<b>{GLib.markup_escape_text(entry['city'])}</b>  <small>{entry['time_zone']}</small>"
-            )
-            name_lbl.set_xalign(0.0)
-            row.pack_start(name_lbl, True, True, 0)
-            time_lbl = Gtk.Label()
-            time_lbl.set_markup(
-                f"<span size='16000' font_family='monospace'><b>{local_dt.strftime('%H:%M')}</b></span>  {local_dt.strftime('%d.%m.')}"
-            )
-            row.pack_end(time_lbl, False, False, 0)
-            self.worldclock_list.add(row)
-        self.worldclock_list.show_all()
-
-    # ------------------------------------------------------------------
-    # 5. KALENDERQUELLEN & ICS
-    # ------------------------------------------------------------------
-    def _build_sources_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_border_width(16)
-
-        ics_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        exp_btn = Gtk.Button.new_with_label("Als .ics exportieren")
-        exp_btn.connect("clicked", self.on_export_ics)
-        imp_btn = Gtk.Button.new_with_label(".ics importieren")
-        imp_btn.connect("clicked", self.on_import_ics)
-        ics_bar.pack_start(exp_btn, False, False, 0)
-        ics_bar.pack_start(imp_btn, False, False, 0)
-        box.pack_start(ics_bar, False, False, 0)
-
-        self.sources_list = Gtk.ListBox()
-        self.sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        box.pack_start(self.sources_list, True, True, 0)
-        return box
-
-    def refresh_sources_page(self) -> None:
-        for row in self.sources_list.get_children():
-            self.sources_list.remove(row)
-        for src in self.store["sources"]:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.set_border_width(10)
-            status = src.get("sync_status", "local")
-            lbl = Gtk.Label()
-            lbl.set_markup(
-                f"<b>{GLib.markup_escape_text(src['name'])}</b>  ({src.get('provider', 'local')} · Status: {status})"
-            )
-            lbl.set_xalign(0.0)
-            row.pack_start(lbl, True, True, 0)
-
-            if src.get("provider") != "local":
-                toggle_btn = Gtk.Button.new_with_label(
-                    "Wieder verbinden" if status == "offline_readonly" else "Offline-Cache testen"
-                )
-                toggle_btn.connect("clicked", self._on_toggle_offline_source, src["id"])
-                row.pack_end(toggle_btn, False, False, 0)
-
-            self.sources_list.add(row)
-        self.sources_list.show_all()
-
-    def _on_toggle_offline_source(self, _btn: Gtk.Button, source_id: str) -> None:
-        for src in self.store["sources"]:
-            if src["id"] == source_id:
-                src["sync_status"] = (
-                    "synced" if src.get("sync_status") == "offline_readonly" else "offline_readonly"
-                )
-        self.persist()
+    def _on_theme_setting_changed(self) -> None:
+        save_store(self.store)
+        self.apply_theme()
         self.refresh_all()
 
-    def on_export_ics(self, *_args: Any) -> None:
-        dialog = Gtk.FileChooserDialog(
-            title="Kalender als .ics exportieren",
-            parent=self,
-            action=Gtk.FileChooserAction.SAVE,
-        )
-        dialog.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Speichern", Gtk.ResponseType.OK)
-        dialog.set_current_name("clockenstein-ng.ics")
-        if dialog.run() == Gtk.ResponseType.OK:
-            filename = dialog.get_filename()
-            if filename:
-                with open(filename, "w", encoding="utf-8") as fh:
-                    fh.write(export_ics(self.store["events"]))
-        dialog.destroy()
+    def _on_nav_row_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+        if row is None or self._syncing_ui:
+            return
+        sec_id = getattr(row, "section_id", "calendar")
+        self.switch_section(sec_id)
 
-    def on_import_ics(self, *_args: Any) -> None:
-        dialog = Gtk.FileChooserDialog(
-            title=".ics-Datei importieren",
-            parent=self,
-            action=Gtk.FileChooserAction.OPEN,
+    def switch_section(self, section_id: str) -> None:
+        self.active_section = section_id
+        self.stack.set_visible_child_name(section_id)
+
+        self._syncing_ui = True
+        try:
+            if section_id in self.nav_rows:
+                self.nav_list.select_row(self.nav_rows[section_id])
+        finally:
+            self._syncing_ui = False
+
+        self._update_topbar_mode()
+        self._update_timer_badge()
+
+    def _update_topbar_mode(self) -> None:
+        is_cal = self.active_section == "calendar"
+        self.cal_controls_box.set_visible(is_cal)
+        self.section_header_lbl.set_visible(not is_cal)
+        if not is_cal:
+            self.section_header_lbl.set_text(SECTION_TITLES.get(self.active_section, __app_name__))
+        else:
+            self._update_period_heading()
+
+    def _update_period_heading(self) -> None:
+        d = self.selected_date
+        if self.view_mode == "month":
+            txt = f"{GERMAN_MONTHS[d.month - 1]} {d.year}"
+        elif self.view_mode == "week":
+            ws = start_of_week(d)
+            we = ws + timedelta(days=6)
+            kw = ws.isocalendar().week
+            if ws.month == we.month:
+                txt = f"{ws.day}. – {we.day}. {GERMAN_MONTHS[we.month - 1]} {we.year} · KW {kw}"
+            else:
+                txt = (
+                    f"{ws.day}. {GERMAN_MONTHS[ws.month - 1][:3]}. – "
+                    f"{we.day}. {GERMAN_MONTHS[we.month - 1][:3]}. {we.year} · KW {kw}"
+                )
+        elif self.view_mode == "day":
+            txt = f"{format_german_date(d)} · KW {d.isocalendar().week}"
+        else:
+            txt = f"Agenda · {GERMAN_MONTHS[d.month - 1]} {d.year}"
+        self.period_label.set_markup(f"<b>{GLib.markup_escape_text(txt)}</b>")
+
+    def _on_view_button_toggled(self, btn: Gtk.ToggleButton, mode_id: str) -> None:
+        if self._syncing_ui:
+            return
+        if not btn.get_active():
+            if mode_id == self.view_mode:
+                self._syncing_ui = True
+                btn.set_active(True)
+                self._syncing_ui = False
+            return
+        self.set_view_mode(mode_id)
+
+    def set_view_mode(self, mode_id: str) -> None:
+        self.view_mode = mode_id
+        self._syncing_ui = True
+        try:
+            for k, tb in self.view_buttons.items():
+                tb.set_active(k == mode_id)
+        finally:
+            self._syncing_ui = False
+        self._update_period_heading()
+        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+
+    def set_selected_date(self, new_date: date) -> None:
+        self.selected_date = new_date
+        self._sync_mini_calendar_date()
+        self._update_period_heading()
+        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+
+    def go_today(self) -> None:
+        self.set_selected_date(date.today())
+
+    def step_period(self, direction: int) -> None:
+        d = self.selected_date
+        if self.view_mode == "month":
+            month = d.month + direction
+            year = d.year
+            if month < 1:
+                month = 12
+                year -= 1
+            elif month > 12:
+                month = 1
+                year += 1
+            last_day = calendar.monthrange(year, month)[1]
+            self.set_selected_date(date(year, month, min(d.day, last_day)))
+        elif self.view_mode == "week":
+            self.set_selected_date(d + timedelta(days=7 * direction))
+        elif self.view_mode == "day":
+            self.set_selected_date(d + timedelta(days=direction))
+        else:
+            self.set_selected_date(d + timedelta(days=14 * direction))
+
+    def _sync_mini_calendar_date(self) -> None:
+        self._syncing_calendar = True
+        try:
+            self.mini_calendar.select_month(self.selected_date.month - 1, self.selected_date.year)
+            self.mini_calendar.select_day(self.selected_date.day)
+        finally:
+            self._syncing_calendar = False
+        self._refresh_mini_calendar_marks()
+
+    def _refresh_mini_calendar_marks(self) -> None:
+        year, month_zero, _day = self.mini_calendar.get_date()
+        month = month_zero + 1
+        self.mini_calendar.clear_marks()
+        days_in_month = calendar.monthrange(year, month)[1]
+        for day_num in range(1, days_in_month + 1):
+            if get_day_instances(self.store, date(year, month, day_num), only_visible=True):
+                self.mini_calendar.mark_day(day_num)
+
+    def _on_mini_calendar_day_selected(self, cal: Gtk.Calendar) -> None:
+        if self._syncing_calendar:
+            return
+        year, month_zero, day = cal.get_date()
+        self.selected_date = date(year, month_zero + 1, day)
+        if self.active_section != "calendar":
+            self.switch_section("calendar")
+        self._update_period_heading()
+        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+
+    def _refresh_sidebar_badges_and_filters(self) -> None:
+        open_tasks = sum(1 for t in self.store.get("tasks", []) if not t.get("completed"))
+        active_alarms = sum(1 for a in self.store.get("alarms", []) if a.get("enabled"))
+        sources_count = len(self.store.get("sources", []))
+
+        self.nav_badges["tasks"].set_text(str(open_tasks) if open_tasks else "")
+        self.nav_badges["clocks"].set_text(str(active_alarms) if active_alarms else "")
+        self.nav_badges["sources"].set_text(str(sources_count))
+
+        for child in self.calendar_filter_box.get_children():
+            self.calendar_filter_box.remove(child)
+
+        for src in self.store.get("sources", []):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            cb = Gtk.CheckButton()
+            cb.set_active(bool(src.get("visible", True)))
+            cb.connect("toggled", self._on_toggle_source_visible, src["id"])
+            row.pack_start(cb, False, False, 0)
+
+            lbl = Gtk.Label()
+            status_suffix = ""
+            if src.get("sync_status") == "offline_readonly":
+                status_suffix = " <small><span foreground='#D97706'>(Offline)</span></small>"
+            elif src.get("read_only"):
+                status_suffix = " <small>(Nur-Lesen)</small>"
+            lbl.set_markup(
+                f"<span foreground='{src.get('color', '#1E8E5A')}'>●</span> "
+                f"{GLib.markup_escape_text(src['name'])}{status_suffix}"
+            )
+            lbl.set_xalign(0.0)
+            row.pack_start(lbl, True, True, 0)
+            self.calendar_filter_box.pack_start(row, False, False, 0)
+
+        self.calendar_filter_box.show_all()
+
+    def _on_toggle_source_visible(self, cb: Gtk.CheckButton, source_id: str) -> None:
+        for src in self.store["sources"]:
+            if src["id"] == source_id:
+                src["visible"] = cb.get_active()
+        self.persist_and_refresh()
+
+    def _on_sync_calendars(self, *_args: Any) -> None:
+        reconnected = 0
+        for src in self.store["sources"]:
+            if src.get("provider") != "local" and src.get("sync_status") == "offline_readonly":
+                src["sync_status"] = "synced"
+                reconnected += 1
+        self.persist_and_refresh()
+        msg = (
+            f"{reconnected} Offline-Kalender wieder verbunden."
+            if reconnected
+            else "Alle lokalen und verbundenen Kalender sind aktuell."
         )
-        dialog.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Öffnen", Gtk.ResponseType.OK)
-        if dialog.run() == Gtk.ResponseType.OK:
-            filename = dialog.get_filename()
-            if filename:
-                with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
-                    imported = import_ics(fh.read(), self.store["sources"][0]["id"])
-                self.store["events"].extend(imported)
-                self.persist()
-                self.refresh_day_events()
-        dialog.destroy()
+        send_desktop_notification("clockenstein-ng Synchronisation", msg)
+
+    # ------------------------------------------------------------------
+    # TERMIN-DIALOGE, SCHNELLEINGABE & TIMER-BADGE
+    # ------------------------------------------------------------------
+    def open_event_by_id(self, event_id: str) -> None:
+        ev = next((e for e in self.store.get("events", []) if e["id"] == event_id), None)
+        if ev:
+            self.open_event_editor(ev, None)
+
+    def open_event_editor(
+        self,
+        event: dict[str, Any] | None,
+        initial_slot: tuple[datetime, datetime] | None,
+    ) -> None:
+        open_event_editor_dialog(
+            parent=self,
+            store=self.store,
+            event=event,
+            initial_slot=initial_slot,
+            on_save=self._on_save_event,
+            on_delete=self._on_delete_event,
+            on_duplicate=self._on_duplicate_event,
+        )
+
+    def _on_save_event(self, payload: dict[str, Any]) -> None:
+        events = self.store["events"]
+        idx = next((i for i, e in enumerate(events) if e["id"] == payload["id"]), None)
+        if idx is not None:
+            events[idx] = payload
+        else:
+            events.append(payload)
+        self.persist_and_refresh()
+
+    def _on_delete_event(self, event_id: str) -> None:
+        self.store["events"] = [e for e in self.store["events"] if e["id"] != event_id]
+        for t in self.store.get("tasks", []):
+            if t.get("scheduled_event_id") == event_id:
+                t.pop("scheduled_event_id", None)
+        self.persist_and_refresh()
+
+    def _on_duplicate_event(self, payload: dict[str, Any]) -> None:
+        copy = dict(payload)
+        copy["id"] = f"ev_{uuid.uuid4().hex[:8]}"
+        copy["title"] = f"{payload['title']} (Kopie)"
+        self.store["events"].append(copy)
+        self.persist_and_refresh()
+
+    def open_quick_add(self) -> None:
+        open_quick_add_dialog(
+            parent=self,
+            store=self.store,
+            base_day=self.selected_date,
+            on_create=self._on_save_event,
+        )
+
+    def _on_schedule_world_meeting(self, start_dt: datetime) -> None:
+        self.switch_section("calendar")
+        self.set_selected_date(start_dt.date())
+        self.open_event_editor(None, (start_dt, start_dt + timedelta(hours=1)))
+
+    def _on_timer_state_changed(self, running: bool, seconds_left: int) -> None:
+        self.timer_running = running
+        self.timer_left = seconds_left
+        self._update_timer_badge()
+
+    def _update_timer_badge(self) -> None:
+        show = self.timer_running and self.active_section != "clocks"
+        if show:
+            mins, secs = divmod(self.timer_left, 60)
+            self.timer_badge_btn.set_label(f"Timer {mins:02d}:{secs:02d}")
+        self.timer_badge_btn.set_visible(show)
+
+    def _on_reset_demo_data(self) -> None:
+        self.store = default_store()
+        self.persist_and_refresh()
+        self.apply_theme()
+
+    # ------------------------------------------------------------------
+    # TASTATURKUERZEL & MINUETLICHES UPDATE
+    # ------------------------------------------------------------------
+    def _on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
+        ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        key_name = (Gdk.keyval_name(event.keyval) or "").lower()
+
+        if ctrl and key_name == "k":
+            self.open_quick_add()
+            return True
+
+        focused = self.get_focus()
+        if isinstance(focused, (Gtk.Entry, Gtk.TextView, Gtk.SpinButton)):
+            return False
+
+        if key_name == "t":
+            self.switch_section("calendar")
+            self.go_today()
+            return True
+        if key_name == "n":
+            self.open_quick_add()
+            return True
+        if key_name in ("m", "w", "d", "a"):
+            mapping = {"m": "month", "w": "week", "d": "day", "a": "agenda"}
+            self.switch_section("calendar")
+            self.set_view_mode(mapping[key_name])
+            return True
+        if self.active_section == "calendar" and key_name == "left":
+            self.step_period(-1)
+            return True
+        if self.active_section == "calendar" and key_name == "right":
+            self.step_period(1)
+            return True
+        return False
+
+    def _on_minute_tick(self) -> bool:
+        if self.active_section == "calendar":
+            self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+        elif self.active_section == "worldclock":
+            self.world_clock_page.refresh()
+        return True
+
+    def persist_and_refresh(self) -> None:
+        save_store(self.store)
+        self.refresh_all()
 
     def refresh_all(self) -> None:
-        self.refresh_source_filters()
-        self.refresh_day_events()
-        self.refresh_tasks()
-        self.refresh_alarms()
-        self.refresh_world_clocks()
-        self.refresh_sources_page()
+        self._syncing_ui = True
+        try:
+            self.theme_combo.set_active_id(self.store["settings"].get("theme", "system"))
+        finally:
+            self._syncing_ui = False
+
+        self._refresh_sidebar_badges_and_filters()
+        self._sync_mini_calendar_date()
+        self._update_period_heading()
+
+        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+        self.tasks_page.refresh()
+        self.clocks_page.refresh()
+        self.world_clock_page.refresh()
+        self.sources_page.refresh()
 
 
 class ClockensteinApp(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(application_id=__app_id__, flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.win: ClockensteinWindow | None = None
 
     def do_activate(self) -> None:
-        win = self.props.active_window
-        if not win:
-            win = ClockensteinWindow(self)
-        win.show_all()
-        win.present()
+        if self.win is None:
+            self.win = ClockensteinWindow(self)
+        self.win.show_all()
+        self.win._update_topbar_mode()
+        self.win._update_timer_badge()
+        self.win.present()
 
 
 def main(argv: list[str] | None = None) -> int:
     app = ClockensteinApp()
     return app.run(argv if argv is not None else sys.argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

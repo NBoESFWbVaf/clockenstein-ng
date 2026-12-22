@@ -8,7 +8,7 @@
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-gi gir1.2-gtk-3.0 libnotify-bin
+sudo apt install -y python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin
 ```
 
 Für den Bau eines nativen `.deb`-Pakets zusätzlich:

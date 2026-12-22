@@ -1,0 +1,731 @@
+"""Kalenderansichten (Monat, Woche, Tag mit Freie-Zeit-Finder, Agenda) in nativem GTK3 + Cairo."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+from .storage import (
+    GERMAN_WEEKDAYS_SHORT,
+    find_conflicts,
+    find_next_free_slots,
+    format_german_date,
+    get_day_instances,
+    get_month_grid_days,
+    start_of_week,
+)
+from .theme import hex_to_rgba_tuple
+
+HOUR_HEIGHT = 60
+TIME_AXIS_WIDTH = 64
+
+
+def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+    r = min(r, w / 2.0, h / 2.0)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+class TimelineCanvas(Gtk.DrawingArea):
+    """24-Stunden-Zeitraster (Woche & Tag) mit exakter Cairo-Darstellung und Klick-Erkennung."""
+
+    def __init__(
+        self,
+        store: dict[str, Any],
+        days: list[date],
+        on_click_event: Callable[[str], None],
+        on_create_slot: Callable[[datetime, datetime], None],
+    ) -> None:
+        super().__init__()
+        self.store = store
+        self.days = days
+        self.on_click_event = on_click_event
+        self.on_create_slot = on_create_slot
+        self.hit_boxes: list[tuple[float, float, float, float, str]] = []
+
+        self.set_size_request(360, 24 * HOUR_HEIGHT)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("draw", self.on_draw)
+        self.connect("button-press-event", self.on_button_press)
+
+    def update_data(self, store: dict[str, Any], days: list[date]) -> None:
+        self.store = store
+        self.days = days
+        self.queue_draw()
+
+    def _compute_day_layout(
+        self, day: date
+    ) -> list[tuple[datetime, datetime, dict[str, Any], int, int, bool]]:
+        timed = [
+            item
+            for item in get_day_instances(self.store, day, only_visible=True)
+            if not item[2].get("all_day")
+        ]
+        timed.sort(key=lambda item: item[0])
+        columns: list[list[tuple[datetime, datetime, dict[str, Any]]]] = []
+        placed: list[tuple[datetime, datetime, dict[str, Any], int, bool]] = []
+
+        for s, e, ev in timed:
+            col_idx = -1
+            for idx, col_items in enumerate(columns):
+                if col_items[-1][1] <= s:
+                    col_items.append((s, e, ev))
+                    col_idx = idx
+                    break
+            if col_idx == -1:
+                columns.append([(s, e, ev)])
+                col_idx = len(columns) - 1
+            has_conflict = len(find_conflicts(self.store, s, e, exclude_event_id=ev["id"])) > 0
+            placed.append((s, e, ev, col_idx, has_conflict))
+
+        max_cols = max(1, len(columns))
+        return [
+            (s, e, ev, col, max_cols if conflict else 1, conflict)
+            for s, e, ev, col, conflict in placed
+        ]
+
+    def on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        width = float(alloc.width)
+        height = float(24 * HOUR_HEIGHT)
+        num_days = max(1, len(self.days))
+        col_w = max(40.0, (width - TIME_AXIS_WIDTH) / num_days)
+
+        style_ctx = widget.get_style_context()
+        fg_rgba = style_ctx.get_color(Gtk.StateFlags.NORMAL)
+        bg_found, bg_rgba = style_ctx.lookup_color("theme_base_color")
+        if not bg_found:
+            bg_rgba = Gdk.RGBA(1.0, 1.0, 1.0, 1.0)
+        is_dark = (bg_rgba.red + bg_rgba.green + bg_rgba.blue) / 3.0 < 0.45
+
+        # Grundflaeche
+        cr.set_source_rgba(bg_rgba.red, bg_rgba.green, bg_rgba.blue, 1.0)
+        cr.rectangle(0, 0, width, height)
+        cr.fill()
+
+        work_start = int(self.store["settings"].get("workday_start_hour", 8))
+        work_end = int(self.store["settings"].get("workday_end_hour", 18))
+
+        # Schattierung ausserhalb der Arbeitszeiten
+        shade_alpha = 0.08 if is_dark else 0.035
+        cr.set_source_rgba(0.5, 0.55, 0.62, shade_alpha)
+        if work_start > 0:
+            cr.rectangle(TIME_AXIS_WIDTH, 0, width - TIME_AXIS_WIDTH, work_start * HOUR_HEIGHT)
+            cr.fill()
+        if work_end < 24:
+            cr.rectangle(
+                TIME_AXIS_WIDTH,
+                work_end * HOUR_HEIGHT,
+                width - TIME_AXIS_WIDTH,
+                (24 - work_end) * HOUR_HEIGHT,
+            )
+            cr.fill()
+
+        # Linke Stundenachse leicht absetzen
+        cr.set_source_rgba(0.5, 0.55, 0.62, 0.06 if is_dark else 0.03)
+        cr.rectangle(0, 0, TIME_AXIS_WIDTH, height)
+        cr.fill()
+
+        # Horizontale Stundenlinien + exakte Stundenbeschriftung (kein kumulativer Versatz!)
+        line_alpha = 0.16 if is_dark else 0.11
+        label_font = Pango.FontDescription("monospace 8.5")
+
+        for h in range(24):
+            y = h * HOUR_HEIGHT
+            cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, line_alpha)
+            cr.set_line_width(1.0)
+            cr.move_to(TIME_AXIS_WIDTH, y + 0.5)
+            cr.line_to(width, y + 0.5)
+            cr.stroke()
+
+            layout = PangoCairo.create_layout(cr)
+            layout.set_font_description(label_font)
+            layout.set_text(f"{h:02d}:00", -1)
+            tw, th = layout.get_pixel_size()
+            label_y = y + 3.0 if h == 0 else y - th / 2.0
+            cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.55)
+            cr.move_to(TIME_AXIS_WIDTH - tw - 8.0, label_y)
+            PangoCairo.show_layout(cr, layout)
+
+        # Vertikale Tagesspalten
+        cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.18 if is_dark else 0.14)
+        cr.set_line_width(1.0)
+        for i in range(num_days + 1):
+            x = TIME_AXIS_WIDTH + i * col_w
+            cr.move_to(x + 0.5, 0)
+            cr.line_to(x + 0.5, height)
+            cr.stroke()
+
+        # Terminbloecke zeichnen + Hit-Boxes erfassen
+        self.hit_boxes = []
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        title_font = Pango.FontDescription("Sans Bold 9")
+        meta_font = Pango.FontDescription("monospace 8")
+
+        now = datetime.now()
+        today = now.date()
+
+        for day_idx, day in enumerate(self.days):
+            col_x = TIME_AXIS_WIDTH + day_idx * col_w
+            for s_dt, e_dt, ev, col, total_cols, has_conflict in self._compute_day_layout(day):
+                start_min = s_dt.hour * 60 + s_dt.minute
+                raw_end_min = (e_dt.hour * 60 + e_dt.minute) if e_dt.date() == day else 24 * 60
+                end_min = min(24 * 60, max(start_min + 25, raw_end_min))
+
+                top_y = (start_min / 60.0) * HOUR_HEIGHT + 1.0
+                box_h = max(26.0, ((end_min - start_min) / 60.0) * HOUR_HEIGHT - 2.0)
+                sub_w = col_w / total_cols
+                box_x = col_x + col * sub_w + 3.0
+                box_w = max(24.0, sub_w - 6.0)
+
+                src = source_map.get(ev["calendar_id"], {})
+                r, g, b = hex_to_rgba_tuple(src.get("color", "#1E8E5A"))
+
+                _rounded_rect(cr, box_x, top_y, box_w, box_h, 5.0)
+                cr.set_source_rgba(r, g, b, 0.22 if is_dark else 0.14)
+                cr.fill_preserve()
+
+                if has_conflict:
+                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.9)
+                else:
+                    cr.set_source_rgba(r, g, b, 0.65)
+                cr.set_line_width(1.2)
+                cr.stroke()
+
+                self.hit_boxes.append((box_x, top_y, box_w, box_h, ev["id"]))
+
+                # Clip Text sauber in den Terminblock
+                cr.save()
+                cr.rectangle(box_x + 4.0, top_y + 2.0, max(1.0, box_w - 8.0), max(1.0, box_h - 4.0))
+                cr.clip()
+
+                # Farbpunkt
+                cr.set_source_rgba(r, g, b, 1.0)
+                cr.arc(box_x + 10.0, top_y + 11.0, 3.2, 0, 2 * math.pi)
+                cr.fill()
+
+                # Titel
+                t_layout = PangoCairo.create_layout(cr)
+                t_layout.set_font_description(title_font)
+                t_layout.set_ellipsize(Pango.EllipsizeMode.END)
+                t_layout.set_width(int(max(10.0, box_w - 22.0) * Pango.SCALE))
+                prefix = "⚠ " if has_conflict else ""
+                t_layout.set_text(f"{prefix}{ev.get('title', 'Termin')}", -1)
+                cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.96)
+                cr.move_to(box_x + 17.0, top_y + 4.0)
+                PangoCairo.show_layout(cr, t_layout)
+
+                # Uhrzeit + Ort (wenn genug Hoehe)
+                if box_h >= 38.0:
+                    m_layout = PangoCairo.create_layout(cr)
+                    m_layout.set_font_description(meta_font)
+                    m_layout.set_ellipsize(Pango.EllipsizeMode.END)
+                    m_layout.set_width(int(max(10.0, box_w - 14.0) * Pango.SCALE))
+                    loc = f" · {ev['location']}" if ev.get("location") else ""
+                    m_layout.set_text(f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}{loc}", -1)
+                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.72)
+                    cr.move_to(box_x + 7.0, top_y + 21.0)
+                    PangoCairo.show_layout(cr, m_layout)
+
+                cr.restore()
+
+            # Rote Live-Zeitlinie auf dem heutigen Tag
+            if day == today:
+                now_y = ((now.hour * 60 + now.minute) / 60.0) * HOUR_HEIGHT
+                cr.set_source_rgba(0.88, 0.11, 0.28, 0.95)
+                cr.arc(col_x, now_y, 3.8, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_line_width(1.6)
+                cr.move_to(col_x, now_y)
+                cr.line_to(col_x + col_w, now_y)
+                cr.stroke()
+
+        return False
+
+    def on_button_press(self, widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
+        if event.button != 1:
+            return False
+
+        # Zuerst pruefen, ob ein bestehender Terminblock angeklickt wurde
+        for bx, by, bw, bh, ev_id in reversed(self.hit_boxes):
+            if bx <= event.x <= bx + bw and by <= event.y <= by + bh:
+                self.on_click_event(ev_id)
+                return True
+
+        # Sonst leeren Zeitslot geklickt -> neuen Termin an dieser Uhrzeit anlegen
+        if event.x >= TIME_AXIS_WIDTH and self.days:
+            alloc = widget.get_allocation()
+            col_w = max(40.0, (alloc.width - TIME_AXIS_WIDTH) / len(self.days))
+            day_idx = int((event.x - TIME_AXIS_WIDTH) // col_w)
+            day_idx = max(0, min(len(self.days) - 1, day_idx))
+            hour = max(0, min(23, int(event.y // HOUR_HEIGHT)))
+            clicked_day = self.days[day_idx]
+            start_dt = datetime(clicked_day.year, clicked_day.month, clicked_day.day, hour, 0)
+            end_dt = start_dt + timedelta(hours=1)
+            self.on_create_slot(start_dt, end_dt)
+            return True
+
+        return False
+
+
+class CalendarViewsWidget(Gtk.Box):
+    """Container fuer alle 4 Kalenderansichten: Monat, Woche, Tag (+ Freie Slots) und Agenda."""
+
+    def __init__(
+        self,
+        store: dict[str, Any],
+        on_select_date: Callable[[date], None],
+        on_change_view: Callable[[str], None],
+        on_click_event: Callable[[str], None],
+        on_create_slot: Callable[[datetime, datetime], None],
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.store = store
+        self.view_mode = "week"
+        self.selected_date = date.today()
+        self.agenda_query = ""
+        self.free_slot_duration = 60
+
+        self.on_select_date = on_select_date
+        self.on_change_view = on_change_view
+        self.on_click_event = on_click_event
+        self.on_create_slot = on_create_slot
+
+        self.content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.pack_start(self.content_box, True, True, 0)
+
+    def render(self, store: dict[str, Any], view_mode: str, selected_date: date) -> None:
+        self.store = store
+        self.view_mode = view_mode
+        self.selected_date = selected_date
+
+        for child in self.content_box.get_children():
+            self.content_box.remove(child)
+
+        if view_mode == "month":
+            widget = self._build_month_view()
+        elif view_mode == "week":
+            week_start = start_of_week(selected_date)
+            days = [week_start + timedelta(days=i) for i in range(7)]
+            widget = self._build_timeline_view(days, include_day_rail=False)
+        elif view_mode == "day":
+            widget = self._build_timeline_view([selected_date], include_day_rail=True)
+        else:
+            widget = self._build_agenda_view()
+
+        self.content_box.pack_start(widget, True, True, 0)
+        self.content_box.show_all()
+
+    # ------------------------------------------------------------------
+    # MONATSANSICHT (6x7 Grid + KW)
+    # ------------------------------------------------------------------
+    def _build_month_view(self) -> Gtk.Widget:
+        wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        days = get_month_grid_days(self.selected_date.year, self.selected_date.month)
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        today = date.today()
+
+        # Kopfzeile (KW + Mo..So)
+        header_grid = Gtk.Grid()
+        kw_hdr = Gtk.Label(label="KW")
+        kw_hdr.set_size_request(44, -1)
+        kw_hdr.get_style_context().add_class("cn-month-header")
+        kw_hdr.get_style_context().add_class("cn-mono")
+        header_grid.attach(kw_hdr, 0, 0, 1, 1)
+
+        for idx, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
+            lbl = Gtk.Label(label=wd)
+            lbl.set_hexpand(True)
+            lbl.set_xalign(0.0)
+            lbl.get_style_context().add_class("cn-month-header")
+            header_grid.attach(lbl, idx + 1, 0, 1, 1)
+        wrapper.pack_start(header_grid, False, False, 0)
+
+        # 6 Wochenzeilen
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        grid = Gtk.Grid()
+        grid.set_row_homogeneous(True)
+
+        for week_idx in range(6):
+            row_days = days[week_idx * 7 : week_idx * 7 + 7]
+            kw = row_days[0].isocalendar().week
+            kw_lbl = Gtk.Label(label=str(kw))
+            kw_lbl.set_size_request(44, 110)
+            kw_lbl.set_valign(Gtk.Align.START)
+            kw_lbl.get_style_context().add_class("cn-kw-cell")
+            grid.attach(kw_lbl, 0, week_idx, 1, 1)
+
+            for col_idx, day in enumerate(row_days):
+                in_month = day.month == self.selected_date.month
+                cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                cell.set_hexpand(True)
+                cell.set_vexpand(True)
+                cell.set_size_request(110, 112)
+                ctx = cell.get_style_context()
+                ctx.add_class("cn-month-cell")
+                if not in_month:
+                    ctx.add_class("cn-month-cell-muted")
+                elif day == today:
+                    ctx.add_class("cn-month-cell-today")
+
+                top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                day_btn = Gtk.Button.new_with_label(str(day.day))
+                day_btn.set_relief(Gtk.ReliefStyle.NONE)
+                day_btn.get_style_context().add_class("cn-mono")
+                if day == today:
+                    day_btn.get_style_context().add_class("cn-day-header-today")
+                day_btn.connect("clicked", self._on_month_day_jump, day)
+                top_row.pack_start(day_btn, False, False, 0)
+
+                add_btn = Gtk.Button.new_with_label("+")
+                add_btn.set_relief(Gtk.ReliefStyle.NONE)
+                add_btn.set_tooltip_text(f"Termin am {day.strftime('%d.%m.%Y')} anlegen")
+                add_btn.connect(
+                    "clicked",
+                    lambda _b, d=day: self.on_create_slot(
+                        datetime(d.year, d.month, d.day, 10, 0),
+                        datetime(d.year, d.month, d.day, 11, 0),
+                    ),
+                )
+                top_row.pack_end(add_btn, False, False, 0)
+                cell.pack_start(top_row, False, False, 0)
+
+                day_events = get_day_instances(self.store, day, only_visible=True)
+                for s_dt, _e_dt, ev in day_events[:3]:
+                    src = source_map.get(ev["calendar_id"], {})
+                    color = src.get("color", "#1E8E5A")
+                    time_prefix = "" if ev.get("all_day") else f"{s_dt.strftime('%H:%M')} "
+                    chip = Gtk.Button()
+                    chip.set_relief(Gtk.ReliefStyle.NONE)
+                    chip.get_style_context().add_class("cn-event-chip")
+                    lbl = Gtk.Label()
+                    lbl.set_markup(
+                        f"<span foreground='{color}'>●</span> <small>{GLib.markup_escape_text(time_prefix + ev['title'])}</small>"
+                    )
+                    lbl.set_xalign(0.0)
+                    lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    chip.add(lbl)
+                    chip.connect("clicked", lambda _b, eid=ev["id"]: self.on_click_event(eid))
+                    cell.pack_start(chip, False, False, 0)
+
+                if len(day_events) > 3:
+                    more_btn = Gtk.Button.new_with_label(f"+{len(day_events) - 3} weitere")
+                    more_btn.set_relief(Gtk.ReliefStyle.NONE)
+                    more_btn.connect("clicked", self._on_month_day_jump, day)
+                    cell.pack_start(more_btn, False, False, 0)
+
+                grid.attach(cell, col_idx + 1, week_idx, 1, 1)
+
+        scrolled.add(grid)
+        wrapper.pack_start(scrolled, True, True, 0)
+        return wrapper
+
+    def _on_month_day_jump(self, _btn: Gtk.Button, target: date) -> None:
+        self.on_select_date(target)
+        self.on_change_view("day")
+
+    # ------------------------------------------------------------------
+    # WOCHEN- & TAGESANSICHT (24h Cairo-Zeitraster + Ganztägig + Freie Slots)
+    # ------------------------------------------------------------------
+    def _build_timeline_view(self, days: list[date], include_day_rail: bool) -> Gtk.Widget:
+        main_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+
+        timeline_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        today = date.today()
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+
+        # Tages-Kopfzeile
+        hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        kw_lbl = Gtk.Label(label=f"KW {days[0].isocalendar().week}")
+        kw_lbl.set_size_request(TIME_AXIS_WIDTH, -1)
+        kw_lbl.get_style_context().add_class("cn-month-header")
+        kw_lbl.get_style_context().add_class("cn-mono")
+        hdr_box.pack_start(kw_lbl, False, False, 0)
+
+        days_hdr_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        days_hdr_grid.set_homogeneous(True)
+        for day in days:
+            btn = Gtk.Button()
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.get_style_context().add_class("cn-day-header-btn")
+            wd = GERMAN_WEEKDAYS_SHORT[day.isoweekday() - 1]
+            today_tag = " · Heute" if day == today else ""
+            lbl = Gtk.Label()
+            if day == today:
+                lbl.set_markup(f"<small>{wd}</small>\n<span foreground='#1E8E5A'><b>{day.day}</b><small>{today_tag}</small></span>")
+            else:
+                lbl.set_markup(f"<small>{wd}</small>\n<b>{day.day}</b>")
+            lbl.set_xalign(0.0)
+            btn.add(lbl)
+            btn.connect("clicked", lambda _b, d=day: self.on_select_date(d))
+            days_hdr_grid.pack_start(btn, True, True, 0)
+        hdr_box.pack_start(days_hdr_grid, True, True, 0)
+        timeline_col.pack_start(hdr_box, False, False, 0)
+        timeline_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+
+        # Ganztägig-Leiste
+        allday_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        allday_row.get_style_context().add_class("cn-allday-strip")
+        ad_lbl = Gtk.Label(label="Ganztägig")
+        ad_lbl.set_size_request(TIME_AXIS_WIDTH, 30)
+        ad_lbl.get_style_context().add_class("dim-label")
+        allday_row.pack_start(ad_lbl, False, False, 0)
+
+        ad_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        ad_cols.set_homogeneous(True)
+        ad_cols.set_border_width(4)
+        for day in days:
+            col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            all_days = [
+                ev
+                for _s, _e, ev in get_day_instances(self.store, day, only_visible=True)
+                if ev.get("all_day")
+            ]
+            for ev in all_days:
+                src = source_map.get(ev["calendar_id"], {})
+                color = src.get("color", "#1E8E5A")
+                b = Gtk.Button()
+                b.set_relief(Gtk.ReliefStyle.NONE)
+                b.get_style_context().add_class("cn-event-chip")
+                l = Gtk.Label()
+                l.set_markup(
+                    f"<span foreground='{color}'>●</span> <small><b>{GLib.markup_escape_text(ev['title'])}</b></small>"
+                )
+                l.set_xalign(0.0)
+                l.set_ellipsize(Pango.EllipsizeMode.END)
+                b.add(l)
+                b.connect("clicked", lambda _btn, eid=ev["id"]: self.on_click_event(eid))
+                col_box.pack_start(b, False, False, 0)
+            ad_cols.pack_start(col_box, True, True, 0)
+        allday_row.pack_start(ad_cols, True, True, 0)
+        timeline_col.pack_start(allday_row, False, False, 0)
+
+        # Scrollbares 24-Stunden-Zeitraster (Cairo)
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+        canvas = TimelineCanvas(
+            store=self.store,
+            days=days,
+            on_click_event=self.on_click_event,
+            on_create_slot=self.on_create_slot,
+        )
+        scrolled.add(canvas)
+        timeline_col.pack_start(scrolled, True, True, 0)
+
+        # Automatisch zur Arbeitszeit scrollen
+        work_start = int(self.store["settings"].get("workday_start_hour", 8))
+        target_y = max(0, (work_start - 1) * HOUR_HEIGHT)
+        GLib.idle_add(lambda: scrolled.get_vadjustment().set_value(target_y) or False)
+
+        main_box.pack_start(timeline_col, True, True, 0)
+
+        # Rechte Seitenleiste in der Tagesansicht (Tagesübersicht + Freie Zeitfenster)
+        if include_day_rail:
+            main_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+            rail = self._build_day_free_slots_rail(days[0])
+            main_box.pack_start(rail, False, False, 0)
+
+        return main_box
+
+    def _build_day_free_slots_rail(self, day: date) -> Gtk.Widget:
+        rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        rail.set_size_request(295, -1)
+        rail.set_border_width(14)
+
+        day_items = get_day_instances(self.store, day, only_visible=True)
+        head = Gtk.Label()
+        head.set_markup("<b>Tagesübersicht</b>")
+        head.set_xalign(0.0)
+        rail.pack_start(head, False, False, 0)
+
+        sub = Gtk.Label(
+            label=f"{format_german_date(day)}\n{len(day_items)} {'Termin' if len(day_items) == 1 else 'Termine'}"
+        )
+        sub.set_xalign(0.0)
+        sub.get_style_context().add_class("dim-label")
+        rail.pack_start(sub, False, False, 0)
+
+        rail.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+        slot_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sh_lbl = Gtk.Label()
+        sh_lbl.set_markup("<b>Freie Zeitfenster</b>")
+        sh_lbl.set_xalign(0.0)
+        slot_hdr.pack_start(sh_lbl, True, True, 0)
+
+        dur_combo = Gtk.ComboBoxText()
+        for mins in (30, 45, 60, 90):
+            dur_combo.append(str(mins), f"{mins} Min.")
+        dur_combo.set_active_id(str(self.free_slot_duration))
+        dur_combo.connect("changed", self._on_change_slot_duration)
+        slot_hdr.pack_end(dur_combo, False, False, 0)
+        rail.pack_start(slot_hdr, False, False, 0)
+
+        ws = int(self.store["settings"].get("workday_start_hour", 8))
+        we = int(self.store["settings"].get("workday_end_hour", 18))
+        info = Gtk.Label(label=f"Konfliktfreie Slots ({ws:02d}:00–{we:02d}:00 Uhr)")
+        info.set_xalign(0.0)
+        info.get_style_context().add_class("dim-label")
+        rail.pack_start(info, False, False, 0)
+
+        slots = find_next_free_slots(self.store, self.free_slot_duration, start_day=day, max_slots=5)
+        for s_dt, e_dt in slots:
+            wd = GERMAN_WEEKDAYS_SHORT[s_dt.isoweekday() - 1]
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            card.get_style_context().add_class("cn-panel")
+            txt = Gtk.Label()
+            txt.set_markup(
+                f"<b>{wd}, {s_dt.strftime('%d.%m.')}</b>\n<tt>{s_dt.strftime('%H:%M')} – {e_dt.strftime('%H:%M')}</tt>"
+            )
+            txt.set_xalign(0.0)
+            card.pack_start(txt, True, True, 0)
+
+            book_btn = Gtk.Button.new_with_label("Buchen")
+            book_btn.connect("clicked", lambda _b, s=s_dt, e=e_dt: self.on_create_slot(s, e))
+            card.pack_end(book_btn, False, False, 0)
+            rail.pack_start(card, False, False, 0)
+
+        return rail
+
+    def _on_change_slot_duration(self, combo: Gtk.ComboBoxText) -> None:
+        val = combo.get_active_id()
+        if val:
+            self.free_slot_duration = int(val)
+            self.render(self.store, self.view_mode, self.selected_date)
+
+    # ------------------------------------------------------------------
+    # AGENDA-ANSICHT (45 Tage + Live-Suche)
+    # ------------------------------------------------------------------
+    def _build_agenda_view(self) -> Gtk.Widget:
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        outer.set_border_width(18)
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t_lbl = Gtk.Label(label="Agenda der nächsten 45 Tage")
+        t_lbl.set_xalign(0.0)
+        t_lbl.get_style_context().add_class("cn-section-title")
+        s_lbl = Gtk.Label(label=f"Ab {format_german_date(self.selected_date, False)}")
+        s_lbl.set_xalign(0.0)
+        s_lbl.get_style_context().add_class("dim-label")
+        title_box.pack_start(t_lbl, False, False, 0)
+        title_box.pack_start(s_lbl, False, False, 0)
+        top.pack_start(title_box, True, True, 0)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Termine, Orte, Notizen durchsuchen…")
+        search.set_text(self.agenda_query)
+        search.set_size_request(280, -1)
+        search.connect("search-changed", self._on_agenda_search)
+        top.pack_end(search, False, False, 0)
+        outer.pack_start(top, False, False, 0)
+        outer.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.agenda_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self._populate_agenda_rows()
+        scrolled.add(self.agenda_list_box)
+        outer.pack_start(scrolled, True, True, 0)
+        return outer
+
+    def _on_agenda_search(self, entry: Gtk.SearchEntry) -> None:
+        self.agenda_query = entry.get_text().strip().lower()
+        self._populate_agenda_rows()
+
+    def _populate_agenda_rows(self) -> None:
+        for child in self.agenda_list_box.get_children():
+            self.agenda_list_box.remove(child)
+
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        today = date.today()
+        found_any = False
+
+        for offset in range(45):
+            day = self.selected_date + timedelta(days=offset)
+            items = get_day_instances(self.store, day, only_visible=True)
+            if self.agenda_query:
+                items = [
+                    it
+                    for it in items
+                    if self.agenda_query in it[2].get("title", "").lower()
+                    or self.agenda_query in it[2].get("location", "").lower()
+                    or self.agenda_query in it[2].get("description", "").lower()
+                ]
+            if not items:
+                continue
+            found_any = True
+
+            day_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            h_lbl = Gtk.Label()
+            today_str = " <span foreground='#1E8E5A'>· Heute</span>" if day == today else ""
+            h_lbl.set_markup(f"<b>{format_german_date(day)}</b>{today_str}")
+            h_lbl.set_xalign(0.0)
+            hdr.pack_start(h_lbl, True, True, 0)
+
+            kw_lbl = Gtk.Label(label=f"KW {day.isocalendar().week}")
+            kw_lbl.get_style_context().add_class("cn-mono")
+            kw_lbl.get_style_context().add_class("dim-label")
+            hdr.pack_end(kw_lbl, False, False, 0)
+            day_sec.pack_start(hdr, False, False, 0)
+
+            for s_dt, e_dt, ev in items:
+                src = source_map.get(ev["calendar_id"], {})
+                color = src.get("color", "#1E8E5A")
+                row_btn = Gtk.Button()
+                row_btn.set_relief(Gtk.ReliefStyle.NONE)
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+                row_box.set_border_width(6)
+
+                time_str = "Ganztägig" if ev.get("all_day") else f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}"
+                t_lbl = Gtk.Label()
+                t_lbl.set_markup(f"<span foreground='{color}'>●</span> <tt>{time_str}</tt>")
+                t_lbl.set_width_chars(15)
+                t_lbl.set_xalign(0.0)
+                row_box.pack_start(t_lbl, False, False, 0)
+
+                meta_parts = [src.get("name", "Kalender")]
+                if ev.get("location"):
+                    meta_parts.append(ev["location"])
+                if ev.get("recurrence", "none") != "none":
+                    meta_parts.append(f"Serie: {ev['recurrence']}")
+
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                n_lbl = Gtk.Label()
+                n_lbl.set_markup(f"<b>{GLib.markup_escape_text(ev['title'])}</b>")
+                n_lbl.set_xalign(0.0)
+                m_lbl = Gtk.Label(label=" · ".join(meta_parts))
+                m_lbl.set_xalign(0.0)
+                m_lbl.get_style_context().add_class("dim-label")
+                info.pack_start(n_lbl, False, False, 0)
+                info.pack_start(m_lbl, False, False, 0)
+                row_box.pack_start(info, True, True, 0)
+
+                row_btn.add(row_box)
+                row_btn.connect("clicked", lambda _b, eid=ev["id"]: self.on_click_event(eid))
+                day_sec.pack_start(row_btn, False, False, 0)
+
+            self.agenda_list_box.pack_start(day_sec, False, False, 0)
+
+        if not found_any:
+            empty = Gtk.Label(label="Keine Termine im gewählten Zeitraum gefunden.")
+            empty.set_margin_top(36)
+            empty.get_style_context().add_class("dim-label")
+            self.agenda_list_box.pack_start(empty, False, False, 0)
+
+        self.agenda_list_box.show_all()
