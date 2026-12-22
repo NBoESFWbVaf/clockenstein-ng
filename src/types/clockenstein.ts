@@ -1,0 +1,124 @@
+export type WorkspaceSection =
+  | 'calendar'
+  | 'tasks'
+  | 'clocks'
+  | 'worldclock'
+  | 'sources'
+  | 'install';
+
+export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
+
+export type CalendarProviderType = 'local' | 'caldav' | 'google' | 'webcal';
+
+export type SyncStatus = 'local' | 'synced' | 'syncing' | 'offline_readonly' | 'error';
+
+export type RecurrenceFrequency = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
+
+export interface RecurrenceRule {
+  frequency: RecurrenceFrequency;
+  interval?: number;
+  until?: string; // YYYY-MM-DD
+  count?: number;
+}
+
+export interface CalendarSource {
+  id: string;
+  name: string;
+  provider: CalendarProviderType;
+  color: string; // hex color
+  visible: boolean;
+  readOnly: boolean;
+  syncStatus: SyncStatus;
+  lastSyncedAt?: string; // ISO string
+  remoteUrl?: string;
+  accountEmail?: string;
+  errorMessage?: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  calendarId: string;
+  title: string;
+  description?: string;
+  location?: string;
+  start: string; // ISO string (YYYY-MM-DDTHH:mm or full ISO)
+  end: string; // ISO string
+  allDay: boolean;
+  reminderMinutes?: number; // 0, 5, 10, 15, 30, 60, 1440, or undefined = none
+  recurrence?: RecurrenceRule;
+  linkedTaskId?: string;
+}
+
+export interface ExpandedEventInstance {
+  instanceId: string;
+  eventId: string;
+  calendarId: string;
+  title: string;
+  description?: string;
+  location?: string;
+  start: Date;
+  end: Date;
+  allDay: boolean;
+  reminderMinutes?: number;
+  isRecurring: boolean;
+  recurrence?: RecurrenceRule;
+  linkedTaskId?: string;
+}
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  notes?: string;
+  completed: boolean;
+  priority: TaskPriority;
+  dueDate?: string; // YYYY-MM-DD
+  durationMinutes: number;
+  calendarId: string;
+  scheduledEventId?: string;
+  createdAt: string;
+}
+
+export type AlarmSoundType = 'chime' | 'bell' | 'pulse';
+
+export interface AlarmItem {
+  id: string;
+  label: string;
+  time: string; // HH:mm
+  days: number[]; // 1 = Mon .. 7 = Sun (ISO)
+  enabled: boolean;
+  snoozeMinutes: number;
+  sound: AlarmSoundType;
+  lastTriggeredKey?: string; // YYYY-MM-DD-HH:mm
+}
+
+export interface WorldClockCity {
+  id: string;
+  city: string;
+  country: string;
+  timeZone: string;
+}
+
+export interface ActiveNotification {
+  id: string;
+  kind: 'event' | 'alarm' | 'timer';
+  title: string;
+  subtitle: string;
+  triggeredAt: string;
+  snoozeMinutes: number;
+  sound: AlarmSoundType;
+  sourceId?: string;
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export interface AppSettings {
+  theme: ThemeMode;
+  preferGtk3Theme: boolean;
+  weekStartsOnMonday: boolean;
+  showWeekNumbers: boolean;
+  soundEnabled: boolean;
+  workdayStartHour: number;
+  workdayEndHour: number;
+}

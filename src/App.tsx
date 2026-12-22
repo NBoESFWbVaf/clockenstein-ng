@@ -1,0 +1,864 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  Monitor,
+  Moon,
+  Sun,
+  Zap,
+} from 'lucide-react';
+import { CalendarViews } from './components/CalendarViews';
+import { ClocksWorkspace } from './components/ClocksWorkspace';
+import { EventModal } from './components/EventModal';
+import { InstallWorkspace } from './components/InstallWorkspace';
+import { NotificationBanner } from './components/NotificationBanner';
+import { QuickAddModal } from './components/QuickAddModal';
+import { Sidebar } from './components/Sidebar';
+import { SourcesWorkspace } from './components/SourcesWorkspace';
+import { TasksWorkspace } from './components/TasksWorkspace';
+import { WorldClockWorkspace } from './components/WorldClockWorkspace';
+import {
+  createInitialAlarms,
+  createInitialEvents,
+  createInitialSources,
+  createInitialTasks,
+  createInitialWorldClocks,
+  DEFAULT_SETTINGS,
+} from './data/seedData';
+import {
+  ActiveNotification,
+  AlarmItem,
+  AppSettings,
+  CalendarEvent,
+  CalendarSource,
+  CalendarViewMode,
+  TaskItem,
+  WorkspaceSection,
+  WorldClockCity,
+} from './types/clockenstein';
+import {
+  addDays,
+  addMonths,
+  endOfDay,
+  expandEventsInRange,
+  formatGermanDate,
+  formatTime,
+  GERMAN_MONTHS,
+  getIsoWeekday,
+  getIsoWeekNumber,
+  pad2,
+  parseLocalDateTime,
+  startOfDay,
+  startOfWeek,
+  toDateKey,
+} from './utils/dateUtils';
+import { playNotificationSound } from './utils/soundUtils';
+
+const STORAGE_KEYS = {
+  sources: 'clockenstein_sources_v1',
+  events: 'clockenstein_events_v1',
+  tasks: 'clockenstein_tasks_v1',
+  alarms: 'clockenstein_alarms_v1',
+  worldClocks: 'clockenstein_worldclocks_v1',
+  settings: 'clockenstein_settings_v2',
+};
+
+function loadFromStorage<T>(key: string, fallback: () => T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback();
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback();
+  }
+}
+
+export default function App() {
+  const [sources, setSources] = useState<CalendarSource[]>(() =>
+    loadFromStorage(STORAGE_KEYS.sources, createInitialSources)
+  );
+  const [events, setEvents] = useState<CalendarEvent[]>(() =>
+    loadFromStorage(STORAGE_KEYS.events, createInitialEvents)
+  );
+  const [tasks, setTasks] = useState<TaskItem[]>(() =>
+    loadFromStorage(STORAGE_KEYS.tasks, createInitialTasks)
+  );
+  const [alarms, setAlarms] = useState<AlarmItem[]>(() =>
+    loadFromStorage(STORAGE_KEYS.alarms, createInitialAlarms)
+  );
+  const [worldClocks, setWorldClocks] = useState<WorldClockCity[]>(() =>
+    loadFromStorage(STORAGE_KEYS.worldClocks, createInitialWorldClocks)
+  );
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const loaded = loadFromStorage(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
+    return { ...DEFAULT_SETTINGS, ...loaded };
+  });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('calendar');
+  const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
+  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Modals
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [newEventSlot, setNewEventSlot] = useState<{
+    start: Date;
+    end: Date;
+    allDay?: boolean;
+  } | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  // Sync & Notifications
+  const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const [notifications, setNotifications] = useState<ActiveNotification[]>([]);
+  const firedEventRemindersRef = useRef<Set<string>>(new Set());
+  const firedAlarmKeysRef = useRef<Set<string>>(new Set());
+  const snoozeTimeoutsRef = useRef<number[]>([]);
+
+  // Focus Timer (runs globally in background across sections)
+  const [timerTotalSeconds, setTimerTotalSeconds] = useState(25 * 60);
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState(25 * 60);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [timerLabel, setTimerLabel] = useState('Fokus (25 Min.)');
+
+  // Persist to localStorage
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.sources, JSON.stringify(sources));
+  }, [sources]);
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.events, JSON.stringify(events));
+  }, [events]);
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
+  }, [tasks]);
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.alarms, JSON.stringify(alarms));
+  }, [alarms]);
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.worldClocks, JSON.stringify(worldClocks));
+  }, [worldClocks]);
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+  }, [settings]);
+
+  // Subscribe to OS / GTK3 preferred color scheme changes live
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemPrefersDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Apply resolved Dark/Light theme class on <html> (System/GTK3 preferred by default)
+  const effectiveDark =
+    settings.theme === 'dark' || (settings.theme === 'system' && systemPrefersDark);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (effectiveDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [effectiveDark]);
+
+  // Cleanup snooze timeouts on unmount
+  useEffect(() => {
+    return () => {
+      snoozeTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const pushNotification = useCallback(
+    (notif: ActiveNotification) => {
+      setNotifications((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)].slice(0, 4));
+      if (settings.soundEnabled) {
+        playNotificationSound(notif.sound);
+      }
+    },
+    [settings.soundEnabled]
+  );
+
+  // Background Focus Timer tick
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setTimerSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          pushNotification({
+            id: `timer_${Date.now()}`,
+            kind: 'timer',
+            title: 'Timer abgelaufen',
+            subtitle: `${timerLabel} wurde abgeschlossen.`,
+            triggeredAt: new Date().toISOString(),
+            snoozeMinutes: 5,
+            sound: 'bell',
+          });
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning, timerLabel, pushNotification]);
+
+  // Clockenstein Background Notification & Alarm Agent (checks every 10s)
+  useEffect(() => {
+    const checkRemindersAndAlarms = () => {
+      const now = new Date();
+      const todayKey = toDateKey(now);
+      const currentHHMM = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      const currentIsoDay = getIsoWeekday(now);
+
+      // 1. Check active alarms
+      for (const alarm of alarms) {
+        if (!alarm.enabled) continue;
+        if (!alarm.days.includes(currentIsoDay)) continue;
+        if (alarm.time === currentHHMM) {
+          const fireKey = `${alarm.id}_${todayKey}_${currentHHMM}`;
+          if (!firedAlarmKeysRef.current.has(fireKey)) {
+            firedAlarmKeysRef.current.add(fireKey);
+            pushNotification({
+              id: fireKey,
+              kind: 'alarm',
+              title: alarm.label,
+              subtitle: `Wecker · ${alarm.time} Uhr`,
+              triggeredAt: now.toISOString(),
+              snoozeMinutes: alarm.snoozeMinutes,
+              sound: alarm.sound,
+              sourceId: alarm.id,
+            });
+          }
+        }
+      }
+
+      // 2. Check upcoming event reminders within the next 24h
+      const visibleIds = new Set(sources.filter((s) => s.visible).map((s) => s.id));
+      const upcoming = expandEventsInRange(
+        events,
+        visibleIds,
+        startOfDay(now),
+        endOfDay(addDays(now, 1))
+      );
+
+      for (const inst of upcoming) {
+        if (inst.reminderMinutes === undefined || inst.allDay) continue;
+        const triggerTime = inst.start.getTime() - inst.reminderMinutes * 60000;
+        const diffMs = now.getTime() - triggerTime;
+        if (diffMs >= 0 && diffMs < 60000) {
+          const fireKey = `evrem_${inst.instanceId}_${inst.reminderMinutes}`;
+          if (!firedEventRemindersRef.current.has(fireKey)) {
+            firedEventRemindersRef.current.add(fireKey);
+            pushNotification({
+              id: fireKey,
+              kind: 'event',
+              title: inst.title,
+              subtitle: `Beginnt um ${formatTime(inst.start)} Uhr${
+                inst.location ? ` · ${inst.location}` : ''
+              }`,
+              triggeredAt: now.toISOString(),
+              snoozeMinutes: 5,
+              sound: 'chime',
+              sourceId: inst.eventId,
+            });
+          }
+        }
+      }
+    };
+
+    checkRemindersAndAlarms();
+    const intervalId = window.setInterval(checkRemindersAndAlarms, 10000);
+    return () => window.clearInterval(intervalId);
+  }, [alarms, events, sources, pushNotification]);
+
+  // Keyboard shortcuts (when not typing in inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickAddOpen((v) => !v);
+        return;
+      }
+
+      if (isInput || editingEventId || newEventSlot || quickAddOpen) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 't') {
+        setSelectedDate(new Date());
+      } else if (key === 'n') {
+        e.preventDefault();
+        setQuickAddOpen(true);
+      } else if (activeSection === 'calendar') {
+        if (key === 'm') setViewMode('month');
+        else if (key === 'w') setViewMode('week');
+        else if (key === 'd') setViewMode('day');
+        else if (key === 'a') setViewMode('agenda');
+        else if (e.key === 'ArrowLeft') handleNavigatePeriod(-1);
+        else if (e.key === 'ArrowRight') handleNavigatePeriod(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  // Compute event date keys for mini calendar dots (current +/- 2 months)
+  const eventDateKeys = useMemo(() => {
+    const visibleIds = new Set(sources.filter((s) => s.visible).map((s) => s.id));
+    const start = addMonths(startOfDay(selectedDate), -2);
+    const end = addMonths(endOfDay(selectedDate), 2);
+    const list = expandEventsInRange(events, visibleIds, start, end);
+    const keys = new Set<string>();
+    for (const inst of list) {
+      keys.add(toDateKey(inst.start));
+    }
+    return keys;
+  }, [events, sources, selectedDate]);
+
+  const handleNavigatePeriod = (direction: -1 | 1) => {
+    setSelectedDate((prev) => {
+      if (viewMode === 'month') return addMonths(prev, direction);
+      if (viewMode === 'week') return addDays(prev, direction * 7);
+      if (viewMode === 'day') return addDays(prev, direction);
+      return addDays(prev, direction * 14);
+    });
+  };
+
+  const handleOpenNewEvent = (start?: Date, end?: Date, allDay = false) => {
+    const base = start || new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 10, 0);
+    const endDt = end || new Date(base.getTime() + 60 * 60000);
+    setEditingEventId(null);
+    setNewEventSlot({ start: base, end: endDt, allDay });
+  };
+
+  const handleSaveEvent = (ev: CalendarEvent) => {
+    setEvents((prev) => {
+      const exists = prev.some((x) => x.id === ev.id);
+      return exists ? prev.map((x) => (x.id === ev.id ? ev : x)) : [...prev, ev];
+    });
+    setEditingEventId(null);
+    setNewEventSlot(null);
+  };
+
+  const handleDeleteEvent = (eventId: string) => {
+    setEvents((prev) => prev.filter((e) => e.id !== eventId));
+    setEditingEventId(null);
+  };
+
+  const handleDuplicateEvent = (ev: CalendarEvent) => {
+    const copy: CalendarEvent = {
+      ...ev,
+      id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: `${ev.title} (Kopie)`,
+    };
+    setEvents((prev) => [...prev, copy]);
+    setEditingEventId(null);
+  };
+
+  const handleSyncAll = () => {
+    setIsSyncingAll(true);
+    setSources((prev) =>
+      prev.map((s) =>
+        s.provider !== 'local' && s.syncStatus !== 'offline_readonly'
+          ? { ...s, syncStatus: 'syncing' }
+          : s
+      )
+    );
+    window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      setSources((prev) =>
+        prev.map((s) =>
+          s.syncStatus === 'syncing'
+            ? { ...s, syncStatus: 'synced', lastSyncedAt: nowIso }
+            : s
+        )
+      );
+      setIsSyncingAll(false);
+    }, 650);
+  };
+
+  const handleSyncSingleSource = (sourceId: string) => {
+    setSources((prev) =>
+      prev.map((s) => (s.id === sourceId ? { ...s, syncStatus: 'syncing' } : s))
+    );
+    window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      setSources((prev) =>
+        prev.map((s) =>
+          s.id === sourceId
+            ? { ...s, syncStatus: 'synced', lastSyncedAt: nowIso }
+            : s
+        )
+      );
+    }, 550);
+  };
+
+  const handleToggleOfflineMode = (sourceId: string) => {
+    setSources((prev) =>
+      prev.map((s) => {
+        if (s.id !== sourceId) return s;
+        const goingOnline = s.syncStatus === 'offline_readonly' || s.syncStatus === 'error';
+        return {
+          ...s,
+          syncStatus: goingOnline ? 'synced' : 'offline_readonly',
+          lastSyncedAt: goingOnline ? new Date().toISOString() : s.lastSyncedAt,
+        };
+      })
+    );
+  };
+
+  const handleSnoozeNotification = (notif: ActiveNotification, minutes: number) => {
+    setNotifications((prev) => prev.filter((x) => x.id !== notif.id));
+    const timeoutId = window.setTimeout(() => {
+      pushNotification({
+        ...notif,
+        id: `${notif.id}_snooze_${Date.now()}`,
+        subtitle: `Erneut erinnert nach ${minutes} Min. · ${notif.subtitle}`,
+        triggeredAt: new Date().toISOString(),
+      });
+    }, minutes * 60000);
+    snoozeTimeoutsRef.current.push(timeoutId);
+  };
+
+  const handleResetDemoData = () => {
+    setSources(createInitialSources());
+    setEvents(createInitialEvents());
+    setTasks(createInitialTasks());
+    setAlarms(createInitialAlarms());
+    setWorldClocks(createInitialWorldClocks());
+    setSettings(DEFAULT_SETTINGS);
+  };
+
+  // Current period title for Calendar Top Bar
+  const periodTitle = useMemo(() => {
+    if (viewMode === 'month') {
+      return `${GERMAN_MONTHS[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`;
+    }
+    if (viewMode === 'week') {
+      const start = startOfWeek(selectedDate, true);
+      const end = addDays(start, 6);
+      const kw = getIsoWeekNumber(start);
+      if (start.getMonth() === end.getMonth()) {
+        return `${start.getDate()}.–${end.getDate()}. ${GERMAN_MONTHS[start.getMonth()]} ${start.getFullYear()} · KW ${kw}`;
+      }
+      return `${start.getDate()}. ${GERMAN_MONTHS[start.getMonth()].slice(0, 3)} – ${end.getDate()}. ${GERMAN_MONTHS[end.getMonth()].slice(0, 3)} ${end.getFullYear()} · KW ${kw}`;
+    }
+    if (viewMode === 'day') {
+      return formatGermanDate(selectedDate);
+    }
+    return `Agenda · ${GERMAN_MONTHS[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`;
+  }, [viewMode, selectedDate]);
+
+  const editingEvent = editingEventId
+    ? events.find((e) => e.id === editingEventId) || null
+    : null;
+
+  const openTasksCount = tasks.filter((t) => !t.completed).length;
+  const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
+      {/* Top Bar: Clean 3-zone header */}
+      <header className="h-14 shrink-0 px-4 lg:px-6 bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+        {/* Zone 1: Brand */}
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            aria-label="Seitenleiste öffnen"
+            onClick={() => setMobileSidebarOpen(true)}
+            className="lg:hidden p-1.5 -ml-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+            Clockenstein
+          </span>
+        </div>
+
+        {/* Zone 2: Contextual Navigation */}
+        {activeSection === 'calendar' ? (
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(new Date())}
+                className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Heute
+              </button>
+              <button
+                type="button"
+                aria-label="Vorheriger Zeitraum"
+                onClick={() => handleNavigatePeriod(-1)}
+                className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Nächster Zeitraum"
+                onClick={() => handleNavigatePeriod(1)}
+                className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <h1 className="hidden sm:block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {periodTitle}
+            </h1>
+
+            <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 shrink-0 ml-2">
+              {(
+                [
+                  ['month', 'Monat'],
+                  ['week', 'Woche'],
+                  ['day', 'Tag'],
+                  ['agenda', 'Agenda'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    viewMode === mode
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="text-sm font-medium text-slate-600 dark:text-slate-300 truncate">
+            {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
+            {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
+            {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
+            {activeSection === 'sources' && 'Kalenderquellen & Sync'}
+            {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
+          </div>
+        )}
+
+        {/* Zone 3: Quick Add + Theme */}
+        <div className="flex items-center gap-2 shrink-0">
+          {timerRunning && activeSection !== 'clocks' && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('clocks')}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-mono tabular-nums font-medium text-emerald-800 dark:text-emerald-300 cursor-pointer whitespace-nowrap"
+            >
+              {pad2(Math.floor(timerSecondsLeft / 60))}:{pad2(timerSecondsLeft % 60)}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setQuickAddOpen(true)}
+            title="Schnelleingabe (Strg+K oder N)"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Schnelleingabe</span>
+          </button>
+
+          <button
+            type="button"
+            title={
+              settings.theme === 'system'
+                ? `Theme: System / GTK3 (${systemPrefersDark ? 'Dunkel' : 'Hell'}) – Klicken zum Wechseln`
+                : settings.theme === 'dark'
+                ? 'Theme: Dunkel – Klicken zum Wechseln'
+                : 'Theme: Hell – Klicken zum Wechseln'
+            }
+            aria-label="Farbschema wechseln (System / Hell / Dunkel)"
+            onClick={() =>
+              setSettings((s) => ({
+                ...s,
+                theme:
+                  s.theme === 'system'
+                    ? 'light'
+                    : s.theme === 'light'
+                    ? 'dark'
+                    : 'system',
+              }))
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {settings.theme === 'system' ? (
+              <Monitor className="w-3.5 h-3.5" />
+            ) : settings.theme === 'dark' ? (
+              <Moon className="w-3.5 h-3.5" />
+            ) : (
+              <Sun className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden xl:inline">
+              {settings.theme === 'system'
+                ? 'GTK3/System'
+                : settings.theme === 'dark'
+                ? 'Dunkel'
+                : 'Hell'}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Calendar View Switcher */}
+      {activeSection === 'calendar' && (
+        <div className="md:hidden px-4 py-2 bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+            {periodTitle}
+          </span>
+          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+            {(
+              [
+                ['month', 'Monat'],
+                ['week', 'Woche'],
+                ['day', 'Tag'],
+                ['agenda', 'Agenda'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setViewMode(mode)}
+                className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                  viewMode === mode
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace Area */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <Sidebar
+          activeSection={activeSection}
+          onSelectSection={setActiveSection}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          sources={sources}
+          onToggleSourceVisibility={(id) =>
+            setSources((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
+            )
+          }
+          onNewEvent={() => handleOpenNewEvent()}
+          onSyncAll={handleSyncAll}
+          isSyncingAll={isSyncingAll}
+          openTasksCount={openTasksCount}
+          activeAlarmsCount={activeAlarmsCount}
+          eventDateKeys={eventDateKeys}
+          showWeekNumbers={settings.showWeekNumbers}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+        />
+
+        <main className="flex-1 min-w-0 h-full overflow-hidden">
+          {activeSection === 'calendar' && (
+            <CalendarViews
+              viewMode={viewMode}
+              selectedDate={selectedDate}
+              events={events}
+              sources={sources}
+              showWeekNumbers={settings.showWeekNumbers}
+              workdayStartHour={settings.workdayStartHour}
+              workdayEndHour={settings.workdayEndHour}
+              onSelectDate={setSelectedDate}
+              onChangeView={setViewMode}
+              onClickEvent={(id) => {
+                setNewEventSlot(null);
+                setEditingEventId(id);
+              }}
+              onCreateAtSlot={(start, end, allDay) => handleOpenNewEvent(start, end, allDay)}
+            />
+          )}
+
+          {activeSection === 'tasks' && (
+            <TasksWorkspace
+              tasks={tasks}
+              events={events}
+              sources={sources}
+              workdayStartHour={settings.workdayStartHour}
+              workdayEndHour={settings.workdayEndHour}
+              onAddTask={(task) => setTasks((prev) => [task, ...prev])}
+              onToggleTask={(taskId) =>
+                setTasks((prev) =>
+                  prev.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t))
+                )
+              }
+              onDeleteTask={(taskId) =>
+                setTasks((prev) => prev.filter((t) => t.id !== taskId))
+              }
+              onScheduleTaskAsEvent={(task, ev) => {
+                setEvents((prev) => [...prev, ev]);
+                setTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === task.id ? { ...t, scheduledEventId: ev.id } : t
+                  )
+                );
+              }}
+            />
+          )}
+
+          {activeSection === 'clocks' && (
+            <ClocksWorkspace
+              alarms={alarms}
+              onAddAlarm={(alarm) => setAlarms((prev) => [...prev, alarm])}
+              onToggleAlarm={(id) =>
+                setAlarms((prev) =>
+                  prev.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a))
+                )
+              }
+              onDeleteAlarm={(id) =>
+                setAlarms((prev) => prev.filter((a) => a.id !== id))
+              }
+              onTestAlarm={(alarm) =>
+                pushNotification({
+                  id: `test_alarm_${Date.now()}`,
+                  kind: 'alarm',
+                  title: alarm.label,
+                  subtitle: `Wecker-Test · ${alarm.time} Uhr`,
+                  triggeredAt: new Date().toISOString(),
+                  snoozeMinutes: alarm.snoozeMinutes,
+                  sound: alarm.sound,
+                  sourceId: alarm.id,
+                })
+              }
+              timerSecondsLeft={timerSecondsLeft}
+              timerTotalSeconds={timerTotalSeconds}
+              timerRunning={timerRunning}
+              timerLabel={timerLabel}
+              onStartPauseTimer={() => {
+                if (timerSecondsLeft === 0) {
+                  setTimerSecondsLeft(timerTotalSeconds);
+                }
+                setTimerRunning((r) => !r);
+              }}
+              onResetTimer={() => {
+                setTimerRunning(false);
+                setTimerSecondsLeft(timerTotalSeconds);
+              }}
+              onSelectTimerPreset={(minutes, label) => {
+                setTimerRunning(false);
+                setTimerTotalSeconds(minutes * 60);
+                setTimerSecondsLeft(minutes * 60);
+                setTimerLabel(label);
+              }}
+            />
+          )}
+
+          {activeSection === 'worldclock' && (
+            <WorldClockWorkspace
+              cities={worldClocks}
+              onAddCity={(city) => setWorldClocks((prev) => [...prev, city])}
+              onRemoveCity={(id) =>
+                setWorldClocks((prev) => prev.filter((c) => c.id !== id))
+              }
+              onScheduleAtHour={(date) => {
+                const start = new Date(date);
+                start.setMinutes(0, 0, 0);
+                const end = new Date(start.getTime() + 60 * 60000);
+                setSelectedDate(start);
+                setActiveSection('calendar');
+                handleOpenNewEvent(start, end, false);
+              }}
+            />
+          )}
+
+          {activeSection === 'sources' && (
+            <SourcesWorkspace
+              sources={sources}
+              events={events}
+              settings={settings}
+              onAddSource={(src) => setSources((prev) => [...prev, src])}
+              onDeleteSource={(id) => {
+                setSources((prev) => prev.filter((s) => s.id !== id));
+                setEvents((prev) => prev.filter((e) => e.calendarId !== id));
+              }}
+              onToggleOfflineMode={handleToggleOfflineMode}
+              onSyncSource={handleSyncSingleSource}
+              onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
+              onUpdateSettings={(partial) =>
+                setSettings((prev) => ({ ...prev, ...partial }))
+              }
+              onResetDemoData={handleResetDemoData}
+            />
+          )}
+
+          {activeSection === 'install' && (
+            <InstallWorkspace
+              settings={settings}
+              systemPrefersDark={systemPrefersDark}
+              onUpdateSettings={(partial) =>
+                setSettings((prev) => ({ ...prev, ...partial }))
+              }
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Event Editor Modal */}
+      {(editingEvent || newEventSlot) && (
+        <EventModal
+          event={editingEvent}
+          initialSlot={newEventSlot || undefined}
+          sources={sources}
+          allEvents={events}
+          onSave={handleSaveEvent}
+          onDelete={handleDeleteEvent}
+          onDuplicate={handleDuplicateEvent}
+          onClose={() => {
+            setEditingEventId(null);
+            setNewEventSlot(null);
+          }}
+        />
+      )}
+
+      {/* Quick Add Modal */}
+      {quickAddOpen && (
+        <QuickAddModal
+          sources={sources}
+          selectedDate={selectedDate}
+          onCreate={(ev) => {
+            setEvents((prev) => [...prev, ev]);
+            setSelectedDate(parseLocalDateTime(ev.start));
+          }}
+          onClose={() => setQuickAddOpen(false)}
+        />
+      )}
+
+      {/* Active Notification & Alarm Agent */}
+      <NotificationBanner
+        notifications={notifications}
+        onDismiss={(id) =>
+          setNotifications((prev) => prev.filter((n) => n.id !== id))
+        }
+        onSnooze={handleSnoozeNotification}
+      />
+    </div>
+  );
+}

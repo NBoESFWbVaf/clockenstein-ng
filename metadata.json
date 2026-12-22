@@ -1,0 +1,6 @@
+{
+  "name": "Clockenstein",
+  "description": "Erweiterte Kalender-, Erinnerungs-, Aufgaben- und Wecker-Anwendung inspiriert vom XApp-Projekt Clockenstein mit lokalem Speicher, CalDAV-Statusverwaltung, Serienterminen, Zeitblockung und ICS-Import/Export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

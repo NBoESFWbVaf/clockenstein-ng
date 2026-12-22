@@ -1,0 +1,830 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Calendar as CalendarIcon,
+  Clock,
+  MapPin,
+  Plus,
+  Repeat,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import {
+  CalendarEvent,
+  CalendarSource,
+  CalendarViewMode,
+  ExpandedEventInstance,
+} from '../types/clockenstein';
+import {
+  addDays,
+  endOfDay,
+  expandEventsInRange,
+  findConflictingEvents,
+  findNextFreeSlots,
+  formatDuration,
+  formatGermanDate,
+  formatRecurrenceLabel,
+  formatReminderLabel,
+  formatShortGermanDate,
+  formatTime,
+  GERMAN_WEEKDAYS_SHORT,
+  getIsoWeekNumber,
+  getMonthGridDays,
+  isSameDay,
+  pad2,
+  startOfDay,
+  startOfWeek,
+  toDateKey,
+} from '../utils/dateUtils';
+
+interface CalendarViewsProps {
+  viewMode: CalendarViewMode;
+  selectedDate: Date;
+  events: CalendarEvent[];
+  sources: CalendarSource[];
+  showWeekNumbers: boolean;
+  workdayStartHour: number;
+  workdayEndHour: number;
+  onSelectDate: (date: Date) => void;
+  onChangeView: (mode: CalendarViewMode) => void;
+  onClickEvent: (eventId: string) => void;
+  onCreateAtSlot: (start: Date, end: Date, allDay?: boolean) => void;
+}
+
+const HOUR_HEIGHT = 60; // px per hour in Week/Day grids
+
+export const CalendarViews: React.FC<CalendarViewsProps> = ({
+  viewMode,
+  selectedDate,
+  events,
+  sources,
+  showWeekNumbers,
+  workdayStartHour,
+  workdayEndHour,
+  onSelectDate,
+  onChangeView,
+  onClickEvent,
+  onCreateAtSlot,
+}) => {
+  const [agendaQuery, setAgendaQuery] = useState('');
+  const [freeSlotDuration, setFreeSlotDuration] = useState(60);
+  const [now, setNow] = useState(() => new Date());
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if ((viewMode === 'week' || viewMode === 'day') && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
+    }
+  }, [viewMode, workdayStartHour]);
+
+  const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const visibleCalendarIds = useMemo(
+    () => new Set(sources.filter((s) => s.visible).map((s) => s.id)),
+    [sources]
+  );
+
+  // Date range for current view
+  const { rangeStart, rangeEnd, gridDays } = useMemo(() => {
+    if (viewMode === 'month') {
+      const days = getMonthGridDays(selectedDate.getFullYear(), selectedDate.getMonth(), true);
+      return {
+        rangeStart: startOfDay(days[0]),
+        rangeEnd: endOfDay(days[days.length - 1]),
+        gridDays: days,
+      };
+    }
+    if (viewMode === 'week') {
+      const start = startOfWeek(selectedDate, true);
+      const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+      return {
+        rangeStart: startOfDay(days[0]),
+        rangeEnd: endOfDay(days[6]),
+        gridDays: days,
+      };
+    }
+    if (viewMode === 'day') {
+      const day = startOfDay(selectedDate);
+      return {
+        rangeStart: day,
+        rangeEnd: endOfDay(day),
+        gridDays: [day],
+      };
+    }
+    // Agenda: 45 days forward from selectedDate
+    const start = startOfDay(selectedDate);
+    const end = endOfDay(addDays(start, 45));
+    return {
+      rangeStart: start,
+      rangeEnd: end,
+      gridDays: [],
+    };
+  }, [viewMode, selectedDate]);
+
+  const instances = useMemo(
+    () => expandEventsInRange(events, visibleCalendarIds, rangeStart, rangeEnd),
+    [events, visibleCalendarIds, rangeStart, rangeEnd]
+  );
+
+  const freeSlots = useMemo(() => {
+    if (viewMode !== 'day') return [];
+    return findNextFreeSlots(
+      events,
+      visibleCalendarIds,
+      freeSlotDuration,
+      workdayStartHour,
+      workdayEndHour,
+      selectedDate,
+      4
+    );
+  }, [viewMode, events, visibleCalendarIds, freeSlotDuration, workdayStartHour, workdayEndHour, selectedDate]);
+
+  const getColor = (calId: string) => sourceMap.get(calId)?.color || '#1E8E5A';
+
+  /* ==================== MONTH VIEW ==================== */
+  if (viewMode === 'month') {
+    const weeks = Array.from({ length: 6 }, (_, i) => gridDays.slice(i * 7, i * 7 + 7));
+    return (
+      <div className="flex flex-col h-full bg-white dark:bg-[#0F151D]">
+        {/* Weekday header */}
+        <div
+          className={`grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111821] ${
+            showWeekNumbers ? 'grid-cols-[44px_repeat(7,minmax(0,1fr))]' : 'grid-cols-7'
+          }`}
+        >
+          {showWeekNumbers && (
+            <div className="py-2.5 text-center text-xs font-mono text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800">
+              KW
+            </div>
+          )}
+          {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
+            <div
+              key={wd}
+              className={`py-2.5 px-3 text-xs font-semibold ${
+                i >= 5
+                  ? 'text-slate-500 dark:text-slate-400'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {wd}
+            </div>
+          ))}
+        </div>
+
+        {/* 6 week rows */}
+        <div className="flex-1 grid grid-rows-6 min-h-0">
+          {weeks.map((weekDays, wIdx) => {
+            const kw = getIsoWeekNumber(weekDays[0]);
+            return (
+              <div
+                key={wIdx}
+                className={`grid border-b border-slate-200 dark:border-slate-800 last:border-b-0 min-h-[112px] ${
+                  showWeekNumbers ? 'grid-cols-[44px_repeat(7,minmax(0,1fr))]' : 'grid-cols-7'
+                }`}
+              >
+                {showWeekNumbers && (
+                  <div className="pt-2 text-center text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-[#111821]/40">
+                    {kw}
+                  </div>
+                )}
+                {weekDays.map((day) => {
+                  const dayKey = toDateKey(day);
+                  const inMonth = day.getMonth() === selectedDate.getMonth();
+                  const isToday = isSameDay(day, now);
+                  const isSelected = isSameDay(day, selectedDate);
+                  const dayEvents = instances.filter(
+                    (inst) => inst.start <= endOfDay(day) && inst.end >= startOfDay(day)
+                  );
+                  const maxVisible = 3;
+                  const hiddenCount = Math.max(0, dayEvents.length - maxVisible);
+
+                  return (
+                    <div
+                      key={dayKey}
+                      onClick={() => onSelectDate(day)}
+                      onDoubleClick={() => {
+                        const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0);
+                        const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10, 0);
+                        onCreateAtSlot(s, e, false);
+                      }}
+                      className={`group p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0 flex flex-col min-w-0 transition-colors cursor-pointer ${
+                        !inMonth
+                          ? 'bg-slate-50/60 dark:bg-[#0B1117]/60'
+                          : isSelected
+                          ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectDate(day);
+                            onChangeView('day');
+                          }}
+                          className={`h-6 min-w-6 px-1.5 rounded-md text-xs font-mono tabular-nums inline-flex items-center justify-center transition-colors cursor-pointer ${
+                            isToday
+                              ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                              : inMonth
+                              ? 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                              : 'text-slate-400 dark:text-slate-600'
+                          }`}
+                        >
+                          {day.getDate()}
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label={`Termin am ${day.getDate()}. erstellen`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10, 0);
+                            const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 11, 0);
+                            onCreateAtSlot(s, end, false);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-opacity cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-1 flex-1 min-w-0">
+                        {dayEvents.slice(0, maxVisible).map((inst) => {
+                          const color = getColor(inst.calendarId);
+                          return (
+                            <button
+                              key={inst.instanceId}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onClickEvent(inst.eventId);
+                              }}
+                              className="w-full text-left px-1.5 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border transition-opacity hover:opacity-90 cursor-pointer"
+                              style={{
+                                backgroundColor: `${color}16`,
+                                borderColor: `${color}3D`,
+                              }}
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: color }}
+                              />
+                              {!inst.allDay && (
+                                <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
+                                  {formatTime(inst.start)}
+                                </span>
+                              )}
+                              <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+                                {inst.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        {hiddenCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectDate(day);
+                              onChangeView('day');
+                            }}
+                            className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 px-1.5 cursor-pointer"
+                          >
+                            +{hiddenCount} weitere
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  /* ==================== WEEK & DAY TIMELINE VIEW ==================== */
+  if (viewMode === 'week' || viewMode === 'day') {
+    const hours = Array.from({ length: 24 }, (_, i) => i);
+    const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
+
+    const dayAllDayEvents = (day: Date) =>
+      instances.filter(
+        (inst) => inst.allDay && inst.start <= endOfDay(day) && inst.end >= startOfDay(day)
+      );
+
+    const dayTimedEvents = (day: Date) =>
+      instances.filter((inst) => !inst.allDay && isSameDay(inst.start, day));
+
+    const computePositionedEvents = (dayEvents: ExpandedEventInstance[]) => {
+      const sorted = [...dayEvents].sort((a, b) => a.start.getTime() - b.start.getTime());
+      const columns: ExpandedEventInstance[][] = [];
+      const positioned: {
+        inst: ExpandedEventInstance;
+        col: number;
+        totalCols: number;
+        hasConflict: boolean;
+      }[] = [];
+
+      for (const inst of sorted) {
+        let placedCol = -1;
+        for (let c = 0; c < columns.length; c++) {
+          const lastInCol = columns[c][columns[c].length - 1];
+          if (lastInCol.end.getTime() <= inst.start.getTime()) {
+            columns[c].push(inst);
+            placedCol = c;
+            break;
+          }
+        }
+        if (placedCol === -1) {
+          columns.push([inst]);
+          placedCol = columns.length - 1;
+        }
+        const conflicts = findConflictingEvents(sorted, inst.start, inst.end, inst.eventId);
+        positioned.push({
+          inst,
+          col: placedCol,
+          totalCols: 1,
+          hasConflict: conflicts.length > 0,
+        });
+      }
+
+      const maxCols = Math.max(1, columns.length);
+      return positioned.map((p) => ({
+        ...p,
+        totalCols: p.hasConflict ? maxCols : 1,
+      }));
+    };
+
+    const timeline = (
+      <div className="flex flex-col flex-1 min-w-0 h-full bg-white dark:bg-[#0F151D]">
+        {/* Day columns header */}
+        <div
+          className="grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111821] shrink-0 pr-2"
+          style={{
+            gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+          }}
+        >
+          <div className="py-3 px-2 text-center text-[11px] font-mono text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 flex items-center justify-center">
+            KW {getIsoWeekNumber(gridDays[0])}
+          </div>
+          {gridDays.map((day) => {
+            const isToday = isSameDay(day, now);
+            const isSelected = isSameDay(day, selectedDate);
+            return (
+              <button
+                key={toDateKey(day)}
+                type="button"
+                onClick={() => onSelectDate(day)}
+                className={`py-2.5 px-3 text-left border-r border-slate-200 dark:border-slate-800 last:border-r-0 transition-colors cursor-pointer ${
+                  isSelected && viewMode === 'week'
+                    ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
+                    : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+                }`}
+              >
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {GERMAN_WEEKDAYS_SHORT[(day.getDay() + 6) % 7]}
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <span
+                    className={`font-mono tabular-nums text-lg font-semibold leading-none ${
+                      isToday
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {day.getDate()}
+                  </span>
+                  {isToday && (
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Heute
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* All-day strip */}
+        <div
+          className="grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-[#111821]/40 shrink-0 pr-2"
+          style={{
+            gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+          }}
+        >
+          <div className="py-2 px-2 text-[11px] text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800 flex items-center justify-end">
+            Ganztägig
+          </div>
+          {gridDays.map((day) => {
+            const allDays = dayAllDayEvents(day);
+            return (
+              <div
+                key={`allday_${toDateKey(day)}`}
+                className="p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0 space-y-1 min-h-[34px]"
+              >
+                {allDays.map((inst) => {
+                  const color = getColor(inst.calendarId);
+                  return (
+                    <button
+                      key={inst.instanceId}
+                      type="button"
+                      onClick={() => onClickEvent(inst.eventId)}
+                      className="w-full text-left px-2 py-0.5 rounded text-xs font-medium truncate border cursor-pointer"
+                      style={{
+                        backgroundColor: `${color}1C`,
+                        borderColor: `${color}45`,
+                      }}
+                    >
+                      <span className="text-slate-900 dark:text-slate-100">{inst.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Scrollable hourly grid */}
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto relative"
+          style={{ scrollbarGutter: 'stable' }}
+        >
+          <div
+            className="grid relative"
+            style={{
+              gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+              height: `${24 * HOUR_HEIGHT}px`,
+            }}
+          >
+            {/* Hour labels column — positioned at exact pixel coordinates (no cumulative margin drift) */}
+            <div
+              className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none"
+              style={{ height: `${24 * HOUR_HEIGHT}px` }}
+            >
+              {hours.map((h) => (
+                <div
+                  key={h}
+                  style={{ top: `${h * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
+                  className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent"
+                >
+                  <span
+                    className={`inline-block leading-none ${
+                      h === 0 ? 'translate-y-1' : '-translate-y-1.5'
+                    }`}
+                  >
+                    {pad2(h)}:00
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Day columns */}
+            {gridDays.map((day) => {
+              const timed = computePositionedEvents(dayTimedEvents(day));
+              const isToday = isSameDay(day, now);
+              return (
+                <div
+                  key={`col_${toDateKey(day)}`}
+                  style={{ height: `${24 * HOUR_HEIGHT}px` }}
+                  className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0"
+                >
+                  {/* Hour slots */}
+                  {hours.map((h) => {
+                    const isWorkHour = h >= workdayStartHour && h < workdayEndHour;
+                    return (
+                      <div
+                        key={h}
+                        onClick={() => {
+                          const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, 0);
+                          const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1, 0);
+                          onCreateAtSlot(s, e, false);
+                        }}
+                        style={{ height: `${HOUR_HEIGHT}px` }}
+                        className={`box-border border-b border-slate-100 dark:border-slate-800/70 transition-colors hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer ${
+                          isWorkHour ? '' : 'bg-slate-50/50 dark:bg-[#0B1117]/40'
+                        }`}
+                      />
+                    );
+                  })}
+
+                  {/* Current time indicator line */}
+                  {isToday && (
+                    <div
+                      aria-hidden="true"
+                      style={{ top: `${(currentMinutesOfDay / 60) * HOUR_HEIGHT}px` }}
+                      className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
+                      <div className="h-[1.5px] bg-rose-600 w-full" />
+                    </div>
+                  )}
+
+                  {/* Timed event blocks */}
+                  {timed.map(({ inst, col, totalCols, hasConflict }) => {
+                    const startMin = inst.start.getHours() * 60 + inst.start.getMinutes();
+                    const rawEndMin = isSameDay(inst.start, inst.end)
+                      ? inst.end.getHours() * 60 + inst.end.getMinutes()
+                      : 24 * 60;
+                    const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
+                    const topPx = (startMin / 60) * HOUR_HEIGHT;
+                    const heightPx = Math.max(28, ((endMin - startMin) / 60) * HOUR_HEIGHT - 2);
+                    const widthPct = 100 / totalCols;
+                    const leftPct = col * widthPct;
+                    const color = getColor(inst.calendarId);
+
+                    return (
+                      <button
+                        key={inst.instanceId}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClickEvent(inst.eventId);
+                        }}
+                        style={{
+                          top: `${topPx}px`,
+                          height: `${heightPx}px`,
+                          left: `calc(${leftPct}% + 3px)`,
+                          width: `calc(${widthPct}% - 6px)`,
+                          backgroundColor: `${color}1C`,
+                          borderColor: hasConflict ? '#D97706' : `${color}55`,
+                        }}
+                        className="absolute z-10 rounded-md border px-2 py-1 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: color }}
+                          />
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {inst.title}
+                          </span>
+                          {hasConflict && (
+                            <span title="Zeitlicher Konflikt erkannt" className="shrink-0 text-amber-600 dark:text-amber-400">
+                              <AlertTriangle className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                          {formatTime(inst.start)}–{formatTime(inst.end)}
+                          {inst.location ? ` · ${inst.location}` : ''}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+
+    if (viewMode === 'week') {
+      return timeline;
+    }
+
+    // Day view: Timeline + Right Free-Slot & Summary Rail
+    const selectedDayEvents = instances;
+    return (
+      <div className="flex flex-col xl:flex-row h-full min-h-0">
+        <div className="flex-1 min-w-0 h-full">{timeline}</div>
+        <aside className="w-full xl:w-[320px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#111821] p-5 overflow-y-auto space-y-6">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Tagesübersicht
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              {formatGermanDate(selectedDate)} · {selectedDayEvents.length}{' '}
+              {selectedDayEvents.length === 1 ? 'Termin' : 'Termine'}
+            </p>
+          </div>
+
+          {/* Free Slot Finder */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <Sparkles className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <span>Freie Zeitfenster</span>
+              </div>
+              <select
+                aria-label="Gewünschte Dauer"
+                value={freeSlotDuration}
+                onChange={(e) => setFreeSlotDuration(Number(e.target.value))}
+                className="text-xs font-mono tabular-nums px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+              >
+                <option value={30}>30 Min.</option>
+                <option value={45}>45 Min.</option>
+                <option value={60}>60 Min.</option>
+                <option value={90}>90 Min.</option>
+              </select>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Konfliktfreie Slots zwischen {pad2(workdayStartHour)}:00 und {pad2(workdayEndHour)}:00 Uhr.
+            </p>
+            <div className="space-y-2">
+              {freeSlots.map((slot, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => onCreateAtSlot(slot.start, slot.end, false)}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F151D] hover:border-emerald-600 dark:hover:border-emerald-500 text-left transition-colors cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {formatShortGermanDate(slot.start)}
+                    </div>
+                    <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {formatTime(slot.start)} – {formatTime(slot.end)}
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                    Buchen
+                  </span>
+                </button>
+              ))}
+              {freeSlots.length === 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Keine freien Zeitfenster im gewählten Zeitraum verfügbar.
+                </p>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+    );
+  }
+
+  /* ==================== AGENDA VIEW ==================== */
+  const filteredInstances = instances.filter((inst) => {
+    if (!agendaQuery.trim()) return true;
+    const q = agendaQuery.toLowerCase();
+    return (
+      inst.title.toLowerCase().includes(q) ||
+      (inst.location || '').toLowerCase().includes(q) ||
+      (inst.description || '').toLowerCase().includes(q)
+    );
+  });
+
+  const groupedByDay = new Map<string, ExpandedEventInstance[]>();
+  for (const inst of filteredInstances) {
+    const k = toDateKey(inst.start);
+    const list = groupedByDay.get(k) || [];
+    list.push(inst);
+    groupedByDay.set(k, list);
+  }
+
+  return (
+    <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Search & filter header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Agenda der nächsten 45 Tage
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Ab {formatGermanDate(selectedDate, false)} · {filteredInstances.length} sichtbare Einträge
+            </p>
+          </div>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={agendaQuery}
+              onChange={(e) => setAgendaQuery(e.target.value)}
+              placeholder="Termine, Orte, Notizen durchsuchen…"
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+            />
+          </div>
+        </div>
+
+        {groupedByDay.size === 0 ? (
+          <div className="py-16 text-center space-y-3">
+            <CalendarIcon className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              Keine Termine für diese Auswahl gefunden
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Passen Sie den Suchbegriff oder die Kalenderfilter an oder erstellen Sie einen neuen Termin.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const s = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 10, 0);
+                const e = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 11, 0);
+                onCreateAtSlot(s, e, false);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Termin erstellen</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {Array.from(groupedByDay.entries()).map(([dateKey, dayList]) => {
+              const firstDate = dayList[0].start;
+              const isToday = isSameDay(firstDate, now);
+              return (
+                <section key={dateKey} className="space-y-2">
+                  <div className="flex items-baseline gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {formatGermanDate(firstDate)}
+                    </h3>
+                    {isToday && (
+                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                        · Heute
+                      </span>
+                    )}
+                    <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 ml-auto">
+                      KW {getIsoWeekNumber(firstDate)}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {dayList.map((inst) => {
+                      const src = sourceMap.get(inst.calendarId);
+                      const color = src?.color || '#1E8E5A';
+                      return (
+                        <button
+                          key={inst.instanceId}
+                          type="button"
+                          onClick={() => onClickEvent(inst.eventId)}
+                          className="w-full py-3 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5 text-left transition-colors cursor-pointer"
+                        >
+                          <div className="w-32 shrink-0 flex items-center gap-2">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                              {inst.allDay
+                                ? 'Ganztägig'
+                                : `${formatTime(inst.start)}–${formatTime(inst.end)}`}
+                            </span>
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {inst.title}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              <span>{src?.name || 'Kalender'}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {formatDuration(inst.start, inst.end, inst.allDay)}
+                              </span>
+                              {inst.location && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
+                                    <MapPin className="w-3 h-3 shrink-0" />
+                                    {inst.location}
+                                  </span>
+                                </>
+                              )}
+                              {inst.isRecurring && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Repeat className="w-3 h-3" />
+                                    {formatRecurrenceLabel(inst.recurrence)}
+                                  </span>
+                                </>
+                              )}
+                              {inst.reminderMinutes !== undefined && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Bell className="w-3 h-3" />
+                                    {formatReminderLabel(inst.reminderMinutes)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

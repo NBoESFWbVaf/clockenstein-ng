@@ -1,0 +1,385 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  Check,
+  Clock,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import {
+  CalendarEvent,
+  CalendarSource,
+  TaskItem,
+  TaskPriority,
+} from '../types/clockenstein';
+import {
+  findNextFreeSlots,
+  formatShortGermanDate,
+  formatTime,
+  toDateKey,
+  toLocalDateTimeInput,
+} from '../utils/dateUtils';
+
+interface TasksWorkspaceProps {
+  tasks: TaskItem[];
+  events: CalendarEvent[];
+  sources: CalendarSource[];
+  workdayStartHour: number;
+  workdayEndHour: number;
+  onAddTask: (task: TaskItem) => void;
+  onToggleTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string) => void;
+  onScheduleTaskAsEvent: (task: TaskItem, event: CalendarEvent) => void;
+}
+
+const PRIORITY_LABELS: Record<TaskPriority, string> = {
+  high: 'Hoch',
+  medium: 'Mittel',
+  low: 'Niedrig',
+};
+
+const PRIORITY_TEXT_CLASS: Record<TaskPriority, string> = {
+  high: 'text-rose-700 dark:text-rose-400',
+  medium: 'text-amber-700 dark:text-amber-400',
+  low: 'text-slate-500 dark:text-slate-400',
+};
+
+export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
+  tasks,
+  events,
+  sources,
+  workdayStartHour,
+  workdayEndHour,
+  onAddTask,
+  onToggleTask,
+  onDeleteTask,
+  onScheduleTaskAsEvent,
+}) => {
+  const writableSources = sources.filter(
+    (s) => !s.readOnly && s.syncStatus !== 'offline_readonly' && s.syncStatus !== 'error'
+  );
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
+  const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [durationMinutes, setDurationMinutes] = useState(45);
+  const [dueDate, setDueDate] = useState(toDateKey(new Date()));
+  const [calendarId, setCalendarId] = useState(writableSources[0]?.id || sources[0]?.id || '');
+  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('open');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
+
+  const filteredTasks = useMemo(() => {
+    return tasks
+      .filter((t) => {
+        if (filter === 'open') return !t.completed;
+        if (filter === 'done') return t.completed;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        const pOrder = { high: 0, medium: 1, low: 2 };
+        return pOrder[a.priority] - pOrder[b.priority];
+      });
+  }, [tasks, filter]);
+
+  const openCount = tasks.filter((t) => !t.completed).length;
+  const doneCount = tasks.filter((t) => t.completed).length;
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    onAddTask({
+      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      title: title.trim(),
+      notes: notes.trim() || undefined,
+      completed: false,
+      priority,
+      dueDate: dueDate || undefined,
+      durationMinutes,
+      calendarId: calendarId || writableSources[0]?.id || sources[0]?.id,
+      createdAt: new Date().toISOString(),
+    });
+    setTitle('');
+    setNotes('');
+  };
+
+  const handleTimebox = (task: TaskItem) => {
+    const slots = findNextFreeSlots(
+      events,
+      visibleIds,
+      task.durationMinutes,
+      workdayStartHour,
+      workdayEndHour,
+      new Date(),
+      1
+    );
+    const chosen = slots[0] || {
+      start: new Date(Date.now() + 30 * 60000),
+      end: new Date(Date.now() + (30 + task.durationMinutes) * 60000),
+    };
+    const targetCal =
+      writableSources.find((s) => s.id === task.calendarId)?.id ||
+      writableSources[0]?.id ||
+      sources[0]?.id;
+
+    const newEvent: CalendarEvent = {
+      id: `ev_tb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      calendarId: targetCal,
+      title: `Zeitblock: ${task.title}`,
+      description: task.notes,
+      start: toLocalDateTimeInput(chosen.start),
+      end: toLocalDateTimeInput(chosen.end),
+      allDay: false,
+      reminderMinutes: 10,
+      linkedTaskId: task.id,
+    };
+
+    onScheduleTaskAsEvent(task, newEvent);
+    setFeedback(
+      `„${task.title}“ wurde für ${formatShortGermanDate(chosen.start)}, ${formatTime(chosen.start)}–${formatTime(chosen.end)} eingeplant.`
+    );
+    window.setTimeout(() => setFeedback(null), 5000);
+  };
+
+  return (
+    <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+              Aufgaben & Zeitblockung
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+              Planen Sie offene Aufgaben per Klick direkt in den nächsten freien Kalenderslot.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 shrink-0 self-start">
+            {(
+              [
+                ['open', `Offen (${openCount})`],
+                ['done', `Erledigt (${doneCount})`],
+                ['all', `Alle (${tasks.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  filter === key
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {feedback && (
+          <div className="p-3.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-sm text-emerald-900 dark:text-emerald-200">
+            {feedback}
+          </div>
+        )}
+
+        {/* Create Task Form */}
+        <form
+          onSubmit={handleCreate}
+          className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#111821] space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Neue Aufgabe hinzufügen…"
+              className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+            />
+            <button
+              type="submit"
+              disabled={!title.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Aufgabe erstellen</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select
+              aria-label="Priorität"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as TaskPriority)}
+              className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+            >
+              <option value="high">Priorität: Hoch</option>
+              <option value="medium">Priorität: Mittel</option>
+              <option value="low">Priorität: Niedrig</option>
+            </select>
+
+            <select
+              aria-label="Geschätzte Dauer"
+              value={durationMinutes}
+              onChange={(e) => setDurationMinutes(Number(e.target.value))}
+              className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+            >
+              <option value={15}>15 Min. Zeitblock</option>
+              <option value={30}>30 Min. Zeitblock</option>
+              <option value={45}>45 Min. Zeitblock</option>
+              <option value={60}>60 Min. Zeitblock</option>
+              <option value={90}>90 Min. Zeitblock</option>
+              <option value={120}>120 Min. Zeitblock</option>
+            </select>
+
+            <input
+              type="date"
+              aria-label="Fälligkeitsdatum"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+            />
+
+            <select
+              aria-label="Kalender"
+              value={calendarId}
+              onChange={(e) => setCalendarId(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+            >
+              {writableSources.map((src) => (
+                <option key={src.id} value={src.id}>
+                  {src.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Optionale Notiz zur Aufgabe…"
+            className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+          />
+        </form>
+
+        {/* Task List */}
+        {filteredTasks.length === 0 ? (
+          <div className="py-12 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              Keine Aufgaben in dieser Ansicht
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Legen Sie oben eine neue Aufgabe an oder wechseln Sie den Filter.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+            {filteredTasks.map((task) => {
+              const src = sourceMap.get(task.calendarId);
+              return (
+                <div
+                  key={task.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <button
+                      type="button"
+                      aria-label={task.completed ? 'Als offen markieren' : 'Als erledigt markieren'}
+                      onClick={() => onToggleTask(task.id)}
+                      className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                        task.completed
+                          ? 'bg-emerald-700 border-emerald-700 dark:bg-emerald-600 dark:border-emerald-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600 hover:border-emerald-600'
+                      }`}
+                    >
+                      {task.completed && <Check className="w-3.5 h-3.5" />}
+                    </button>
+
+                    <div className="min-w-0">
+                      <div
+                        className={`text-sm font-medium ${
+                          task.completed
+                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {task.title}
+                      </div>
+                      {task.notes && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {task.notes}
+                        </p>
+                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        <span className={`font-medium ${PRIORITY_TEXT_CLASS[task.priority]}`}>
+                          {PRIORITY_LABELS[task.priority]}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                          <Clock className="w-3 h-3" />
+                          {task.durationMinutes} Min.
+                        </span>
+                        {task.dueDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">Fällig {task.dueDate}</span>
+                          </>
+                        )}
+                        {src && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: src.color }}
+                              />
+                              {src.name}
+                            </span>
+                          </>
+                        )}
+                        {task.scheduledEventId && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              Im Kalender eingeplant
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 pl-8 sm:pl-0">
+                    {!task.completed && (
+                      <button
+                        type="button"
+                        onClick={() => handleTimebox(task)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                        <span>Zeitblock planen</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Aufgabe löschen"
+                      onClick={() => onDeleteTask(task.id)}
+                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
