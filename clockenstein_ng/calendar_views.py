@@ -347,7 +347,12 @@ class CalendarViewsWidget(Gtk.Box):
     # ------------------------------------------------------------------
     def _build_year_view(self) -> Gtk.Widget:
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # EXTERNAL blendet horizontale Scrollbalken aus, ohne die Fensterbreite
+        # an ein 4-Spalten-Raster zu fesseln -> echtes 4 -> 3 -> 2 -> 1 Umbrechen!
+        scrolled.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_overlay_scrolling(False)
+        scrolled.set_min_content_width(220)
+        scrolled.set_propagate_natural_width(False)
         scrolled.set_hexpand(True)
         scrolled.set_vexpand(True)
 
@@ -363,16 +368,16 @@ class CalendarViewsWidget(Gtk.Box):
         grid.set_row_homogeneous(True)
 
         def calc_cols(avail_w: int) -> int:
-            if avail_w >= 1040:
+            if avail_w >= 980:
                 return 4
-            if avail_w >= 740:
+            if avail_w >= 720:
                 return 3
-            if avail_w >= 480:
+            if avail_w >= 460:
                 return 2
             return 1
 
         initial_w = self.get_allocation().width
-        initial_cols = calc_cols(initial_w) if initial_w > 1 else 4
+        initial_cols = calc_cols(max(0, initial_w - 18)) if initial_w > 1 else 4
         month_cards: list[Gtk.Widget] = []
 
         for month_idx in range(12):
@@ -382,6 +387,7 @@ class CalendarViewsWidget(Gtk.Box):
             card.set_vexpand(True)
             card.set_size_request(-1, 196)
             card.get_style_context().add_class("cn-panel")
+            card.get_style_context().add_class("cn-year-card")
             if year == today.year and month_num == today.month:
                 card.get_style_context().add_class("cn-year-month-current")
 
@@ -506,12 +512,14 @@ class CalendarViewsWidget(Gtk.Box):
             for idx, c in enumerate(month_cards):
                 grid.attach(c, idx % new_cols, idx // new_cols, 1, 1)
             grid.show_all()
+            grid.queue_resize()
             return False
 
         def on_year_size_allocate(_widget: Gtk.Widget, alloc: Gdk.Rectangle) -> None:
             if alloc.width <= 1:
                 return
-            new_cols = calc_cols(alloc.width)
+            avail_w = max(0, alloc.width - 18)
+            new_cols = calc_cols(avail_w)
             if new_cols != layout_state["cols"] and layout_state["queued"] != new_cols:
                 layout_state["queued"] = new_cols
                 GLib.idle_add(apply_year_columns, new_cols)
@@ -831,8 +839,10 @@ class CalendarViewsWidget(Gtk.Box):
         outer.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_overlay_scrolling(False)
         self.agenda_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.agenda_list_box.set_margin_end(16)
         self._populate_agenda_rows()
         scrolled.add(self.agenda_list_box)
         outer.pack_start(scrolled, True, True, 0)
@@ -873,7 +883,9 @@ class CalendarViewsWidget(Gtk.Box):
             h_lbl.set_xalign(0.0)
             hdr.pack_start(h_lbl, True, True, 0)
 
-            kw_lbl = Gtk.Label(label=f"KW {day.isocalendar().week}")
+            iso = day.isocalendar()
+            kw_lbl = Gtk.Label(label=f"KW {iso.week:02d}/{iso.year}")
+            kw_lbl.set_margin_end(4)
             kw_lbl.get_style_context().add_class("cn-mono")
             kw_lbl.get_style_context().add_class("dim-label")
             hdr.pack_end(kw_lbl, False, False, 0)

@@ -13,7 +13,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gio", "2.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget
@@ -94,11 +95,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         # Zone 1: Marke
         self.brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.brand_box.set_size_request(254, -1)
         icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
         brand_lbl = Gtk.Label(label=__app_name__)
         brand_lbl.get_style_context().add_class("cn-brand")
         brand_lbl.set_xalign(0.0)
+        brand_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         self.brand_box.pack_start(icon, False, False, 0)
         self.brand_box.pack_start(brand_lbl, False, False, 0)
         bar.pack_start(self.brand_box, False, False, 0)
@@ -126,6 +127,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.period_label = Gtk.Label()
         self.period_label.set_xalign(0.0)
         self.period_label.set_margin_start(4)
+        self.period_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.period_label.set_width_chars(4)
         self.cal_controls_box.pack_start(self.period_label, True, True, 0)
 
         view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -150,6 +153,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         # Zone 2b: Titel fuer Nicht-Kalender-Bereiche
         self.section_header_lbl = Gtk.Label()
         self.section_header_lbl.set_xalign(0.0)
+        self.section_header_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         self.section_header_lbl.get_style_context().add_class("cn-section-title")
         bar.pack_start(self.section_header_lbl, True, True, 0)
 
@@ -313,6 +317,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
     def _build_main_stack(self, parent: Gtk.Box) -> None:
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.set_hhomogeneous(False)
+        self.stack.set_vhomogeneous(False)
 
         self.calendar_views = CalendarViewsWidget(
             store=self.store,
@@ -372,7 +378,6 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         settings = self.store["settings"]
         width = max(220, min(420, int(settings.get("sidebar_width", 272))))
         self.sidebar.set_size_request(width, -1)
-        self.brand_box.set_size_request(max(180, width - 18), -1)
 
         cal_count = 1 if int(settings.get("sidebar_calendar_count", 3)) == 1 else 3
         self.mini_header_lbl.set_markup(

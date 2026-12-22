@@ -24,6 +24,7 @@ import {
   findNextFreeSlots,
   formatDuration,
   formatGermanDate,
+  formatIsoWeekWithYear,
   formatRecurrenceLabel,
   formatReminderLabel,
   formatShortGermanDate,
@@ -71,7 +72,9 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [agendaQuery, setAgendaQuery] = useState('');
   const [freeSlotDuration, setFreeSlotDuration] = useState(60);
   const [now, setNow] = useState(() => new Date());
+  const [yearCols, setYearCols] = useState<number>(4);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const yearContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 60000);
@@ -83,6 +86,33 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       scrollContainerRef.current.scrollTop = Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
     }
   }, [viewMode, workdayStartHour]);
+
+  useEffect(() => {
+    if (viewMode !== 'year') return;
+    const el = yearContainerRef.current;
+    if (!el) return;
+
+    const updateCols = (width: number) => {
+      const next = width >= 980 ? 4 : width >= 720 ? 3 : width >= 460 ? 2 : 1;
+      setYearCols((prev) => (prev === next ? prev : next));
+    };
+
+    updateCols(el.clientWidth);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          updateCols(entry.contentRect.width);
+        }
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    const onResize = () => updateCols(el.clientWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [viewMode]);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleCalendarIds = useMemo(
@@ -177,8 +207,15 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     }
 
     return (
-      <div className="@container h-full w-full overflow-y-auto bg-white dark:bg-[#0F151D] p-3 lg:p-4">
-        <div className="w-full min-h-full grid grid-cols-1 @[500px]:grid-cols-2 @[780px]:grid-cols-3 @[1060px]:grid-cols-4 auto-rows-fr gap-3">
+      <div
+        ref={yearContainerRef}
+        className="h-full w-full overflow-y-auto overflow-x-hidden bg-white dark:bg-[#0F151D] p-3 lg:p-4"
+        style={{ scrollbarGutter: 'stable' }}
+      >
+        <div
+          className="w-full min-h-full grid auto-rows-fr gap-3"
+          style={{ gridTemplateColumns: `repeat(${yearCols}, minmax(0, 1fr))` }}
+        >
           {GERMAN_MONTHS.map((monthName, monthIdx) => {
             const firstOfMonth = new Date(year, monthIdx, 1);
             const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
@@ -873,7 +910,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-6">
+    <div
+      className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-6 pr-8"
+      style={{ scrollbarGutter: 'stable' }}
+    >
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Search & filter header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
@@ -935,8 +975,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         · Heute
                       </span>
                     )}
-                    <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 ml-auto">
-                      KW {getIsoWeekNumber(firstDate)}
+                    <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 ml-auto shrink-0 whitespace-nowrap">
+                      {formatIsoWeekWithYear(firstDate)}
                     </span>
                   </div>
 

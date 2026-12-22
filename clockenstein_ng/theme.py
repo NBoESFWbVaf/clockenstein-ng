@@ -150,14 +150,18 @@ _GTK3_APP_CSS = b"""
     border-color: #177348;
 }
 
+.cn-year-card {
+    padding: 8px 9px;
+}
+
 .cn-year-month-current {
     border-color: #1E8E5A;
 }
 
 .cn-year-day-btn {
-    min-width: 20px;
-    min-height: 20px;
-    padding: 1px 2px;
+    min-width: 16px;
+    min-height: 18px;
+    padding: 1px 0px;
     border-radius: 4px;
     font-family: monospace;
     font-size: 11px;

@@ -106,6 +106,17 @@ export function getIsoWeekNumber(date: Date): number {
   return Math.ceil(((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 }
 
+export function getIsoWeekYear(date: Date): number {
+  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = target.getUTCDay() || 7;
+  target.setUTCDate(target.getUTCDate() + 4 - dayNum);
+  return target.getUTCFullYear();
+}
+
+export function formatIsoWeekWithYear(date: Date): string {
+  return `KW ${pad2(getIsoWeekNumber(date))}/${getIsoWeekYear(date)}`;
+}
+
 export function getMonthGridDays(year: number, month: number, weekStartsOnMonday = true): Date[] {
   const firstDayOfMonth = new Date(year, month, 1);
   const gridStart = startOfWeek(firstDayOfMonth, weekStartsOnMonday);

@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-21
+
+### Behoben & Verbessert
+- **Agenda-Ansicht (Scrollbalken & KW-Format):** Der Scrollbalken überlagert die Kalenderwochen nicht mehr (in GTK3 Overlay-Scrolling deaktiviert + rechter Abstand, in der Web-Vorschau `scrollbar-gutter: stable` + Innenabstand). Kalenderwochen werden nun zweistellig mit dem zugehörigen ISO-Jahr angezeigt (z. B. `KW 01/2026`).
+- **Jahresansicht (echter responsiver Umbruch):** Beim Verkleinern der Fensterbreite brechen die 12 Monatskalender nun sauber von **4 Spalten → 3 Spalten → 2 Spalten → 1 Spalte** nach unten um (in GTK3 durch Entkopplung der Mindestbreite über `Gtk.PolicyType.EXTERNAL`, nicht-homogenen `Gtk.Stack` und gekürzte Topbar-Labels; in der Web-Vorschau über `ResizeObserver`).
+
 ## [1.5.0] - 2026-12-21
 
 ### Hinzugefügt & Verbessert

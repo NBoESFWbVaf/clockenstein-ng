@@ -1,3 +1,14 @@
+clockenstein-ng (1.5.1-1) unstable; urgency=medium
+
+  * Agenda-Ansicht: Scrollbalken ueberlagert die Kalenderwochen nicht mehr
+    (Overlay-Scrolling deaktiviert, rechter Abstand ergaenzt); Kalenderwochen
+    werden zweistellig mit zugehoerigem ISO-Jahr angezeigt (z. B. KW 01/2026).
+  * Jahresansicht: Echter responsiver Umbruch von 4 auf 3, 2 und 1 Spalte
+    beim Verkleinern der Fensterbreite (GTK3 PolicyType.EXTERNAL +
+    Gtk.Stack nicht-homogen; Web-Vorschau via ResizeObserver).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 23:48:00 +0100
+
 clockenstein-ng (1.5.0-1) unstable; urgency=medium
 
   * Einstellungen erweitert: Wahl zwischen 1 oder 3 Mini-Kalendern in der
