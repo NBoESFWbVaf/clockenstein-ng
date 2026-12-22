@@ -1,0 +1,7 @@
+clockenstein-ng (1.0.0-1) unstable; urgency=medium
+
+  * Erste Version von clockenstein-ng als native GTK3-Systemanwendung.
+  * GTK3-Theme-Vorrang (Dark/Light), Kalender, Aufgaben-Zeitblockung,
+    Wecker, Fokus-Timer, Weltzeituhr, Hintergrund-Agent und ICS-Import/Export.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 22:15:00 +0100

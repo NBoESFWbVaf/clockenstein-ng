@@ -16,9 +16,9 @@ export function buildClockensteinGtk3ThemePy(themeMode: ThemeMode, preferGtk3: b
   const preferGtk3Py = preferGtk3 ? 'True' : 'False';
   return `#!/usr/bin/env python3
 """
-Clockenstein GTK3 Theme Helper (v${APP_VERSION})
+clockenstein-ng GTK3 Theme Helper (v${APP_VERSION})
 Priorisiert explizit das konfigurierte GTK3-Desktop-Theme (Dark/Light).
-Kompatibel mit Linux Mint (Cinnamon), MATE, XFCE und xapp-project/clockenstein.
+Identisch mit clockenstein_ng/theme.py im GitHub-Repository.
 """
 
 import os
@@ -33,8 +33,7 @@ DEFAULT_THEME_MODE = "${modeStr}"  # "system" | "light" | "dark"
 GTK3_HAS_PRIORITY = ${preferGtk3Py}
 
 
-def _read_gtk3_settings_ini() -> tuple[str | None, bool | None]:
-    """Liest ~/.config/gtk-3.0/settings.ini fuer explizite GTK3-Vorgaben."""
+def _read_gtk3_settings_ini():
     ini_path = os.path.expanduser("~/.config/gtk-3.0/settings.ini")
     if not os.path.isfile(ini_path):
         return None, None
@@ -45,9 +44,7 @@ def _read_gtk3_settings_ini() -> tuple[str | None, bool | None]:
         with open(ini_path, "r", encoding="utf-8") as fh:
             for raw_line in fh:
                 line = raw_line.strip()
-                if not line or line.startswith("#") or line.startswith("["):
-                    continue
-                if "=" not in line:
+                if not line or line.startswith("#") or line.startswith("[") or "=" not in line:
                     continue
                 key, val = [p.strip() for p in line.split("=", 1)]
                 if key == "gtk-theme-name":
@@ -59,24 +56,7 @@ def _read_gtk3_settings_ini() -> tuple[str | None, bool | None]:
     return theme_name, prefer_dark
 
 
-def _read_portal_color_scheme() -> str | None:
-    """Liest org.gnome.desktop.interface color-scheme (Fallback hinter GTK3)."""
-    try:
-        schema_source = Gio.SettingsSchemaSource.get_default()
-        if schema_source and schema_source.lookup("org.gnome.desktop.interface", True):
-            gsettings = Gio.Settings.new("org.gnome.desktop.interface")
-            if "color-scheme" in gsettings.list_keys():
-                return gsettings.get_string("color-scheme")
-    except Exception:
-        pass
-    return None
-
-
-def apply_clockenstein_theme(mode: str = DEFAULT_THEME_MODE) -> dict:
-    """
-    Wendet das bevorzugte Dark/Light-Theme auf Gtk.Settings an.
-    GTK3-Konfiguration (GTK_THEME / gtk-3.0/settings.ini / Gtk.Settings) hat Vorrang.
-    """
+def apply_preferred_gtk3_theme(mode: str = DEFAULT_THEME_MODE) -> dict:
     gtk_settings = Gtk.Settings.get_default()
     if gtk_settings is None:
         return {"applied": False, "reason": "Kein aktiver GTK3-Display-Kontext"}
@@ -84,162 +64,88 @@ def apply_clockenstein_theme(mode: str = DEFAULT_THEME_MODE) -> dict:
     if mode == "dark":
         gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
         return {"applied": True, "source": "override", "dark": True}
-
     if mode == "light":
         gtk_settings.set_property("gtk-application-prefer-dark-theme", False)
         return {"applied": True, "source": "override", "dark": False}
 
-    # System / GTK3-Vorrang
     env_gtk_theme = os.environ.get("GTK_THEME", "")
     ini_theme, ini_prefer_dark = _read_gtk3_settings_ini()
     current_gtk_theme = gtk_settings.get_property("gtk-theme-name") or ""
 
     if GTK3_HAS_PRIORITY:
-        # 1. Umgebungsvariable GTK_THEME (z. B. Mint-Y-Dark-Aqua:dark)
         if env_gtk_theme:
             is_dark = "dark" in env_gtk_theme.lower()
             gtk_settings.set_property("gtk-application-prefer-dark-theme", is_dark)
             return {"applied": True, "source": "GTK_THEME", "theme": env_gtk_theme, "dark": is_dark}
-
-        # 2. Explizite gtk-3.0/settings.ini Vorgabe
         if ini_prefer_dark is not None:
             gtk_settings.set_property("gtk-application-prefer-dark-theme", ini_prefer_dark)
-            return {"applied": True, "source": "gtk-3.0/settings.ini", "theme": ini_theme or current_gtk_theme, "dark": ini_prefer_dark}
-
-        # 3. Aktiver GTK3-Theme-Name (z. B. Mint-Y-Dark vs. Mint-Y)
+            return {"applied": True, "source": "gtk-3.0/settings.ini", "dark": ini_prefer_dark}
         active_name = ini_theme or current_gtk_theme
         if active_name:
             is_dark = "dark" in active_name.lower()
             gtk_settings.set_property("gtk-application-prefer-dark-theme", is_dark)
-            return {"applied": True, "source": "Gtk.Settings(gtk-theme-name)", "theme": active_name, "dark": is_dark}
+            return {"applied": True, "source": "Gtk.Settings", "theme": active_name, "dark": is_dark}
 
-    # 4. Fallback: XDG / GNOME color-scheme Portal
-    portal_scheme = _read_portal_color_scheme()
-    is_dark = portal_scheme == "prefer-dark"
-    gtk_settings.set_property("gtk-application-prefer-dark-theme", is_dark)
-    return {"applied": True, "source": "org.gnome.desktop.interface", "dark": is_dark}
+    return {"applied": True, "source": "default", "dark": False}
 
 
 if __name__ == "__main__":
-    result = apply_clockenstein_theme()
-    print(f"Clockenstein GTK3-Theme aktiv: {result}")
+    print(f"clockenstein-ng GTK3-Theme: {apply_preferred_gtk3_theme()}")
 `;
 }
 
 export function buildGtk3InstallScript(themeMode: ThemeMode, preferGtk3: boolean): string {
   return `#!/usr/bin/env bash
 # ==============================================================================
-# Clockenstein (xapp-project/clockenstein) — Linux Mint / Debian GTK3 Installer (v${APP_VERSION})
-# Baut Clockenstein direkt aus dem offiziellen GitHub-Repository, integriert den
-# GTK3-Theme-Vorrang (Dark/Light) und installiert das fertige .deb-Paket.
+# clockenstein-ng (v${APP_VERSION}) — Nativer Linux GTK3 Installer
+# Ausfuehren im geklonten clockenstein-ng Repository:
+#   ./install.sh            -> Benutzer-Installation (~/.local)
+#   sudo ./install.sh --system -> Systemweit (/usr/local)
+#   ./install.sh --deb      -> Natives Debian-Paket (.deb) bauen & installieren
+# Konfiguriertes Standard-Theme: ${themeMode} (GTK3-Vorrang: ${preferGtk3 ? 'ja' : 'nein'})
 # ==============================================================================
 set -euo pipefail
 
-REPO_URL="https://github.com/xapp-project/clockenstein.git"
-BUILD_DIR="\${HOME}/.cache/clockenstein-build"
-SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-
-echo "==> [1/5] Pruefe und installiere Build-Abhaengigkeiten (Debian / Linux Mint)..."
-sudo apt-get update
-sudo apt-get install -y \\
-  git \\
-  build-essential \\
-  debhelper \\
-  dpkg-dev \\
-  meson \\
-  ninja-build \\
-  python3 \\
-  python3-gi \\
-  gir1.2-gtk-3.0 \\
-  gir1.2-xapp-1.0 \\
-  libgtk-3-dev \\
-  gettext
-
-echo "==> [2/5] Klone bzw. aktualisiere xapp-project/clockenstein..."
-mkdir -p "\${BUILD_DIR}"
-if [ -d "\${BUILD_DIR}/clockenstein/.git" ]; then
-  git -C "\${BUILD_DIR}/clockenstein" fetch --all
-  git -C "\${BUILD_DIR}/clockenstein" pull --ff-only
-else
-  git clone "\${REPO_URL}" "\${BUILD_DIR}/clockenstein"
-fi
-
-echo "==> [3/5] Installiere GTK3-Theme-Vorrang-Modul (Modus: ${themeMode}, GTK3-Vorrang: ${preferGtk3 ? 'ja' : 'nein'})..."
-LOCAL_EXT_DIR="\${HOME}/.local/share/clockenstein/extensions"
-mkdir -p "\${LOCAL_EXT_DIR}"
-if [ -f "\${SCRIPT_DIR}/clockenstein_gtk3_theme.py" ]; then
-  cp "\${SCRIPT_DIR}/clockenstein_gtk3_theme.py" "\${LOCAL_EXT_DIR}/clockenstein_gtk3_theme.py"
-  chmod +x "\${LOCAL_EXT_DIR}/clockenstein_gtk3_theme.py"
-  python3 "\${LOCAL_EXT_DIR}/clockenstein_gtk3_theme.py" || true
-fi
-
-echo "==> [4/5] Baue Debian-Paket (.deb) aus dem Quellcode..."
-cd "\${BUILD_DIR}/clockenstein"
-if [ -f "debian/control" ]; then
-  sudo apt-get build-dep -y . || true
-  dpkg-buildpackage -us -uc -b
-  DEB_FILE="$(ls -t ../clockenstein_*.deb | head -n 1)"
-  echo "==> [5/5] Installiere gebautes Paket: \${DEB_FILE}"
-  sudo apt-get install -y "\${DEB_FILE}"
-elif [ -f "meson.build" ]; then
-  meson setup build --prefix=/usr/local --wipe || meson setup build --prefix=/usr/local
-  ninja -C build
-  echo "==> [5/5] Installiere via Ninja nach /usr/local..."
-  sudo ninja -C build install
-else
-  echo "Hinweis: Weder debian/control noch meson.build gefunden. Bitte README in \${BUILD_DIR}/clockenstein pruefen."
+if [ ! -f "./install.sh" ] || [ ! -d "./clockenstein_ng" ]; then
+  echo "Bitte fuehren Sie dieses Skript direkt im geklonten clockenstein-ng Repository aus."
   exit 1
 fi
 
-echo ""
-echo "Fertig! Clockenstein wurde installiert und verwendet bevorzugt Ihr GTK3-Theme."
+chmod +x ./install.sh
+./install.sh "\${1:-user}"
 `;
 }
 
-export function buildDesktopEntry(appUrl: string): string {
-  const cleanUrl = appUrl.replace(/\s+/g, '');
+export function buildDesktopEntry(_appUrl: string): string {
   return `[Desktop Entry]
 Version=1.0
 Type=Application
-Name=Clockenstein (Erweitert)
+Name=Clockenstein NG
 GenericName=Kalender, Aufgaben & Wecker
-Comment=Erweiterter Clockenstein Kalender mit Serienterminen, Aufgaben-Zeitblockung, Wecker, Weltzeit und ICS-Sync
-Exec=sh -c 'if command -v chromium >/dev/null 2>&1; then exec chromium --app="${cleanUrl}"; elif command -v google-chrome >/dev/null 2>&1; then exec google-chrome --app="${cleanUrl}"; elif command -v brave-browser >/dev/null 2>&1; then exec brave-browser --app="${cleanUrl}"; else exec xdg-open "${cleanUrl}"; fi'
+Comment=Native GTK3 Kalender-, Aufgaben-, Wecker- und Zeitplaner-Anwendung mit GTK3-Theme-Vorrang
+Exec=clockenstein-ng
 Icon=x-office-calendar
 Terminal=false
 Categories=Office;Calendar;GTK;
+Keywords=Kalender;Termine;Wecker;Aufgaben;ICS;GTK3;
 StartupNotify=true
-StartupWMClass=clockenstein-extended
+StartupWMClass=clockenstein-ng
 `;
 }
 
-export function buildDesktopLauncherInstaller(appUrl: string): string {
-  const desktopContent = buildDesktopEntry(appUrl);
-  return `#!/usr/bin/env bash
-# ==============================================================================
-# Clockenstein (Erweitert v${APP_VERSION}) — Linux Desktop-Starter Installer (.desktop)
-# Registriert die erweiterte Clockenstein-App direkt im Linux-Startmenue
-# (Cinnamon / MATE / XFCE / GNOME) als eigenstaendiges App-Fenster.
-# ==============================================================================
-set -euo pipefail
+export function buildSystemdService(): string {
+  return `[Unit]
+Description=Clockenstein NG Benachrichtigungs- und Wecker-Agent
+After=graphical-session.target
 
-APP_DIR="\${HOME}/.local/share/applications"
-DESKTOP_FILE="\${APP_DIR}/clockenstein-extended.desktop"
+[Service]
+Type=simple
+ExecStart=/usr/bin/env clockenstein-ng-agent
+Restart=on-failure
+RestartSec=5
 
-mkdir -p "\${APP_DIR}"
-
-cat > "\${DESKTOP_FILE}" <<'EOF'
-${desktopContent.trim()}
-EOF
-
-chmod +x "\${DESKTOP_FILE}"
-
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "\${APP_DIR}" || true
-fi
-
-echo "Installiert: \${DESKTOP_FILE}"
-echo "Sie finden 'Clockenstein (Erweitert)' ab sofort in Ihrem Anwendungsmenue unter Buero / Kalender."
+[Install]
+WantedBy=default.target
 `;
 }
 
@@ -251,43 +157,43 @@ export function getAllInstallerArtifacts(
   return [
     {
       id: 'gtk3_install_sh',
-      filename: 'install-clockenstein-gtk3.sh',
-      title: 'GTK3-Quellcode & .deb Installer (Linux Mint / Debian)',
+      filename: 'install-clockenstein-ng.sh',
+      title: 'Nativer Linux GTK3 Installer (Wrapper für ./install.sh)',
       description:
-        'Klont xapp-project/clockenstein, bindet das GTK3-Theme-Vorrang-Modul ein, baut ein natives .deb-Paket und installiert es sauber ueber apt.',
+        'Startet die native Benutzer-, System- oder .deb-Installation direkt aus Ihrem geklonten clockenstein-ng Repository.',
       language: 'bash',
       mimeType: 'text/x-shellscript;charset=utf-8',
       content: buildGtk3InstallScript(themeMode, preferGtk3),
     },
     {
       id: 'gtk3_theme_py',
-      filename: 'clockenstein_gtk3_theme.py',
+      filename: 'clockenstein_ng_theme.py',
       title: 'GTK3-Theme-Vorrang Modul (Python 3 / PyGObject)',
       description:
-        'Liest GTK_THEME, ~/.config/gtk-3.0/settings.ini und Gtk.Settings mit Vorrang vor Portal-Defaults fuer konsistenten Dark-/Light-Mode.',
+        'Priorisiert GTK_THEME, ~/.config/gtk-3.0/settings.ini und Gtk.Settings vor Desktop-Portalen (auch unter clockenstein_ng/theme.py im Repo).',
       language: 'python',
       mimeType: 'text/x-python;charset=utf-8',
       content: buildClockensteinGtk3ThemePy(themeMode, preferGtk3),
     },
     {
-      id: 'desktop_launcher_sh',
-      filename: 'install-clockenstein-desktop.sh',
-      title: 'Desktop-App Starter Installer (fuer diese Web-Erweiterung)',
-      description:
-        'Installiert diese erweiterte Clockenstein-Oberflaeche mit einem Befehl als eigenstaendiges App-Fenster ins Linux-Startmenue.',
-      language: 'bash',
-      mimeType: 'text/x-shellscript;charset=utf-8',
-      content: buildDesktopLauncherInstaller(appUrl),
-    },
-    {
       id: 'desktop_entry',
-      filename: 'clockenstein-extended.desktop',
-      title: 'Freedesktop .desktop Starter-Datei',
+      filename: 'clockenstein-ng.desktop',
+      title: 'Freedesktop .desktop Starter (Native GTK3 App)',
       description:
-        'Standardkonforme XDG-Starterdatei zum manuellen Ablegen in ~/.local/share/applications/ (Kategorie Office;Calendar;GTK).',
+        'XDG-Starterdatei für das Linux-Startmenü (auch unter data/clockenstein-ng.desktop im Repo).',
       language: 'desktop',
       mimeType: 'application/x-desktop;charset=utf-8',
       content: buildDesktopEntry(appUrl),
+    },
+    {
+      id: 'systemd_unit',
+      filename: 'clockenstein-ng-agent.service',
+      title: 'systemd User-Dienst (Benachrichtigungs-Agent)',
+      description:
+        'Hintergrunddienst für Termin-Erinnerungen und Wecker (auch unter data/clockenstein-ng-agent.service im Repo).',
+      language: 'desktop',
+      mimeType: 'text/plain;charset=utf-8',
+      content: buildSystemdService(),
     },
   ];
 }

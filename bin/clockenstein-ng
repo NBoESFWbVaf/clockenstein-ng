@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Starter fuer die native GTK3-Systemanwendung clockenstein-ng."""
+
+import sys
+
+from clockenstein_ng.app import main
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

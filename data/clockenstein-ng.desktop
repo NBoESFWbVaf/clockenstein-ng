@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Clockenstein NG
+GenericName=Kalender, Aufgaben & Wecker
+Comment=Native GTK3 Kalender-, Aufgaben-, Wecker- und Zeitplaner-Anwendung mit GTK3-Theme-Vorrang
+Exec=clockenstein-ng
+Icon=x-office-calendar
+Terminal=false
+Categories=Office;Calendar;GTK;
+Keywords=Kalender;Termine;Wecker;Aufgaben;ICS;GTK3;
+StartupNotify=true
+StartupWMClass=clockenstein-ng

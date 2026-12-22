@@ -24,9 +24,8 @@ export const InstallWorkspace: React.FC<InstallWorkspaceProps> = ({
   systemPrefersDark,
   onUpdateSettings,
 }) => {
-  const [appUrl, setAppUrl] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.origin : 'https://localhost:3000'
-  );
+  const appUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://localhost:3000';
   const [selectedId, setSelectedId] = useState<string>('gtk3_install_sh');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
@@ -159,40 +158,26 @@ export const InstallWorkspace: React.FC<InstallWorkspaceProps> = ({
           <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] space-y-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
               <Terminal className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span>Weg A: Natives GTK3-Paket (.deb) bauen &amp; installieren</span>
+              <span>Weg A: Native GTK3-Installation (Benutzer / System)</span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Laden Sie <span className="font-mono text-slate-700 dark:text-slate-300">install-clockenstein-gtk3.sh</span> und{' '}
-              <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein_gtk3_theme.py</span> in denselben Ordner herunter und starten Sie:
+              Im geklonten <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein-ng</span>-Repository installieren Sie die native Python3/GTK3-App inklusive <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein-ng-agent</span>:
             </p>
             <div className="relative p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto">
-              <code>chmod +x install-clockenstein-gtk3.sh &amp;&amp; ./install-clockenstein-gtk3.sh</code>
+              <code>chmod +x install.sh &amp;&amp; ./install.sh</code>
             </div>
           </div>
 
           <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] space-y-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
               <FileCode2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span>Weg B: Erweiterte App ins Linux-Startmenü einbinden</span>
+              <span>Weg B: Natives Debian-Paket (.deb) bauen &amp; installieren</span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Erstellt eine <span className="font-mono text-slate-700 dark:text-slate-300">.desktop</span>-Datei in{' '}
-              <span className="font-mono text-slate-700 dark:text-slate-300">~/.local/share/applications/</span> für Cinnamon, MATE oder XFCE:
+              Baut über <span className="font-mono text-slate-700 dark:text-slate-300">meson.build</span> und <span className="font-mono text-slate-700 dark:text-slate-300">debian/</span> ein reguläres <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein-ng_1.0.0-1_all.deb</span> und installiert es sauber über <span className="font-mono text-slate-700 dark:text-slate-300">apt</span>:
             </p>
-            <div className="flex items-center gap-2">
-              <label htmlFor="launcher-url" className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                App-URL:
-              </label>
-              <input
-                id="launcher-url"
-                type="url"
-                value={appUrl}
-                onChange={(e) => setAppUrl(e.target.value)}
-                className="flex-1 min-w-0 px-2.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200"
-              />
-            </div>
             <div className="relative p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto">
-              <code>chmod +x install-clockenstein-desktop.sh &amp;&amp; ./install-clockenstein-desktop.sh</code>
+              <code>./install.sh --deb</code>
             </div>
           </div>
         </div>

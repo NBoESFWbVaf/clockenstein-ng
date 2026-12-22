@@ -487,7 +487,7 @@ export default function App() {
             <Menu className="w-5 h-5" />
           </button>
           <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-            Clockenstein
+            clockenstein-ng
           </span>
         </div>
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=Clockenstein NG Benachrichtigungs- und Wecker-Agent
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env clockenstein-ng-agent
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
