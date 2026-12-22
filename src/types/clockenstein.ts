@@ -3,7 +3,6 @@ export type WorkspaceSection =
   | 'tasks'
   | 'clocks'
   | 'worldclock'
-  | 'sources'
   | 'install';
 
 export type CalendarViewMode = 'day' | 'week' | 'month' | 'agenda' | 'year';
@@ -113,6 +112,12 @@ export interface ActiveNotification {
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export interface ModuleSettings {
+  tasks: boolean;
+  clocks: boolean;
+  worldclock: boolean;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   preferGtk3Theme: boolean;
@@ -121,4 +126,5 @@ export interface AppSettings {
   soundEnabled: boolean;
   workdayStartHour: number;
   workdayEndHour: number;
+  modules: ModuleSettings;
 }

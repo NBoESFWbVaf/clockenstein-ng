@@ -103,6 +103,11 @@ def default_store() -> dict[str, Any]:
             "prefer_gtk3_theme": True,
             "workday_start_hour": 8,
             "workday_end_hour": 18,
+            "modules": {
+                "tasks": True,
+                "clocks": True,
+                "worldclock": True,
+            },
         },
         "sources": [
             {
@@ -290,6 +295,13 @@ def load_store() -> dict[str, Any]:
         defaults = default_store()
         for key, value in defaults.items():
             data.setdefault(key, value)
+        # Verschachtelte Settings- & Modul-Defaults bei bestehenden store.json-Dateien ergaenzen
+        settings = data.setdefault("settings", {})
+        for s_key, s_val in defaults["settings"].items():
+            settings.setdefault(s_key, s_val)
+        modules = settings.setdefault("modules", {})
+        for m_key, m_val in defaults["settings"]["modules"].items():
+            modules.setdefault(m_key, m_val)
         return data
     except (OSError, json.JSONDecodeError):
         return default_store()

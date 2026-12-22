@@ -18,7 +18,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget
 from .daemon import send_desktop_notification
-from .dialogs import open_event_editor_dialog, open_quick_add_dialog
+from .dialogs import open_event_editor_dialog, open_quick_add_dialog, open_settings_dialog
 from .storage import (
     GERMAN_MONTHS,
     default_store,
@@ -29,7 +29,7 @@ from .storage import (
     start_of_week,
 )
 from .theme import apply_preferred_gtk3_theme, install_app_css
-from .workspaces import ClocksPage, SourcesPage, TasksPage, WorldClockPage
+from .workspaces import ClocksPage, TasksPage, WorldClockPage
 
 
 SECTION_TITLES = {
@@ -37,7 +37,6 @@ SECTION_TITLES = {
     "tasks": "Aufgaben & Zeitblockung",
     "clocks": "Wecker & Fokus-Timer",
     "worldclock": "Weltzeituhr & Zeitzonen-Planer",
-    "sources": "Kalenderquellen & Synchronisation",
 }
 
 
@@ -81,6 +80,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.refresh_all()
         # GTK 3: explizites show_all(), sonst bleibt das Fenster leer
         self.show_all()
+        self._sync_module_visibility()
         self._update_topbar_mode()
         self._update_timer_badge()
 
@@ -152,7 +152,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.section_header_lbl.get_style_context().add_class("cn-section-title")
         bar.pack_start(self.section_header_lbl, True, True, 0)
 
-        # Zone 3: Timer-Badge, Schnelleingabe (Strg+K), Theme-Auswahl (GTK3-Vorrang)
+        # Zone 3: Timer-Badge, Schnelleingabe (Strg+K), Einstellungen (Strg+,)
         right_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
         self.timer_badge_btn = Gtk.Button.new_with_label("Timer 25:00")
@@ -167,14 +167,19 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         quick_btn.connect("clicked", lambda *_: self.open_quick_add())
         right_box.pack_start(quick_btn, False, False, 0)
 
-        self.theme_combo = Gtk.ComboBoxText()
-        self.theme_combo.append("system", "GTK3 / System")
-        self.theme_combo.append("light", "Hell")
-        self.theme_combo.append("dark", "Dunkel")
-        self.theme_combo.set_active_id(self.store["settings"].get("theme", "system"))
-        self.theme_combo.set_tooltip_text("Farbschema (GTK3-Systemtheme hat Vorrang)")
-        self.theme_combo.connect("changed", self._on_theme_combo_changed)
-        right_box.pack_start(self.theme_combo, False, False, 0)
+        settings_btn = Gtk.Button()
+        settings_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        settings_box.pack_start(
+            Gtk.Image.new_from_icon_name("emblem-system-symbolic", Gtk.IconSize.BUTTON),
+            False,
+            False,
+            0,
+        )
+        settings_box.pack_start(Gtk.Label(label="Einstellungen"), False, False, 0)
+        settings_btn.add(settings_box)
+        settings_btn.set_tooltip_text("Einstellungen öffnen (Strg+,) — Module, Theme, Kalenderauswahl")
+        settings_btn.connect("clicked", lambda *_: self.open_settings())
+        right_box.pack_start(settings_btn, False, False, 0)
 
         bar.pack_end(right_box, False, False, 0)
         parent.pack_start(bar, False, False, 0)
@@ -213,7 +218,6 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             ("tasks", "Aufgaben", "emblem-ok-symbolic"),
             ("clocks", "Wecker & Timer", "alarm-symbolic"),
             ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
-            ("sources", "Kalenderquellen", "network-server-symbolic"),
         ]
         for sec_id, label, icon_name in nav_items:
             row = Gtk.ListBoxRow()
@@ -285,31 +289,6 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         scroll_inner.pack_start(cal_wrap, False, False, 0)
 
-        scroll_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
-
-        # Kalender-Filter-Liste
-        cal_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        cal_sec.set_margin_start(12)
-        cal_sec.set_margin_end(12)
-        cal_sec.set_margin_bottom(12)
-
-        cal_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        ch_lbl = Gtk.Label()
-        ch_lbl.set_markup("<small><b>KALENDER</b></small>")
-        ch_lbl.set_xalign(0.0)
-        ch_lbl.get_style_context().add_class("dim-label")
-        sync_btn = Gtk.Button.new_with_label("Sync")
-        sync_btn.set_relief(Gtk.ReliefStyle.NONE)
-        sync_btn.set_tooltip_text("Kalenderquellen synchronisieren")
-        sync_btn.connect("clicked", self._on_sync_calendars)
-        cal_hdr.pack_start(ch_lbl, True, True, 0)
-        cal_hdr.pack_end(sync_btn, False, False, 0)
-        cal_sec.pack_start(cal_hdr, False, False, 0)
-
-        self.calendar_filter_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        cal_sec.pack_start(self.calendar_filter_box, False, False, 0)
-        scroll_inner.pack_start(cal_sec, False, False, 0)
-
         scrolled.add(scroll_inner)
         sidebar.pack_start(scrolled, True, True, 0)
 
@@ -354,43 +333,48 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_mutate=self.persist_and_refresh,
             on_schedule_meeting=self._on_schedule_world_meeting,
         )
-        self.sources_page = SourcesPage(
-            parent_win=self,
-            get_store=lambda: self.store,
-            on_mutate=self.persist_and_refresh,
-            on_theme_setting_changed=self._on_theme_setting_changed,
-            on_reset_demo=self._on_reset_demo_data,
-        )
 
         self.stack.add_named(self.calendar_views, "calendar")
         self.stack.add_named(self.tasks_page, "tasks")
         self.stack.add_named(self.clocks_page, "clocks")
         self.stack.add_named(self.world_clock_page, "worldclock")
-        self.stack.add_named(self.sources_page, "sources")
 
         parent.pack_start(self.stack, True, True, 0)
 
     # ------------------------------------------------------------------
-    # THEME, NAVIGATION & AKTUALISIERUNG
+    # THEME, MODULE, NAVIGATION & AKTUALISIERUNG
     # ------------------------------------------------------------------
     def apply_theme(self) -> None:
         mode = self.store["settings"].get("theme", "system")
         prefer_gtk3 = bool(self.store["settings"].get("prefer_gtk3_theme", True))
         apply_preferred_gtk3_theme(mode=mode, prefer_gtk3=prefer_gtk3)
 
-    def _on_theme_combo_changed(self, combo: Gtk.ComboBoxText) -> None:
-        if self._syncing_ui:
-            return
-        mode = combo.get_active_id() or "system"
-        self.store["settings"]["theme"] = mode
-        save_store(self.store)
-        self.apply_theme()
-        self.calendar_views.render(self.store, self.view_mode, self.selected_date)
-
     def _on_theme_setting_changed(self) -> None:
         save_store(self.store)
         self.apply_theme()
         self.refresh_all()
+
+    def _sync_module_visibility(self) -> None:
+        mods = self.store["settings"].get("modules", {})
+        for mod_key in ("tasks", "clocks", "worldclock"):
+            enabled = bool(mods.get(mod_key, True))
+            row = self.nav_rows.get(mod_key)
+            if row is not None:
+                row.set_visible(enabled)
+        if self.active_section in ("tasks", "clocks", "worldclock") and not bool(
+            mods.get(self.active_section, True)
+        ):
+            self.switch_section("calendar")
+
+    def open_settings(self) -> None:
+        open_settings_dialog(
+            parent=self,
+            get_store=lambda: self.store,
+            on_settings_changed=self.persist_and_refresh,
+            on_theme_changed=self._on_theme_setting_changed,
+            on_sync_calendars=self._on_sync_calendars,
+            on_reset_demo=self._on_reset_demo_data,
+        )
 
     def _on_nav_row_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row is None or self._syncing_ui:
@@ -560,46 +544,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._update_period_heading()
         self.calendar_views.render(self.store, self.view_mode, self.selected_date)
 
-    def _refresh_sidebar_badges_and_filters(self) -> None:
+    def _refresh_sidebar_badges(self) -> None:
         open_tasks = sum(1 for t in self.store.get("tasks", []) if not t.get("completed"))
         active_alarms = sum(1 for a in self.store.get("alarms", []) if a.get("enabled"))
-        sources_count = len(self.store.get("sources", []))
 
         self.nav_badges["tasks"].set_text(str(open_tasks) if open_tasks else "")
         self.nav_badges["clocks"].set_text(str(active_alarms) if active_alarms else "")
-        self.nav_badges["sources"].set_text(str(sources_count))
-
-        for child in self.calendar_filter_box.get_children():
-            self.calendar_filter_box.remove(child)
-
-        for src in self.store.get("sources", []):
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            cb = Gtk.CheckButton()
-            cb.set_active(bool(src.get("visible", True)))
-            cb.connect("toggled", self._on_toggle_source_visible, src["id"])
-            row.pack_start(cb, False, False, 0)
-
-            lbl = Gtk.Label()
-            status_suffix = ""
-            if src.get("sync_status") == "offline_readonly":
-                status_suffix = " <small><span foreground='#D97706'>(Offline)</span></small>"
-            elif src.get("read_only"):
-                status_suffix = " <small>(Nur-Lesen)</small>"
-            lbl.set_markup(
-                f"<span foreground='{src.get('color', '#1E8E5A')}'>●</span> "
-                f"{GLib.markup_escape_text(src['name'])}{status_suffix}"
-            )
-            lbl.set_xalign(0.0)
-            row.pack_start(lbl, True, True, 0)
-            self.calendar_filter_box.pack_start(row, False, False, 0)
-
-        self.calendar_filter_box.show_all()
-
-    def _on_toggle_source_visible(self, cb: Gtk.CheckButton, source_id: str) -> None:
-        for src in self.store["sources"]:
-            if src["id"] == source_id:
-                src["visible"] = cb.get_active()
-        self.persist_and_refresh()
 
     def _on_sync_calendars(self, *_args: Any) -> None:
         reconnected = 0
@@ -680,7 +630,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._update_timer_badge()
 
     def _update_timer_badge(self) -> None:
-        show = self.timer_running and self.active_section != "clocks"
+        clocks_enabled = bool(self.store["settings"].get("modules", {}).get("clocks", True))
+        show = self.timer_running and clocks_enabled and self.active_section != "clocks"
         if show:
             mins, secs = divmod(self.timer_left, 60)
             self.timer_badge_btn.set_label(f"Timer {mins:02d}:{secs:02d}")
@@ -700,6 +651,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         if ctrl and key_name == "k":
             self.open_quick_add()
+            return True
+        if ctrl and key_name == "comma":
+            self.open_settings()
             return True
 
         focused = self.get_focus()
@@ -745,21 +699,16 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.refresh_all()
 
     def refresh_all(self) -> None:
-        self._syncing_ui = True
-        try:
-            self.theme_combo.set_active_id(self.store["settings"].get("theme", "system"))
-        finally:
-            self._syncing_ui = False
-
-        self._refresh_sidebar_badges_and_filters()
+        self._refresh_sidebar_badges()
+        self._sync_module_visibility()
         self._sync_mini_calendar_date()
         self._update_period_heading()
+        self._update_timer_badge()
 
         self.calendar_views.render(self.store, self.view_mode, self.selected_date)
         self.tasks_page.refresh()
         self.clocks_page.refresh()
         self.world_clock_page.refresh()
-        self.sources_page.refresh()
 
 
 class ClockensteinApp(Gtk.Application):
@@ -771,6 +720,7 @@ class ClockensteinApp(Gtk.Application):
         if self.win is None:
             self.win = ClockensteinWindow(self)
         self.win.show_all()
+        self.win._sync_module_visibility()
         self.win._update_topbar_mode()
         self.win._update_timer_badge()
         self.win.present()

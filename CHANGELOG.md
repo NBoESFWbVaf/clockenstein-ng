@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21
+
+### Hinzugefügt & Geändert
+- **Einstellungsfenster (`Strg+,`):** Eigenes Einstellungsfenster in der nativen GTK3-Anwendung (`open_settings_dialog`) und in der Web-Vorschau (`SettingsModal`), erreichbar über die Schaltfläche `Einstellungen` oben rechts.
+- **Zuschaltbare Module (Default: aktiv):** `Aufgaben`, `Wecker & Timer` und `Weltzeit` lassen sich im Reiter `Module` einzeln aktivieren oder deaktivieren (deaktivierte Module werden aus der Seitenleiste ausgeblendet, ohne gespeicherte Daten zu löschen).
+- **Theme-Auswahl in den Einstellungen:** Farbschema (`GTK3 / System`, `Hell`, `Dunkel`), GTK3-Priorität und Kernarbeitszeiten sind nun zentral im Reiter `Theme & Darstellung` gebündelt.
+- **Kalenderauswahl in den Einstellungen:** Sichtbarkeit einzelner Kalender, Synchronisation, Offline-Nur-Lesen-Cache, neue Kalenderquellen sowie `.ics`-Import/Export befinden sich im Reiter `Kalenderauswahl`; die linke Spalte bleibt dadurch aufgeräumt für Navigation und die 3-Monats-Ansicht.
+
 ## [1.3.0] - 2026-12-21
 
 ### Hinzugefügt

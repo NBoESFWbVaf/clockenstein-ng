@@ -262,6 +262,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   workdayStartHour: 8,
   workdayEndHour: 18,
+  modules: {
+    tasks: true,
+    clocks: true,
+    worldclock: true,
+  },
 };
 
 export function formatCurrentClockTime(date: Date): string {

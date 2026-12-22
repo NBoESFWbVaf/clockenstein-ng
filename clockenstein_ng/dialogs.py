@@ -11,7 +11,9 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from .ics import export_ics, import_ics
 from .storage import (
+    CALENDAR_PALETTE,
     find_conflicts,
     format_german_date,
     parse_dt,
@@ -347,3 +349,415 @@ def open_quick_add_dialog(
             }
         )
     dialog.destroy()
+
+
+def open_settings_dialog(
+    parent: Gtk.Window,
+    get_store: Callable[[], dict[str, Any]],
+    on_settings_changed: Callable[[], None],
+    on_theme_changed: Callable[[], None],
+    on_sync_calendars: Callable[[], None],
+    on_reset_demo: Callable[[], None],
+) -> None:
+    """Einstellungsfenster mit Reitern fuer Module, Theme & Darstellung sowie Kalenderauswahl."""
+    dialog = Gtk.Dialog(
+        title="Einstellungen",
+        transient_for=parent,
+        flags=Gtk.DialogFlags.MODAL,
+    )
+    dialog.set_default_size(680, 540)
+    dialog.add_button("Schließen", Gtk.ResponseType.CLOSE)
+
+    content = dialog.get_content_area()
+    content.set_border_width(12)
+    content.set_spacing(10)
+
+    notebook = Gtk.Notebook()
+    content.pack_start(notebook, True, True, 0)
+
+    updating = {"flag": False}
+
+    # ------------------------------------------------------------------
+    # REITER 1: MODULE (Aufgaben, Wecker & Timer, Weltzeit)
+    # ------------------------------------------------------------------
+    mod_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    mod_page.set_border_width(16)
+
+    m_hdr = Gtk.Label()
+    m_hdr.set_markup("<b>Zuschaltbare Module</b>")
+    m_hdr.set_xalign(0.0)
+    m_sub = Gtk.Label(
+        label="Alle Module sind standardmäßig aktiv. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten."
+    )
+    m_sub.set_xalign(0.0)
+    m_sub.set_line_wrap(True)
+    m_sub.get_style_context().add_class("dim-label")
+    mod_page.pack_start(m_hdr, False, False, 0)
+    mod_page.pack_start(m_sub, False, False, 0)
+
+    mod_list = Gtk.ListBox()
+    mod_list.set_selection_mode(Gtk.SelectionMode.NONE)
+    mod_switches: dict[str, Gtk.Switch] = {}
+
+    module_defs = [
+        (
+            "tasks",
+            "Aufgaben & Zeitblockung",
+            "Aufgabenliste mit Prioritäten, Filtern und Ein-Klick-Zeitblockung im Kalender.",
+        ),
+        (
+            "clocks",
+            "Wecker & Fokus-Timer",
+            "Wiederkehrende Desktop-Wecker (Mo–So) sowie Hintergrund-Pomodoro-Timer.",
+        ),
+        (
+            "worldclock",
+            "Weltzeit",
+            "Internationale Zeitzonen mit interaktivem Zeitversatz-Regler für Meetings.",
+        ),
+    ]
+
+    def on_module_switched(sw: Gtk.Switch, _pspec: Any, mod_key: str) -> None:
+        if updating["flag"]:
+            return
+        store = get_store()
+        store["settings"].setdefault("modules", {})[mod_key] = sw.get_active()
+        on_settings_changed()
+
+    cur_modules = get_store()["settings"].get("modules", {})
+    for mod_key, title, desc in module_defs:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.set_border_width(10)
+        txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t_l = Gtk.Label()
+        t_l.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+        t_l.set_xalign(0.0)
+        d_l = Gtk.Label(label=desc)
+        d_l.set_xalign(0.0)
+        d_l.set_line_wrap(True)
+        d_l.get_style_context().add_class("dim-label")
+        txt_box.pack_start(t_l, False, False, 0)
+        txt_box.pack_start(d_l, False, False, 0)
+        row.pack_start(txt_box, True, True, 0)
+
+        sw = Gtk.Switch()
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.set_active(bool(cur_modules.get(mod_key, True)))
+        sw.connect("notify::active", on_module_switched, mod_key)
+        mod_switches[mod_key] = sw
+        row.pack_end(sw, False, False, 0)
+        mod_list.add(row)
+
+    mod_page.pack_start(mod_list, False, False, 0)
+    notebook.append_page(mod_page, Gtk.Label(label="Module"))
+
+    # ------------------------------------------------------------------
+    # REITER 2: THEME & DARSTELLUNG
+    # ------------------------------------------------------------------
+    theme_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    theme_page.set_border_width(16)
+
+    th_hdr = Gtk.Label()
+    th_hdr.set_markup("<b>Farbschema / Theme</b>")
+    th_hdr.set_xalign(0.0)
+    theme_page.pack_start(th_hdr, False, False, 0)
+
+    theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    theme_row.pack_start(Gtk.Label(label="Bevorzugtes Theme:"), False, False, 0)
+    theme_combo = Gtk.ComboBoxText()
+    theme_combo.append("system", "GTK3 / System")
+    theme_combo.append("light", "Hell")
+    theme_combo.append("dark", "Dunkel")
+    theme_combo.set_active_id(get_store()["settings"].get("theme", "system"))
+    theme_row.pack_start(theme_combo, False, False, 0)
+    theme_page.pack_start(theme_row, False, False, 0)
+
+    gtk3_prio_check = Gtk.CheckButton.new_with_label(
+        "GTK3-Systemtheme vor Desktop-Portalen priorisieren"
+    )
+    gtk3_prio_check.set_active(bool(get_store()["settings"].get("prefer_gtk3_theme", True)))
+    theme_page.pack_start(gtk3_prio_check, False, False, 0)
+
+    theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+    wh_hdr = Gtk.Label()
+    wh_hdr.set_markup("<b>Kernarbeitszeit (Tages- &amp; Wochenansicht)</b>")
+    wh_hdr.set_xalign(0.0)
+    theme_page.pack_start(wh_hdr, False, False, 0)
+
+    work_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    work_row.pack_start(Gtk.Label(label="Arbeitszeiten:"), False, False, 0)
+    ws_spin = Gtk.SpinButton.new_with_range(5, 12, 1)
+    we_spin = Gtk.SpinButton.new_with_range(14, 22, 1)
+    ws_spin.set_value(int(get_store()["settings"].get("workday_start_hour", 8)))
+    we_spin.set_value(int(get_store()["settings"].get("workday_end_hour", 18)))
+    work_row.pack_start(ws_spin, False, False, 0)
+    work_row.pack_start(Gtk.Label(label="bis"), False, False, 0)
+    work_row.pack_start(we_spin, False, False, 0)
+    work_row.pack_start(Gtk.Label(label="Uhr"), False, False, 0)
+    theme_page.pack_start(work_row, False, False, 0)
+
+    def on_theme_combo_changed(_combo: Gtk.ComboBoxText) -> None:
+        if updating["flag"]:
+            return
+        get_store()["settings"]["theme"] = theme_combo.get_active_id() or "system"
+        on_theme_changed()
+
+    def on_gtk3_prio_toggled(cb: Gtk.CheckButton) -> None:
+        if updating["flag"]:
+            return
+        get_store()["settings"]["prefer_gtk3_theme"] = cb.get_active()
+        on_theme_changed()
+
+    def on_workhours_changed(*_args: Any) -> None:
+        if updating["flag"]:
+            return
+        settings = get_store()["settings"]
+        settings["workday_start_hour"] = int(ws_spin.get_value())
+        settings["workday_end_hour"] = int(we_spin.get_value())
+        on_settings_changed()
+
+    theme_combo.connect("changed", on_theme_combo_changed)
+    gtk3_prio_check.connect("toggled", on_gtk3_prio_toggled)
+    ws_spin.connect("value-changed", on_workhours_changed)
+    we_spin.connect("value-changed", on_workhours_changed)
+
+    notebook.append_page(theme_page, Gtk.Label(label="Theme & Darstellung"))
+
+    # ------------------------------------------------------------------
+    # REITER 3: KALENDERAUSWAHL, QUELLEN & ICS
+    # ------------------------------------------------------------------
+    cal_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    cal_page.set_border_width(14)
+
+    cal_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    cal_hdr = Gtk.Label()
+    cal_hdr.set_markup("<b>Aktive Kalender auswählen &amp; verwalten</b>")
+    cal_hdr.set_xalign(0.0)
+    cal_top.pack_start(cal_hdr, True, True, 0)
+
+    sync_btn = Gtk.Button.new_with_label("Synchronisieren")
+    cal_top.pack_end(sync_btn, False, False, 0)
+    cal_page.pack_start(cal_top, False, False, 0)
+
+    src_scrolled = Gtk.ScrolledWindow()
+    src_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    src_scrolled.set_min_content_height(180)
+    sources_list = Gtk.ListBox()
+    sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
+    src_scrolled.add(sources_list)
+    cal_page.pack_start(src_scrolled, True, True, 0)
+
+    # Neue Kalenderquelle anlegen
+    add_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    add_panel.get_style_context().add_class("cn-panel")
+    ah = Gtk.Label()
+    ah.set_markup("<small><b>Neue Kalenderquelle hinzufügen</b></small>")
+    ah.set_xalign(0.0)
+    add_panel.pack_start(ah, False, False, 0)
+
+    add_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    src_name_entry = Gtk.Entry(placeholder_text="Kalendername (z. B. Verein, Nextcloud)")
+    src_provider = Gtk.ComboBoxText()
+    src_provider.append("local", "Lokal (Offline)")
+    src_provider.append("caldav", "CalDAV / Nextcloud")
+    src_provider.append("google", "Google Kalender")
+    src_provider.append("webcal", "WebCal-Abo (Nur-Lesen)")
+    src_provider.set_active_id("local")
+    add_row1.pack_start(src_name_entry, True, True, 0)
+    add_row1.pack_start(src_provider, False, False, 0)
+    add_panel.pack_start(add_row1, False, False, 0)
+
+    add_row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    src_color = Gtk.ComboBoxText()
+    for cname, chex in CALENDAR_PALETTE:
+        src_color.append(chex, f"{cname} ({chex})")
+    src_color.set_active(0)
+    src_url_entry = Gtk.Entry(placeholder_text="Optionale Server- / Feed-URL")
+    add_src_btn = Gtk.Button.new_with_label("+ Anlegen")
+    add_src_btn.get_style_context().add_class("cn-primary-btn")
+    add_row2.pack_start(src_color, False, False, 0)
+    add_row2.pack_start(src_url_entry, True, True, 0)
+    add_row2.pack_end(add_src_btn, False, False, 0)
+    add_panel.pack_start(add_row2, False, False, 0)
+    cal_page.pack_start(add_panel, False, False, 0)
+
+    # ICS Export / Import + Beispieldaten zuruecksetzen
+    bottom_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    exp_btn = Gtk.Button.new_with_label("Als .ics exportieren")
+    imp_btn = Gtk.Button.new_with_label(".ics importieren")
+    reset_btn = Gtk.Button.new_with_label("Beispieldaten zurücksetzen")
+    bottom_actions.pack_start(exp_btn, False, False, 0)
+    bottom_actions.pack_start(imp_btn, False, False, 0)
+    bottom_actions.pack_end(reset_btn, False, False, 0)
+    cal_page.pack_start(bottom_actions, False, False, 0)
+
+    def refresh_dialog_controls() -> None:
+        updating["flag"] = True
+        try:
+            store = get_store()
+            mods = store["settings"].get("modules", {})
+            for mk, sw in mod_switches.items():
+                sw.set_active(bool(mods.get(mk, True)))
+            theme_combo.set_active_id(store["settings"].get("theme", "system"))
+            gtk3_prio_check.set_active(bool(store["settings"].get("prefer_gtk3_theme", True)))
+            ws_spin.set_value(int(store["settings"].get("workday_start_hour", 8)))
+            we_spin.set_value(int(store["settings"].get("workday_end_hour", 18)))
+
+            for child in sources_list.get_children():
+                sources_list.remove(child)
+
+            events = store.get("events", [])
+            sources = store.get("sources", [])
+            for src in sources:
+                count = sum(1 for e in events if e.get("calendar_id") == src["id"])
+                status = src.get("sync_status", "local")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                row.set_border_width(8)
+
+                vis_cb = Gtk.CheckButton()
+                vis_cb.set_active(bool(src.get("visible", True)))
+                vis_cb.connect("toggled", on_toggle_visible, src["id"])
+                row.pack_start(vis_cb, False, False, 0)
+
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                n_lbl = Gtk.Label()
+                n_lbl.set_markup(
+                    f"<span foreground='{src.get('color', '#1E8E5A')}'>●</span> <b>{GLib.markup_escape_text(src['name'])}</b>"
+                )
+                n_lbl.set_xalign(0.0)
+                status_txt = (
+                    "<span foreground='#D97706'>Offline · Nur-Lesen-Cache</span>"
+                    if status == "offline_readonly"
+                    else ("Lokal" if status == "local" else "<span foreground='#1E8E5A'>Verbunden</span>")
+                )
+                m_lbl = Gtk.Label()
+                m_lbl.set_markup(
+                    f"<small>{src.get('provider', 'local')} · <tt>{count} Termine</tt> · {status_txt}</small>"
+                )
+                m_lbl.set_xalign(0.0)
+                info.pack_start(n_lbl, False, False, 0)
+                info.pack_start(m_lbl, False, False, 0)
+                row.pack_start(info, True, True, 0)
+
+                if src.get("provider") != "local":
+                    off_btn = Gtk.Button.new_with_label(
+                        "Verbinden" if status == "offline_readonly" else "Offline-Cache"
+                    )
+                    off_btn.connect("clicked", on_toggle_offline, src["id"])
+                    row.pack_start(off_btn, False, False, 0)
+
+                if len(sources) > 1:
+                    del_btn = Gtk.Button.new_with_label("Entfernen")
+                    del_btn.connect("clicked", on_delete_source, src["id"])
+                    row.pack_end(del_btn, False, False, 0)
+
+                sources_list.add(row)
+            sources_list.show_all()
+        finally:
+            updating["flag"] = False
+
+    def on_toggle_visible(cb: Gtk.CheckButton, source_id: str) -> None:
+        if updating["flag"]:
+            return
+        for src in get_store()["sources"]:
+            if src["id"] == source_id:
+                src["visible"] = cb.get_active()
+        on_settings_changed()
+
+    def on_toggle_offline(_btn: Gtk.Button, source_id: str) -> None:
+        for src in get_store()["sources"]:
+            if src["id"] == source_id:
+                src["sync_status"] = (
+                    "synced" if src.get("sync_status") == "offline_readonly" else "offline_readonly"
+                )
+        on_settings_changed()
+        refresh_dialog_controls()
+
+    def on_delete_source(_btn: Gtk.Button, source_id: str) -> None:
+        store = get_store()
+        store["sources"] = [s for s in store["sources"] if s["id"] != source_id]
+        store["events"] = [e for e in store["events"] if e.get("calendar_id") != source_id]
+        on_settings_changed()
+        refresh_dialog_controls()
+
+    def on_add_source(*_args: Any) -> None:
+        name = src_name_entry.get_text().strip()
+        if not name:
+            return
+        prov = src_provider.get_active_id() or "local"
+        get_store()["sources"].append(
+            {
+                "id": f"cal_{uuid.uuid4().hex[:8]}",
+                "name": name,
+                "provider": prov,
+                "color": src_color.get_active_id() or "#1E8E5A",
+                "visible": True,
+                "read_only": prov == "webcal",
+                "sync_status": "local" if prov == "local" else "synced",
+                "remote_url": src_url_entry.get_text().strip(),
+            }
+        )
+        src_name_entry.set_text("")
+        src_url_entry.set_text("")
+        on_settings_changed()
+        refresh_dialog_controls()
+
+    def on_export_ics(*_args: Any) -> None:
+        fc = Gtk.FileChooserDialog(
+            title="Kalender als .ics exportieren",
+            parent=dialog,
+            action=Gtk.FileChooserAction.SAVE,
+        )
+        fc.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Speichern", Gtk.ResponseType.OK)
+        fc.set_current_name("clockenstein-ng.ics")
+        if fc.run() == Gtk.ResponseType.OK:
+            filename = fc.get_filename()
+            if filename:
+                with open(filename, "w", encoding="utf-8") as fh:
+                    fh.write(export_ics(get_store()["events"]))
+        fc.destroy()
+
+    def on_import_ics(*_args: Any) -> None:
+        fc = Gtk.FileChooserDialog(
+            title=".ics-Datei importieren",
+            parent=dialog,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        fc.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Öffnen", Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK:
+            filename = fc.get_filename()
+            if filename:
+                store = get_store()
+                target = next(
+                    (s["id"] for s in store["sources"] if not s.get("read_only")),
+                    store["sources"][0]["id"],
+                )
+                with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
+                    imported = import_ics(fh.read(), target)
+                store["events"].extend(imported)
+                on_settings_changed()
+                refresh_dialog_controls()
+        fc.destroy()
+
+    def on_sync_clicked(*_args: Any) -> None:
+        on_sync_calendars()
+        refresh_dialog_controls()
+
+    def on_reset_clicked(*_args: Any) -> None:
+        on_reset_demo()
+        refresh_dialog_controls()
+
+    sync_btn.connect("clicked", on_sync_clicked)
+    add_src_btn.connect("clicked", on_add_source)
+    exp_btn.connect("clicked", on_export_ics)
+    imp_btn.connect("clicked", on_import_ics)
+    reset_btn.connect("clicked", on_reset_clicked)
+
+    notebook.append_page(cal_page, Gtk.Label(label="Kalenderauswahl"))
+
+    refresh_dialog_controls()
+    dialog.show_all()
+    dialog.run()
+    dialog.destroy()
+

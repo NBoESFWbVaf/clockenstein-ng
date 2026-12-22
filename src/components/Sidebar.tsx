@@ -5,15 +5,11 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
-  CloudOff,
-  Database,
   Download,
   Globe,
-  Lock,
   Plus,
-  RefreshCw,
 } from 'lucide-react';
-import { CalendarSource, WorkspaceSection } from '../types/clockenstein';
+import { ModuleSettings, WorkspaceSection } from '../types/clockenstein';
 import { APP_VERSION } from '../version';
 import {
   addMonths,
@@ -29,11 +25,8 @@ interface SidebarProps {
   onSelectSection: (section: WorkspaceSection) => void;
   selectedDate: Date;
   onSelectDate: (date: Date) => void;
-  sources: CalendarSource[];
-  onToggleSourceVisibility: (sourceId: string) => void;
+  modules: ModuleSettings;
   onNewEvent: () => void;
-  onSyncAll: () => void;
-  isSyncingAll: boolean;
   openTasksCount: number;
   activeAlarmsCount: number;
   eventDateKeys: Set<string>;
@@ -47,11 +40,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectSection,
   selectedDate,
   onSelectDate,
-  sources,
-  onToggleSourceVisibility,
+  modules,
   onNewEvent,
-  onSyncAll,
-  isSyncingAll,
   openTasksCount,
   activeAlarmsCount,
   eventDateKeys,
@@ -89,29 +79,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Kalender',
       icon: <CalendarIcon className="w-4 h-4 shrink-0" />,
     },
-    {
-      id: 'tasks',
-      label: 'Aufgaben',
-      icon: <CheckSquare className="w-4 h-4 shrink-0" />,
-      meta: openTasksCount > 0 ? String(openTasksCount) : undefined,
-    },
-    {
-      id: 'clocks',
-      label: 'Wecker & Timer',
-      icon: <AlarmClock className="w-4 h-4 shrink-0" />,
-      meta: activeAlarmsCount > 0 ? String(activeAlarmsCount) : undefined,
-    },
-    {
-      id: 'worldclock',
-      label: 'Weltzeit',
-      icon: <Globe className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'sources',
-      label: 'Kalenderquellen',
-      icon: <Database className="w-4 h-4 shrink-0" />,
-      meta: String(sources.length),
-    },
+    ...(modules.tasks
+      ? [
+          {
+            id: 'tasks' as WorkspaceSection,
+            label: 'Aufgaben',
+            icon: <CheckSquare className="w-4 h-4 shrink-0" />,
+            meta: openTasksCount > 0 ? String(openTasksCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.clocks
+      ? [
+          {
+            id: 'clocks' as WorkspaceSection,
+            label: 'Wecker & Timer',
+            icon: <AlarmClock className="w-4 h-4 shrink-0" />,
+            meta: activeAlarmsCount > 0 ? String(activeAlarmsCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.worldclock
+      ? [
+          {
+            id: 'worldclock' as WorkspaceSection,
+            label: 'Weltzeit',
+            icon: <Globe className="w-4 h-4 shrink-0" />,
+          },
+        ]
+      : []),
     {
       id: 'install',
       label: 'Linux & Installation',
@@ -136,7 +132,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* Main Navigation */}
+      {/* Main Navigation (dynamisch nach aktiven Modulen) */}
       <nav aria-label="Arbeitsbereiche" className="p-3 space-y-0.5 border-b border-slate-200 dark:border-slate-800">
         {navItems.map((item) => {
           const isActive = activeSection === item.id;
@@ -170,9 +166,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Scrollable Mini Month & Calendars */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-6">
-        {/* 3 Mini-Kalender: Vergangener, Aktueller & Künftiger Monat */}
+      {/* Scrollable 3-Month Mini Calendars */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
         <section aria-label="3-Monats-Übersicht" className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -321,84 +316,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             );
           })}
-        </section>
-
-        {/* Calendar Sources List */}
-        <section aria-label="Meine Kalender">
-          <div className="flex items-center justify-between mb-2.5">
-            <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Kalender
-            </h2>
-            <button
-              type="button"
-              onClick={onSyncAll}
-              disabled={isSyncingAll}
-              title="Alle Remote-Kalender synchronisieren"
-              className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3 h-3 ${isSyncingAll ? 'animate-spin' : ''}`} />
-              <span>Sync</span>
-            </button>
-          </div>
-
-          <ul className="space-y-1.5">
-            {sources.map((src) => {
-              const isOffline = src.syncStatus === 'offline_readonly' || src.syncStatus === 'error';
-              return (
-                <li key={src.id}>
-                  <button
-                    type="button"
-                    onClick={() => onToggleSourceVisibility(src.id)}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-3.5 h-3.5 rounded shrink-0 flex items-center justify-center border transition-colors"
-                        style={{
-                          backgroundColor: src.visible ? src.color : 'transparent',
-                          borderColor: src.color,
-                        }}
-                      >
-                        {src.visible && (
-                          <svg
-                            viewBox="0 0 12 12"
-                            className="w-2.5 h-2.5 text-white"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                          >
-                            <path d="M2.5 6.5L5 9L9.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </span>
-                      <span
-                        className={`text-sm truncate ${
-                          src.visible
-                            ? 'text-slate-800 dark:text-slate-200'
-                            : 'text-slate-400 dark:text-slate-500 line-through'
-                        }`}
-                      >
-                        {src.name}
-                      </span>
-                    </span>
-
-                    <span className="flex items-center gap-1 shrink-0 text-slate-400 dark:text-slate-500">
-                      {isOffline && (
-                        <span title="Offline – zwischengespeichert (Nur-Lesen)">
-                          <CloudOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                        </span>
-                      )}
-                      {src.readOnly && !isOffline && (
-                        <span title="Schreibgeschützt">
-                          <Lock className="w-3 h-3" />
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
         </section>
       </div>
 

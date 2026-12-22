@@ -3,9 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
-  Monitor,
-  Moon,
-  Sun,
+  Settings,
   Zap,
 } from 'lucide-react';
 import { CalendarViews } from './components/CalendarViews';
@@ -14,8 +12,8 @@ import { EventModal } from './components/EventModal';
 import { InstallWorkspace } from './components/InstallWorkspace';
 import { NotificationBanner } from './components/NotificationBanner';
 import { QuickAddModal } from './components/QuickAddModal';
+import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
-import { SourcesWorkspace } from './components/SourcesWorkspace';
 import { TasksWorkspace } from './components/TasksWorkspace';
 import { WorldClockWorkspace } from './components/WorldClockWorkspace';
 import {
@@ -92,7 +90,14 @@ export default function App() {
   );
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadFromStorage(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
-    return { ...DEFAULT_SETTINGS, ...loaded };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...loaded,
+      modules: {
+        ...DEFAULT_SETTINGS.modules,
+        ...(loaded.modules || {}),
+      },
+    };
   });
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -113,6 +118,7 @@ export default function App() {
     allDay?: boolean;
   } | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Sync & Notifications
   const [isSyncingAll, setIsSyncingAll] = useState(false);
@@ -169,6 +175,17 @@ export default function App() {
       root.classList.remove('dark');
     }
   }, [effectiveDark]);
+
+  // If the currently open optional module is turned off in Settings, return to Calendar
+  useEffect(() => {
+    if (
+      (activeSection === 'tasks' && !settings.modules.tasks) ||
+      (activeSection === 'clocks' && !settings.modules.clocks) ||
+      (activeSection === 'worldclock' && !settings.modules.worldclock)
+    ) {
+      setActiveSection('calendar');
+    }
+  }, [activeSection, settings.modules]);
 
   // Cleanup snooze timeouts on unmount
   useEffect(() => {
@@ -297,7 +314,13 @@ export default function App() {
         return;
       }
 
-      if (isInput || editingEventId || newEventSlot || quickAddOpen) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+        return;
+      }
+
+      if (isInput || editingEventId || newEventSlot || quickAddOpen || settingsOpen) return;
 
       const key = e.key.toLowerCase();
       if (key === 't') {
@@ -559,14 +582,13 @@ export default function App() {
             {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
             {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
-            {activeSection === 'sources' && 'Kalenderquellen & Sync'}
             {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
           </div>
         )}
 
-        {/* Zone 3: Quick Add + Theme */}
+        {/* Zone 3: Quick Add + Settings */}
         <div className="flex items-center gap-2 shrink-0">
-          {timerRunning && activeSection !== 'clocks' && (
+          {timerRunning && settings.modules.clocks && activeSection !== 'clocks' && (
             <button
               type="button"
               onClick={() => setActiveSection('clocks')}
@@ -588,41 +610,13 @@ export default function App() {
 
           <button
             type="button"
-            title={
-              settings.theme === 'system'
-                ? `Theme: System / GTK3 (${systemPrefersDark ? 'Dunkel' : 'Hell'}) – Klicken zum Wechseln`
-                : settings.theme === 'dark'
-                ? 'Theme: Dunkel – Klicken zum Wechseln'
-                : 'Theme: Hell – Klicken zum Wechseln'
-            }
-            aria-label="Farbschema wechseln (System / Hell / Dunkel)"
-            onClick={() =>
-              setSettings((s) => ({
-                ...s,
-                theme:
-                  s.theme === 'system'
-                    ? 'light'
-                    : s.theme === 'light'
-                    ? 'dark'
-                    : 'system',
-              }))
-            }
+            title="Einstellungen öffnen (Strg+,)"
+            aria-label="Einstellungen öffnen"
+            onClick={() => setSettingsOpen(true)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
           >
-            {settings.theme === 'system' ? (
-              <Monitor className="w-3.5 h-3.5" />
-            ) : settings.theme === 'dark' ? (
-              <Moon className="w-3.5 h-3.5" />
-            ) : (
-              <Sun className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden xl:inline">
-              {settings.theme === 'system'
-                ? 'GTK3/System'
-                : settings.theme === 'dark'
-                ? 'Dunkel'
-                : 'Hell'}
-            </span>
+            <Settings className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Einstellungen</span>
           </button>
         </div>
       </header>
@@ -667,15 +661,8 @@ export default function App() {
           onSelectSection={setActiveSection}
           selectedDate={selectedDate}
           onSelectDate={setSelectedDate}
-          sources={sources}
-          onToggleSourceVisibility={(id) =>
-            setSources((prev) =>
-              prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
-            )
-          }
+          modules={settings.modules}
           onNewEvent={() => handleOpenNewEvent()}
-          onSyncAll={handleSyncAll}
-          isSyncingAll={isSyncingAll}
           openTasksCount={openTasksCount}
           activeAlarmsCount={activeAlarmsCount}
           eventDateKeys={eventDateKeys}
@@ -796,26 +783,6 @@ export default function App() {
             />
           )}
 
-          {activeSection === 'sources' && (
-            <SourcesWorkspace
-              sources={sources}
-              events={events}
-              settings={settings}
-              onAddSource={(src) => setSources((prev) => [...prev, src])}
-              onDeleteSource={(id) => {
-                setSources((prev) => prev.filter((s) => s.id !== id));
-                setEvents((prev) => prev.filter((e) => e.calendarId !== id));
-              }}
-              onToggleOfflineMode={handleToggleOfflineMode}
-              onSyncSource={handleSyncSingleSource}
-              onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
-              onUpdateSettings={(partial) =>
-                setSettings((prev) => ({ ...prev, ...partial }))
-              }
-              onResetDemoData={handleResetDemoData}
-            />
-          )}
-
           {activeSection === 'install' && (
             <InstallWorkspace
               settings={settings}
@@ -827,6 +794,35 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Settings Modal (Module, Theme, Kalenderauswahl) */}
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          systemPrefersDark={systemPrefersDark}
+          sources={sources}
+          events={events}
+          isSyncingAll={isSyncingAll}
+          onUpdateSettings={(partial) =>
+            setSettings((prev) => ({ ...prev, ...partial }))
+          }
+          onToggleSourceVisibility={(id) =>
+            setSources((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
+            )
+          }
+          onAddSource={(src) => setSources((prev) => [...prev, src])}
+          onDeleteSource={(id) => {
+            setSources((prev) => prev.filter((s) => s.id !== id));
+            setEvents((prev) => prev.filter((e) => e.calendarId !== id));
+          }}
+          onToggleOfflineMode={handleToggleOfflineMode}
+          onSyncAll={handleSyncAll}
+          onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
+          onResetDemoData={handleResetDemoData}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* Event Editor Modal */}
       {(editingEvent || newEventSlot) && (

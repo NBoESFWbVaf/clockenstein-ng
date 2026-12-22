@@ -1,3 +1,14 @@
+clockenstein-ng (1.4.0-1) unstable; urgency=medium
+
+  * Neues Einstellungsfenster (Strg+,) mit drei Reitern:
+    Module, Theme & Darstellung sowie Kalenderauswahl.
+  * Aufgaben, Wecker & Timer sowie Weltzeit sind zuschaltbare Module
+    (standardmaessig alle aktiv).
+  * Theme-Auswahl (GTK3-Vorrang) und Kalenderauswahl inkl. Quellen/ICS
+    aus Topbar bzw. Seitenleiste sauber in die Einstellungen verschoben.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 23:28:00 +0100
+
 clockenstein-ng (1.3.0-1) unstable; urgency=medium
 
   * Jahresansicht um ISO-Wochennummern (KW) fuer jede Kalenderwoche ergaenzt.
