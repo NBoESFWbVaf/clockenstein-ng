@@ -72,6 +72,314 @@ function makeDateTime(baseDay: Date, hour: number, minute: number): string {
   return toLocalDateTimeInput(d);
 }
 
+interface RandomEventTemplate {
+  title: string;
+  description?: string;
+  location?: string;
+  category: 'work' | 'personal' | 'family';
+  durations: number[];
+  allDay?: boolean;
+  preferredHours?: number[];
+}
+
+const RANDOM_EVENT_TEMPLATES: RandomEventTemplate[] = [
+  {
+    title: 'Sprint-Planung KW',
+    description: 'Priorisierung der nächsten Tickets und Kapazitätsabgleich im Team.',
+    location: 'Konferenzraum Süd',
+    category: 'work',
+    durations: [60, 90],
+    preferredHours: [9, 10, 11],
+  },
+  {
+    title: 'Code-Review: CalDAV & Synchronisation',
+    description: 'Gemeinsame Durchsicht offener Pull Requests und Edge-Cases beim Offline-Cache.',
+    location: 'Jitsi Raum #dev-review',
+    category: 'work',
+    durations: [45, 60],
+    preferredHours: [10, 11, 14, 15],
+  },
+  {
+    title: 'Kunden-Demo & Feedbackrunde',
+    description: 'Vorstellung der neuen Drag-&-Drop-Funktionen und Aufgabenbearbeitung.',
+    location: 'Online (BigBlueButton)',
+    category: 'work',
+    durations: [45, 60],
+    preferredHours: [11, 14, 15, 16],
+  },
+  {
+    title: 'Architektur-Workshop',
+    description: 'Diskussion zu Paketierung, Performance und barrierefreier Bedienung.',
+    location: 'Raum 3.04',
+    category: 'work',
+    durations: [90, 120],
+    preferredHours: [9, 10, 13, 14],
+  },
+  {
+    title: '1:1 Abstimmung Projektleitung',
+    description: 'Kurzer Statusbericht zu Meilensteinen, Risiken und nächsten Schritten.',
+    location: 'Büro 2.12',
+    category: 'work',
+    durations: [30, 45],
+    preferredHours: [9, 11, 15, 16],
+  },
+  {
+    title: 'Infrastruktur & Backup-Check',
+    description: 'Prüfung der automatischen Sicherungen und Server-Updates.',
+    location: 'Remote / VPN',
+    category: 'work',
+    durations: [30, 60],
+    preferredHours: [7, 8, 17, 18],
+  },
+  {
+    title: 'UI/UX-Feinschliff',
+    description: 'Abgleich von Kontrasten, Abständen und responsiven Ansichten.',
+    location: 'Design-Desk',
+    category: 'work',
+    durations: [60, 90],
+    preferredHours: [10, 13, 14, 15],
+  },
+  {
+    title: 'Release-Retrospektive',
+    description: 'Was lief gut im letzten Zyklus und welche Abläufe verbessern wir?',
+    location: 'Konferenzraum Nord',
+    category: 'work',
+    durations: [60],
+    preferredHours: [14, 15, 16],
+  },
+  {
+    title: 'Frühsport: Laufrunde im Park',
+    description: 'Lockere 6-km-Runde vor dem Arbeitstag.',
+    location: 'Stadtpark Eingang Ost',
+    category: 'personal',
+    durations: [45, 60],
+    preferredHours: [6, 7],
+  },
+  {
+    title: 'Krafttraining im Studio',
+    description: 'Ganzkörper-Einheit + Mobility.',
+    location: 'FitPark Zentrum',
+    category: 'personal',
+    durations: [60, 75],
+    preferredHours: [17, 18, 19],
+  },
+  {
+    title: 'Steuerbelege & Buchhaltung sortieren',
+    description: 'Quittungen digitalisieren und im Monatsordner ablegen.',
+    category: 'personal',
+    durations: [45, 60],
+    preferredHours: [16, 17, 18],
+  },
+  {
+    title: 'Kaffee mit Lukas',
+    description: 'Austausch über gemeinsame Open-Source-Projekte.',
+    location: 'Café Rösterei am Markt',
+    category: 'personal',
+    durations: [45, 60],
+    preferredHours: [12, 13, 15, 16],
+  },
+  {
+    title: 'Fahrrad-Inspektion abholen',
+    description: 'Bremsen und Schaltung wurden neu eingestellt.',
+    location: 'Radwerkstatt Bergmann',
+    category: 'personal',
+    durations: [30],
+    preferredHours: [15, 16, 17],
+  },
+  {
+    title: 'Sprachkurs Englisch (Konversation)',
+    description: 'Wöchentliche Übungsstunde zu technischen Themen.',
+    location: 'VHS Raum 108',
+    category: 'personal',
+    durations: [60, 90],
+    preferredHours: [18, 19],
+  },
+  {
+    title: 'Arzttermin Hausarzt',
+    description: 'Routine-Checkup und Impfpass mitbringen.',
+    location: 'Gemeinschaftspraxis Lindenallee',
+    category: 'personal',
+    durations: [45],
+    preferredHours: [8, 9, 10, 14],
+  },
+  {
+    title: 'Familienbrunch',
+    description: 'Brötchen beim Bäcker vorbestellen.',
+    location: 'Zuhause',
+    category: 'family',
+    durations: [120],
+    preferredHours: [10, 11],
+  },
+  {
+    title: 'Elternabend Schule',
+    description: 'Planung für Klassenfahrt und Sommerfest.',
+    location: 'Aula, Gebäude B',
+    category: 'family',
+    durations: [90],
+    preferredHours: [18, 19],
+  },
+  {
+    title: 'Spieleabend mit Freunden',
+    description: 'Snacks und Brettspiele vorbereiten.',
+    location: 'Bei Anna & Tom',
+    category: 'family',
+    durations: [120, 150],
+    preferredHours: [19, 20],
+  },
+  {
+    title: 'Wocheneinkauf & Markt',
+    description: 'Frisches Obst, Gemüse und Vorräte für die Woche.',
+    location: 'Wochenmarkt Innenstadt',
+    category: 'family',
+    durations: [60],
+    preferredHours: [9, 10, 16, 17],
+  },
+  {
+    title: 'Kinoabend',
+    description: 'Tickets 15 Minuten vorher an der Kasse abholen.',
+    location: 'Programmkino Passage',
+    category: 'family',
+    durations: [120],
+    preferredHours: [19, 20],
+  },
+  {
+    title: 'Homeoffice-Tag',
+    description: 'Konzentriertes Arbeiten von zuhause, erreichbar per Chat & Video.',
+    category: 'work',
+    durations: [1440],
+    allDay: true,
+  },
+  {
+    title: 'Linux-Anwendertreffen',
+    description: 'Ganztägige Community-Veranstaltung mit Vorträgen und Workshops.',
+    location: 'Bürgerhaus Mitte',
+    category: 'personal',
+    durations: [1440],
+    allDay: true,
+  },
+  {
+    title: 'Team-Offsite & Jahresplanung',
+    description: 'Strategie-Tag mit dem gesamten Produktteam.',
+    location: 'Tagungshaus am See',
+    category: 'work',
+    durations: [1440],
+    allDay: true,
+  },
+  {
+    title: 'Besuch von Freunden',
+    description: 'Gästezimmer vorbereiten und Ausflugstipps sammeln.',
+    location: 'Zuhause',
+    category: 'family',
+    durations: [1440],
+    allDay: true,
+  },
+];
+
+function pickRandom<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function generateRandomTestEvents(
+  sources: CalendarSource[],
+  count = 18,
+  anchorDate: Date = new Date()
+): CalendarEvent[] {
+  const writable = sources.filter(
+    (s) => !s.readOnly && s.syncStatus !== 'offline_readonly' && s.syncStatus !== 'error'
+  );
+  const pool = writable.length > 0 ? writable : sources;
+  if (pool.length === 0) return [];
+
+  const resolveCalendarId = (category: 'work' | 'personal' | 'family'): string => {
+    const preferredId =
+      category === 'work'
+        ? 'cal_work'
+        : category === 'family'
+        ? 'cal_family'
+        : 'cal_personal';
+    const exact = pool.find((s) => s.id === preferredId);
+    if (exact) return exact.id;
+    return pickRandom(pool).id;
+  };
+
+  const today = startOfDay(anchorDate);
+  const minuteChoices = [0, 15, 30, 45];
+  const reminderChoices = [0, 5, 10, 15, 30, 60];
+  const usedSlots = new Set<string>();
+  const generated: CalendarEvent[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const tpl = pickRandom(RANDOM_EVENT_TEMPLATES);
+    // Concentrate roughly half in the current week (-3..+6 days) and spread the rest across -10..+32 days
+    const dayOffset =
+      i < Math.ceil(count * 0.55)
+        ? Math.floor(Math.random() * 10) - 3
+        : Math.floor(Math.random() * 43) - 10;
+    const targetDay = addDays(today, dayOffset);
+    const dateKey = toDateKey(targetDay);
+    const calId = resolveCalendarId(tpl.category);
+
+    if (tpl.allDay) {
+      const slotKey = `allday_${dateKey}_${tpl.title}`;
+      if (usedSlots.has(slotKey)) continue;
+      usedSlots.add(slotKey);
+      generated.push({
+        id: `ev_rnd_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        calendarId: calId,
+        title: tpl.title,
+        description: tpl.description,
+        location: tpl.location,
+        start: `${dateKey}T00:00`,
+        end: `${dateKey}T23:59`,
+        allDay: true,
+        reminderMinutes: 1440,
+      });
+      continue;
+    }
+
+    const hour = tpl.preferredHours
+      ? pickRandom(tpl.preferredHours)
+      : 8 + Math.floor(Math.random() * 10);
+    const minute = pickRandom(minuteChoices);
+    const duration = pickRandom(tpl.durations);
+    const startDt = new Date(
+      targetDay.getFullYear(),
+      targetDay.getMonth(),
+      targetDay.getDate(),
+      hour,
+      minute
+    );
+    const endDt = new Date(startDt.getTime() + duration * 60000);
+    // Keep within same day
+    const dayEnd = new Date(
+      targetDay.getFullYear(),
+      targetDay.getMonth(),
+      targetDay.getDate(),
+      23,
+      45
+    );
+    const clampedEnd = endDt > dayEnd ? dayEnd : endDt;
+
+    const slotKey = `${dateKey}_${hour}_${minute}_${tpl.title}`;
+    if (usedSlots.has(slotKey)) continue;
+    usedSlots.add(slotKey);
+
+    generated.push({
+      id: `ev_rnd_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      calendarId: calId,
+      title: tpl.title,
+      description: tpl.description,
+      location: tpl.location,
+      start: toLocalDateTimeInput(startDt),
+      end: toLocalDateTimeInput(clampedEnd),
+      allDay: false,
+      reminderMinutes: pickRandom(reminderChoices),
+    });
+  }
+
+  return generated;
+}
+
 export function createInitialEvents(): CalendarEvent[] {
   const today = startOfDay(new Date());
   const tomorrow = addDays(today, 1);
@@ -79,7 +387,7 @@ export function createInitialEvents(): CalendarEvent[] {
   const inThreeDays = addDays(today, 3);
   const yesterday = addDays(today, -1);
 
-  return [
+  const baseEvents: CalendarEvent[] = [
     {
       id: 'ev_standup',
       calendarId: 'cal_work',
@@ -153,6 +461,8 @@ export function createInitialEvents(): CalendarEvent[] {
       allDay: true,
     },
   ];
+
+  return [...baseEvents, ...generateRandomTestEvents(createInitialSources(), 18, today)];
 }
 
 export function createInitialTasks(): TaskItem[] {

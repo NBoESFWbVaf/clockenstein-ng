@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Shuffle,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -49,6 +50,7 @@ interface SettingsModalProps {
   onToggleOfflineMode: (sourceId: string) => void;
   onSyncAll: () => void;
   onImportEvents: (events: CalendarEvent[]) => void;
+  onGenerateTestEvents: (count?: number) => number;
   onResetDemoData: () => void;
   onClose: () => void;
 }
@@ -73,6 +75,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleOfflineMode,
   onSyncAll,
   onImportEvents,
+  onGenerateTestEvents,
   onResetDemoData,
   onClose,
 }) => {
@@ -832,17 +835,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetDemoData();
-                      showStatus('Beispieldaten wurden zurückgesetzt.');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Beispieldaten zurücksetzen</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const added = onGenerateTestEvents(12);
+                        showStatus(`${added} zufällige Testtermine hinzugefügt.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>+ 12 Testtermine</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetDemoData();
+                        showStatus('Beispieldaten wurden zurückgesetzt.');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Beispieldaten zurücksetzen</span>
+                    </button>
+                  </div>
                 </section>
               </div>
             )}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import json
 import os
+import random
 import re
 import uuid
 from datetime import date, datetime, timedelta
@@ -94,6 +95,292 @@ def get_month_grid_days(year: int, month: int) -> list[date]:
     return [grid_start + timedelta(days=i) for i in range(total_days)]
 
 
+RANDOM_EVENT_TEMPLATES: list[dict[str, Any]] = [
+    {
+        "title": "Sprint-Planung KW",
+        "description": "Priorisierung der nächsten Tickets und Kapazitätsabgleich im Team.",
+        "location": "Konferenzraum Süd",
+        "category": "work",
+        "durations": [60, 90],
+        "hours": [9, 10, 11],
+    },
+    {
+        "title": "Code-Review: CalDAV & Synchronisation",
+        "description": "Gemeinsame Durchsicht offener Pull Requests und Offline-Cache-Edge-Cases.",
+        "location": "Jitsi #dev-review",
+        "category": "work",
+        "durations": [45, 60],
+        "hours": [10, 11, 14, 15],
+    },
+    {
+        "title": "Kunden-Demo & Feedbackrunde",
+        "description": "Vorstellung der neuen Drag-&-Drop-Funktionen und Aufgabenbearbeitung.",
+        "location": "Online (BigBlueButton)",
+        "category": "work",
+        "durations": [45, 60],
+        "hours": [11, 14, 15, 16],
+    },
+    {
+        "title": "Architektur-Workshop",
+        "description": "Diskussion zu Paketierung, Performance und barrierefreier Bedienung.",
+        "location": "Raum 3.04",
+        "category": "work",
+        "durations": [90, 120],
+        "hours": [9, 10, 13, 14],
+    },
+    {
+        "title": "1:1 Abstimmung Projektleitung",
+        "description": "Kurzer Statusbericht zu Meilensteinen, Risiken und nächsten Schritten.",
+        "location": "Büro 2.12",
+        "category": "work",
+        "durations": [30, 45],
+        "hours": [9, 11, 15, 16],
+    },
+    {
+        "title": "Infrastruktur & Backup-Check",
+        "description": "Prüfung der automatischen Sicherungen und Server-Updates.",
+        "location": "Remote / VPN",
+        "category": "work",
+        "durations": [30, 60],
+        "hours": [7, 8, 17, 18],
+    },
+    {
+        "title": "UI/UX-Feinschliff",
+        "description": "Abgleich von Kontrasten, Abständen und responsiven Ansichten.",
+        "location": "Design-Desk",
+        "category": "work",
+        "durations": [60, 90],
+        "hours": [10, 13, 14, 15],
+    },
+    {
+        "title": "Release-Retrospektive",
+        "description": "Was lief gut im letzten Zyklus und welche Abläufe verbessern wir?",
+        "location": "Konferenzraum Nord",
+        "category": "work",
+        "durations": [60],
+        "hours": [14, 15, 16],
+    },
+    {
+        "title": "Frühsport: Laufrunde im Park",
+        "description": "Lockere 6-km-Runde vor dem Arbeitstag.",
+        "location": "Stadtpark Eingang Ost",
+        "category": "personal",
+        "durations": [45, 60],
+        "hours": [6, 7],
+    },
+    {
+        "title": "Krafttraining im Studio",
+        "description": "Ganzkörper-Einheit + Mobility.",
+        "location": "FitPark Zentrum",
+        "category": "personal",
+        "durations": [60, 75],
+        "hours": [17, 18, 19],
+    },
+    {
+        "title": "Steuerbelege & Buchhaltung sortieren",
+        "description": "Quittungen digitalisieren und im Monatsordner ablegen.",
+        "location": "",
+        "category": "personal",
+        "durations": [45, 60],
+        "hours": [16, 17, 18],
+    },
+    {
+        "title": "Kaffee mit Lukas",
+        "description": "Austausch über gemeinsame Open-Source-Projekte.",
+        "location": "Café Rösterei am Markt",
+        "category": "personal",
+        "durations": [45, 60],
+        "hours": [12, 13, 15, 16],
+    },
+    {
+        "title": "Fahrrad-Inspektion abholen",
+        "description": "Bremsen und Schaltung wurden neu eingestellt.",
+        "location": "Radwerkstatt Bergmann",
+        "category": "personal",
+        "durations": [30],
+        "hours": [15, 16, 17],
+    },
+    {
+        "title": "Sprachkurs Englisch (Konversation)",
+        "description": "Wöchentliche Übungsstunde zu technischen Themen.",
+        "location": "VHS Raum 108",
+        "category": "personal",
+        "durations": [60, 90],
+        "hours": [18, 19],
+    },
+    {
+        "title": "Arzttermin Hausarzt",
+        "description": "Routine-Checkup und Impfpass mitbringen.",
+        "location": "Gemeinschaftspraxis Lindenallee",
+        "category": "personal",
+        "durations": [45],
+        "hours": [8, 9, 10, 14],
+    },
+    {
+        "title": "Familienbrunch",
+        "description": "Brötchen beim Bäcker vorbestellen.",
+        "location": "Zuhause",
+        "category": "family",
+        "durations": [120],
+        "hours": [10, 11],
+    },
+    {
+        "title": "Elternabend Schule",
+        "description": "Planung für Klassenfahrt und Sommerfest.",
+        "location": "Aula, Gebäude B",
+        "category": "family",
+        "durations": [90],
+        "hours": [18, 19],
+    },
+    {
+        "title": "Spieleabend mit Freunden",
+        "description": "Snacks und Brettspiele vorbereiten.",
+        "location": "Bei Anna & Tom",
+        "category": "family",
+        "durations": [120, 150],
+        "hours": [19, 20],
+    },
+    {
+        "title": "Wocheneinkauf & Markt",
+        "description": "Frisches Obst, Gemüse und Vorräte für die Woche.",
+        "location": "Wochenmarkt Innenstadt",
+        "category": "family",
+        "durations": [60],
+        "hours": [9, 10, 16, 17],
+    },
+    {
+        "title": "Kinoabend",
+        "description": "Tickets 15 Minuten vorher an der Kasse abholen.",
+        "location": "Programmkino Passage",
+        "category": "family",
+        "durations": [120],
+        "hours": [19, 20],
+    },
+    {
+        "title": "Homeoffice-Tag",
+        "description": "Konzentriertes Arbeiten von zuhause, erreichbar per Chat & Video.",
+        "location": "",
+        "category": "work",
+        "durations": [1440],
+        "all_day": True,
+    },
+    {
+        "title": "Linux-Anwendertreffen",
+        "description": "Ganztägige Community-Veranstaltung mit Vorträgen und Workshops.",
+        "location": "Bürgerhaus Mitte",
+        "category": "personal",
+        "durations": [1440],
+        "all_day": True,
+    },
+    {
+        "title": "Team-Offsite & Jahresplanung",
+        "description": "Strategie-Tag mit dem gesamten Produktteam.",
+        "location": "Tagungshaus am See",
+        "category": "work",
+        "durations": [1440],
+        "all_day": True,
+    },
+    {
+        "title": "Besuch von Freunden",
+        "description": "Gästezimmer vorbereiten und Ausflugstipps sammeln.",
+        "location": "Zuhause",
+        "category": "family",
+        "durations": [1440],
+        "all_day": True,
+    },
+]
+
+
+def generate_random_test_events(
+    sources: list[dict[str, Any]],
+    count: int = 18,
+    anchor_date: date | None = None,
+) -> list[dict[str, Any]]:
+    writable = [
+        s
+        for s in sources
+        if not s.get("read_only") and s.get("sync_status") not in ("offline_readonly", "error")
+    ]
+    pool = writable if writable else sources
+    if not pool:
+        return []
+
+    def resolve_cal(cat: str) -> str:
+        pref = "cal_work" if cat == "work" else ("cal_family" if cat == "family" else "cal_personal")
+        for s in pool:
+            if s["id"] == pref:
+                return s["id"]
+        return random.choice(pool)["id"]
+
+    base = anchor_date or date.today()
+    minute_choices = [0, 15, 30, 45]
+    reminder_choices = [0, 5, 10, 15, 30, 60]
+    used_slots: set[str] = set()
+    generated: list[dict[str, Any]] = []
+
+    for i in range(count):
+        tpl = random.choice(RANDOM_EVENT_TEMPLATES)
+        if i < (count * 55 + 99) // 100:
+            day_offset = random.randint(-3, 6)
+        else:
+            day_offset = random.randint(-10, 32)
+        target_day = base + timedelta(days=day_offset)
+        day_iso = target_day.isoformat()
+        cal_id = resolve_cal(tpl["category"])
+
+        if tpl.get("all_day"):
+            slot_key = f"allday_{day_iso}_{tpl['title']}"
+            if slot_key in used_slots:
+                continue
+            used_slots.add(slot_key)
+            generated.append(
+                {
+                    "id": f"ev_rnd_{uuid.uuid4().hex[:8]}",
+                    "calendar_id": cal_id,
+                    "title": tpl["title"],
+                    "location": tpl.get("location", ""),
+                    "description": tpl.get("description", ""),
+                    "start": f"{day_iso}T00:00",
+                    "end": f"{day_iso}T23:59",
+                    "all_day": True,
+                    "reminder_minutes": 1440,
+                    "recurrence": "none",
+                }
+            )
+            continue
+
+        hour = random.choice(tpl.get("hours") or list(range(8, 18)))
+        minute = random.choice(minute_choices)
+        duration = random.choice(tpl["durations"])
+        start_dt = datetime(target_day.year, target_day.month, target_day.day, hour, minute)
+        end_dt = start_dt + timedelta(minutes=duration)
+        day_end = datetime(target_day.year, target_day.month, target_day.day, 23, 45)
+        if end_dt > day_end:
+            end_dt = day_end
+
+        slot_key = f"{day_iso}_{hour}_{minute}_{tpl['title']}"
+        if slot_key in used_slots:
+            continue
+        used_slots.add(slot_key)
+
+        generated.append(
+            {
+                "id": f"ev_rnd_{uuid.uuid4().hex[:8]}",
+                "calendar_id": cal_id,
+                "title": tpl["title"],
+                "location": tpl.get("location", ""),
+                "description": tpl.get("description", ""),
+                "start": start_dt.strftime("%Y-%m-%dT%H:%M"),
+                "end": end_dt.strftime("%Y-%m-%dT%H:%M"),
+                "all_day": False,
+                "reminder_minutes": random.choice(reminder_choices),
+                "recurrence": "none",
+            }
+        )
+
+    return generated
+
+
 def default_store() -> dict[str, Any]:
     today = date.today()
     yesterday_iso = (today - timedelta(days=1)).isoformat()
@@ -101,6 +388,47 @@ def default_store() -> dict[str, Any]:
     tomorrow_iso = (today + timedelta(days=1)).isoformat()
     in_two_iso = (today + timedelta(days=2)).isoformat()
     in_three_iso = (today + timedelta(days=3)).isoformat()
+    default_sources = [
+        {
+            "id": "cal_personal",
+            "name": "Persönlich",
+            "provider": "local",
+            "color": "#1E8E5A",
+            "visible": True,
+            "read_only": False,
+            "sync_status": "local",
+        },
+        {
+            "id": "cal_work",
+            "name": "Arbeit & Projekte",
+            "provider": "caldav",
+            "color": "#2563EB",
+            "visible": True,
+            "read_only": False,
+            "sync_status": "synced",
+            "remote_url": "https://cloud.example.de/remote.php/dav/calendars/team/",
+        },
+        {
+            "id": "cal_family",
+            "name": "Familie (Google)",
+            "provider": "google",
+            "color": "#D97706",
+            "visible": True,
+            "read_only": False,
+            "sync_status": "synced",
+            "account_email": "familie@gmail.com",
+        },
+        {
+            "id": "cal_holidays",
+            "name": "Feiertage DE (WebCal)",
+            "provider": "webcal",
+            "color": "#475569",
+            "visible": True,
+            "read_only": True,
+            "sync_status": "synced",
+            "remote_url": "webcal://feiertage.example.de/deutschland.ics",
+        },
+    ]
     return {
         "settings": {
             "theme": "system",
@@ -119,47 +447,7 @@ def default_store() -> dict[str, Any]:
                 "worldclock": True,
             },
         },
-        "sources": [
-            {
-                "id": "cal_personal",
-                "name": "Persönlich",
-                "provider": "local",
-                "color": "#1E8E5A",
-                "visible": True,
-                "read_only": False,
-                "sync_status": "local",
-            },
-            {
-                "id": "cal_work",
-                "name": "Arbeit & Projekte",
-                "provider": "caldav",
-                "color": "#2563EB",
-                "visible": True,
-                "read_only": False,
-                "sync_status": "synced",
-                "remote_url": "https://cloud.example.de/remote.php/dav/calendars/team/",
-            },
-            {
-                "id": "cal_family",
-                "name": "Familie (Google)",
-                "provider": "google",
-                "color": "#D97706",
-                "visible": True,
-                "read_only": False,
-                "sync_status": "synced",
-                "account_email": "familie@gmail.com",
-            },
-            {
-                "id": "cal_holidays",
-                "name": "Feiertage DE (WebCal)",
-                "provider": "webcal",
-                "color": "#475569",
-                "visible": True,
-                "read_only": True,
-                "sync_status": "synced",
-                "remote_url": "webcal://feiertage.example.de/deutschland.ics",
-            },
-        ],
+        "sources": default_sources,
         "events": [
             {
                 "id": f"ev_{uuid.uuid4().hex[:8]}",
@@ -233,6 +521,7 @@ def default_store() -> dict[str, Any]:
                 "reminder_minutes": 1440,
                 "recurrence": "none",
             },
+            *generate_random_test_events(default_sources, count=18, anchor_date=today),
         ],
         "tasks": [
             {

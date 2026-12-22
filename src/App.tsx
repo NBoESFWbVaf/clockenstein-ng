@@ -24,6 +24,7 @@ import {
   createInitialTasks,
   createInitialWorldClocks,
   DEFAULT_SETTINGS,
+  generateRandomTestEvents,
 } from './data/seedData';
 import {
   ActiveNotification,
@@ -62,6 +63,7 @@ const STORAGE_KEYS = {
   alarms: 'clockenstein_alarms_v1',
   worldClocks: 'clockenstein_worldclocks_v1',
   settings: 'clockenstein_settings_v2',
+  randomTestSeed: 'clockenstein_random_test_seed_v1',
 };
 
 function loadFromStorage<T>(key: string, fallback: () => T): T {
@@ -78,9 +80,21 @@ export default function App() {
   const [sources, setSources] = useState<CalendarSource[]>(() =>
     loadFromStorage(STORAGE_KEYS.sources, createInitialSources)
   );
-  const [events, setEvents] = useState<CalendarEvent[]>(() =>
-    loadFromStorage(STORAGE_KEYS.events, createInitialEvents)
-  );
+  const [events, setEvents] = useState<CalendarEvent[]>(() => {
+    const existingRaw = window.localStorage.getItem(STORAGE_KEYS.events);
+    if (!existingRaw) {
+      window.localStorage.setItem(STORAGE_KEYS.randomTestSeed, '1');
+      return createInitialEvents();
+    }
+    const loaded = loadFromStorage(STORAGE_KEYS.events, createInitialEvents);
+    if (!window.localStorage.getItem(STORAGE_KEYS.randomTestSeed)) {
+      const currentSources = loadFromStorage(STORAGE_KEYS.sources, createInitialSources);
+      const extra = generateRandomTestEvents(currentSources, 18, new Date());
+      window.localStorage.setItem(STORAGE_KEYS.randomTestSeed, '1');
+      return [...loaded, ...extra];
+    }
+    return loaded;
+  });
   const [tasks, setTasks] = useState<TaskItem[]>(() =>
     loadFromStorage(STORAGE_KEYS.tasks, createInitialTasks)
   );
@@ -857,6 +871,11 @@ export default function App() {
           onToggleOfflineMode={handleToggleOfflineMode}
           onSyncAll={handleSyncAll}
           onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
+          onGenerateTestEvents={(count = 12) => {
+            const extra = generateRandomTestEvents(sources, count, selectedDate);
+            setEvents((prev) => [...prev, ...extra]);
+            return extra.length;
+          }}
           onResetDemoData={handleResetDemoData}
           onClose={() => setSettingsOpen(false)}
         />

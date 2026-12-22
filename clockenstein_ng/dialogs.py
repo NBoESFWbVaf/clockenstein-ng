@@ -16,6 +16,7 @@ from .storage import (
     CALENDAR_PALETTE,
     find_conflicts,
     format_german_date,
+    generate_random_test_events,
     parse_dt,
     parse_german_quick_add,
 )
@@ -724,14 +725,16 @@ def open_settings_dialog(
     add_panel.pack_start(add_row2, False, False, 0)
     cal_page.pack_start(add_panel, False, False, 0)
 
-    # ICS Export / Import + Beispieldaten zuruecksetzen
+    # ICS Export / Import + Testtermine + Beispieldaten zuruecksetzen
     bottom_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     exp_btn = Gtk.Button.new_with_label("Als .ics exportieren")
     imp_btn = Gtk.Button.new_with_label(".ics importieren")
+    gen_test_btn = Gtk.Button.new_with_label("+ 12 Testtermine")
     reset_btn = Gtk.Button.new_with_label("Beispieldaten zurücksetzen")
     bottom_actions.pack_start(exp_btn, False, False, 0)
     bottom_actions.pack_start(imp_btn, False, False, 0)
     bottom_actions.pack_end(reset_btn, False, False, 0)
+    bottom_actions.pack_end(gen_test_btn, False, False, 0)
     cal_page.pack_start(bottom_actions, False, False, 0)
 
     def refresh_dialog_controls() -> None:
@@ -894,6 +897,13 @@ def open_settings_dialog(
         on_sync_calendars()
         refresh_dialog_controls()
 
+    def on_generate_test_events(*_args: Any) -> None:
+        store = get_store()
+        extra = generate_random_test_events(store.get("sources", []), count=12)
+        store["events"].extend(extra)
+        on_settings_changed()
+        refresh_dialog_controls()
+
     def on_reset_clicked(*_args: Any) -> None:
         on_reset_demo()
         refresh_dialog_controls()
@@ -902,6 +912,7 @@ def open_settings_dialog(
     add_src_btn.connect("clicked", on_add_source)
     exp_btn.connect("clicked", on_export_ics)
     imp_btn.connect("clicked", on_import_ics)
+    gen_test_btn.connect("clicked", on_generate_test_events)
     reset_btn.connect("clicked", on_reset_clicked)
 
     notebook.append_page(cal_page, Gtk.Label(label="Kalenderauswahl"))
