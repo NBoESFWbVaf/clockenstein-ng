@@ -77,6 +77,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [freeSlotDuration, setFreeSlotDuration] = useState(60);
   const [now, setNow] = useState(() => new Date());
   const [yearCols, setYearCols] = useState<number>(4);
+  const [timelineViewportHeight, setTimelineViewportHeight] = useState<number>(0);
   const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const yearContainerRef = useRef<HTMLDivElement | null>(null);
@@ -97,6 +98,33 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
         : Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
     }
   }, [viewMode, workdayStartHour, offHoursCollapsed]);
+
+  useEffect(() => {
+    if (viewMode !== 'week' && viewMode !== 'day') return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const updateHeight = (h: number) => {
+      const rounded = Math.floor(h);
+      setTimelineViewportHeight((prev) => (prev === rounded ? prev : rounded));
+    };
+
+    updateHeight(el.clientHeight);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          updateHeight(entry.contentRect.height);
+        }
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    const onResize = () => updateHeight(el.clientHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [viewMode, offHoursCollapsed]);
 
   useEffect(() => {
     if (viewMode !== 'year') return;
@@ -562,7 +590,18 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       { length: visibleEndHour - visibleStartHour },
       (_, i) => visibleStartHour + i
     );
-    const gridHeightPx = hours.length * HOUR_HEIGHT;
+    const COLLAPSED_BAR_HEIGHT = 28;
+    const collapsedBarsHeight = offHoursCollapsed
+      ? (safeStart > 0 ? COLLAPSED_BAR_HEIGHT : 0) +
+        (safeEnd < 24 ? COLLAPSED_BAR_HEIGHT : 0)
+      : 0;
+    const minGridHeightPx = hours.length * HOUR_HEIGHT;
+    const availGridHeightPx =
+      offHoursCollapsed && timelineViewportHeight > 0
+        ? Math.max(minGridHeightPx, timelineViewportHeight - collapsedBarsHeight)
+        : minGridHeightPx;
+    const effectiveHourHeight = availGridHeightPx / Math.max(1, hours.length);
+    const gridHeightPx = availGridHeightPx;
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
 
     const dayAllDayEvents = (day: Date) =>
@@ -748,186 +787,188 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           className="flex-1 overflow-y-auto relative"
           style={{ scrollbarGutter: 'stable' }}
         >
-          {/* Top collapsed bar (00:00 - workdayStartHour) */}
-          {offHoursCollapsed && safeStart > 0 && (
-            <button
-              type="button"
-              onClick={() => setOffHoursCollapsed(false)}
-              className="w-full h-7 px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono tabular-nums">
-                00:00–{pad2(safeStart)}:00
-              </span>
-              <span>eingeklappt</span>
-              {earlyHiddenCount > 0 && (
-                <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                  {earlyHiddenCount} {earlyHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
+          <div className="flex flex-col min-h-full">
+            {/* Top collapsed bar (00:00 - workdayStartHour) */}
+            {offHoursCollapsed && safeStart > 0 && (
+              <button
+                type="button"
+                onClick={() => setOffHoursCollapsed(false)}
+                className="w-full h-7 shrink-0 px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono tabular-nums">
+                  00:00–{pad2(safeStart)}:00
                 </span>
-              )}
-            </button>
-          )}
-
-          <div
-            className="grid relative"
-            style={{
-              gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
-              height: `${gridHeightPx}px`,
-            }}
-          >
-            {/* Hour labels column — positioned at exact pixel coordinates */}
-            <div
-              className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none"
-              style={{ height: `${gridHeightPx}px` }}
-            >
-              {hours.map((h, idx) => (
-                <div
-                  key={h}
-                  style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
-                  className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent"
-                >
-                  <span
-                    className={`inline-block leading-none ${
-                      idx === 0 ? 'translate-y-1' : '-translate-y-1.5'
-                    }`}
-                  >
-                    {pad2(h)}:00
+                <span>eingeklappt</span>
+                {earlyHiddenCount > 0 && (
+                  <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                    {earlyHiddenCount} {earlyHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
                   </span>
-                </div>
-              ))}
+                )}
+              </button>
+            )}
+
+            <div
+              className="grid relative shrink-0"
+              style={{
+                gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+                height: `${gridHeightPx}px`,
+              }}
+            >
+              {/* Hour labels column — positioned at exact pixel coordinates */}
+              <div
+                className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none"
+                style={{ height: `${gridHeightPx}px` }}
+              >
+                {hours.map((h, idx) => (
+                  <div
+                    key={h}
+                    style={{ top: `${idx * effectiveHourHeight}px`, height: `${effectiveHourHeight}px` }}
+                    className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent"
+                  >
+                    <span
+                      className={`inline-block leading-none ${
+                        idx === 0 ? 'translate-y-1' : '-translate-y-1.5'
+                      }`}
+                    >
+                      {pad2(h)}:00
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Day columns */}
+              {gridDays.map((day) => {
+                const timed = computePositionedEvents(dayTimedEvents(day));
+                const isToday = isSameDay(day, now);
+                return (
+                  <div
+                    key={`col_${toDateKey(day)}`}
+                    style={{ height: `${gridHeightPx}px` }}
+                    className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0"
+                  >
+                    {/* Hour slots */}
+                    {hours.map((h) => {
+                      const isWorkHour = h >= safeStart && h < safeEnd;
+                      return (
+                        <div
+                          key={h}
+                          onClick={() => {
+                            const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, 0);
+                            const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1, 0);
+                            onCreateAtSlot(s, e, false);
+                          }}
+                          style={{ height: `${effectiveHourHeight}px` }}
+                          className={`box-border border-b border-slate-100 dark:border-slate-800/70 transition-colors hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer ${
+                            isWorkHour ? '' : 'bg-slate-50/50 dark:bg-[#0B1117]/40'
+                          }`}
+                        />
+                      );
+                    })}
+
+                    {/* Current time indicator line (1px) */}
+                    {isToday &&
+                      currentMinutesOfDay >= visibleStartMin &&
+                      currentMinutesOfDay <= visibleEndMin && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            top: `${((currentMinutesOfDay - visibleStartMin) / 60) * effectiveHourHeight}px`,
+                          }}
+                          className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
+                          <div className="h-[1px] bg-rose-600 w-full" />
+                        </div>
+                      )}
+
+                    {/* Timed event blocks */}
+                    {timed.map(({ inst, col, totalCols, hasConflict }) => {
+                      const startMin = inst.start.getHours() * 60 + inst.start.getMinutes();
+                      const rawEndMin = isSameDay(inst.start, inst.end)
+                        ? inst.end.getHours() * 60 + inst.end.getMinutes()
+                        : 24 * 60;
+                      const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
+                      if (endMin <= visibleStartMin || startMin >= visibleEndMin) {
+                        return null;
+                      }
+                      const drawStart = Math.max(visibleStartMin, startMin);
+                      const drawEnd = Math.min(visibleEndMin, endMin);
+                      const topPx = ((drawStart - visibleStartMin) / 60) * effectiveHourHeight;
+                      const heightPx = Math.max(
+                        20,
+                        ((drawEnd - drawStart) / 60) * effectiveHourHeight - 2
+                      );
+                      const widthPct = 100 / totalCols;
+                      const leftPct = col * widthPct;
+                      const color = getColor(inst.calendarId);
+
+                      return (
+                        <button
+                          key={inst.instanceId}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClickEvent(inst.eventId);
+                          }}
+                          style={{
+                            top: `${topPx}px`,
+                            height: `${heightPx}px`,
+                            left: `calc(${leftPct}% + 3px)`,
+                            width: `calc(${widthPct}% - 6px)`,
+                            backgroundColor: `${color}1C`,
+                            borderColor: hasConflict ? '#D97706' : `${color}55`,
+                          }}
+                          className="absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col justify-center transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
+                        >
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            <span className="text-[11px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate">
+                              {inst.title}
+                            </span>
+                            {hasConflict && (
+                              <span title="Zeitlicher Konflikt erkannt" className="shrink-0 text-amber-600 dark:text-amber-400">
+                                <AlertTriangle className="w-3 h-3" />
+                              </span>
+                            )}
+                          </div>
+                          {heightPx >= 32 && (
+                            <div className="text-[10px] font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                              {formatTime(inst.start)}–{formatTime(inst.end)}
+                              {inst.location ? ` · ${inst.location}` : ''}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
             </div>
 
-            {/* Day columns */}
-            {gridDays.map((day) => {
-              const timed = computePositionedEvents(dayTimedEvents(day));
-              const isToday = isSameDay(day, now);
-              return (
-                <div
-                  key={`col_${toDateKey(day)}`}
-                  style={{ height: `${gridHeightPx}px` }}
-                  className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0"
-                >
-                  {/* Hour slots */}
-                  {hours.map((h) => {
-                    const isWorkHour = h >= safeStart && h < safeEnd;
-                    return (
-                      <div
-                        key={h}
-                        onClick={() => {
-                          const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, 0);
-                          const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1, 0);
-                          onCreateAtSlot(s, e, false);
-                        }}
-                        style={{ height: `${HOUR_HEIGHT}px` }}
-                        className={`box-border border-b border-slate-100 dark:border-slate-800/70 transition-colors hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer ${
-                          isWorkHour ? '' : 'bg-slate-50/50 dark:bg-[#0B1117]/40'
-                        }`}
-                      />
-                    );
-                  })}
-
-                  {/* Current time indicator line (1px) */}
-                  {isToday &&
-                    currentMinutesOfDay >= visibleStartMin &&
-                    currentMinutesOfDay <= visibleEndMin && (
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          top: `${((currentMinutesOfDay - visibleStartMin) / 60) * HOUR_HEIGHT}px`,
-                        }}
-                        className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
-                      >
-                        <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
-                        <div className="h-[1px] bg-rose-600 w-full" />
-                      </div>
-                    )}
-
-                  {/* Timed event blocks */}
-                  {timed.map(({ inst, col, totalCols, hasConflict }) => {
-                    const startMin = inst.start.getHours() * 60 + inst.start.getMinutes();
-                    const rawEndMin = isSameDay(inst.start, inst.end)
-                      ? inst.end.getHours() * 60 + inst.end.getMinutes()
-                      : 24 * 60;
-                    const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
-                    if (endMin <= visibleStartMin || startMin >= visibleEndMin) {
-                      return null;
-                    }
-                    const drawStart = Math.max(visibleStartMin, startMin);
-                    const drawEnd = Math.min(visibleEndMin, endMin);
-                    const topPx = ((drawStart - visibleStartMin) / 60) * HOUR_HEIGHT;
-                    const heightPx = Math.max(
-                      20,
-                      ((drawEnd - drawStart) / 60) * HOUR_HEIGHT - 2
-                    );
-                    const widthPct = 100 / totalCols;
-                    const leftPct = col * widthPct;
-                    const color = getColor(inst.calendarId);
-
-                    return (
-                      <button
-                        key={inst.instanceId}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClickEvent(inst.eventId);
-                        }}
-                        style={{
-                          top: `${topPx}px`,
-                          height: `${heightPx}px`,
-                          left: `calc(${leftPct}% + 3px)`,
-                          width: `calc(${widthPct}% - 6px)`,
-                          backgroundColor: `${color}1C`,
-                          borderColor: hasConflict ? '#D97706' : `${color}55`,
-                        }}
-                        className="absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col justify-center transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
-                      >
-                        <div className="flex items-center gap-1 min-w-0">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: color }}
-                          />
-                          <span className="text-[11px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate">
-                            {inst.title}
-                          </span>
-                          {hasConflict && (
-                            <span title="Zeitlicher Konflikt erkannt" className="shrink-0 text-amber-600 dark:text-amber-400">
-                              <AlertTriangle className="w-3 h-3" />
-                            </span>
-                          )}
-                        </div>
-                        {heightPx >= 32 && (
-                          <div className="text-[10px] font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                            {formatTime(inst.start)}–{formatTime(inst.end)}
-                            {inst.location ? ` · ${inst.location}` : ''}
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Bottom collapsed bar (workdayEndHour - 24:00) */}
-          {offHoursCollapsed && safeEnd < 24 && (
-            <button
-              type="button"
-              onClick={() => setOffHoursCollapsed(false)}
-              className="w-full h-7 px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono tabular-nums">
-                {pad2(safeEnd)}:00–24:00
-              </span>
-              <span>eingeklappt</span>
-              {lateHiddenCount > 0 && (
-                <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                  {lateHiddenCount} {lateHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
+            {/* Bottom collapsed bar (workdayEndHour - 24:00) */}
+            {offHoursCollapsed && safeEnd < 24 && (
+              <button
+                type="button"
+                onClick={() => setOffHoursCollapsed(false)}
+                className="w-full h-7 shrink-0 mt-auto px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono tabular-nums">
+                  {pad2(safeEnd)}:00–24:00
                 </span>
-              )}
-            </button>
-          )}
+                <span>eingeklappt</span>
+                {lateHiddenCount > 0 && (
+                  <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                    {lateHiddenCount} {lateHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );

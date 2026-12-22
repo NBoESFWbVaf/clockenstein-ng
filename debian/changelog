@@ -1,3 +1,12 @@
+clockenstein-ng (1.6.1-1) unstable; urgency=medium
+
+  * Eingeklappte Randzeiten: Wenn die Stunden ausserhalb der Kernarbeitszeiten
+    eingeklappt sind, nutzen die Kernzeiten nun dynamisch die gesamte
+    freigewordene Fensterhoehe (in GTK3 Cairo-Zeitraster & Web-Vorschau),
+    inklusive praeziser Termin-Positionierung und Klick-Erkennung.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Tue, 22 Dec 2026 00:25:00 +0100
+
 clockenstein-ng (1.6.0-1) unstable; urgency=medium
 
   * Werkzeugleiste: App-Titel entfernt und durch die primaere Schaltflaeche

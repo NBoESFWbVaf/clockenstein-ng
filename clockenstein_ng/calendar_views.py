@@ -52,6 +52,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         on_create_slot: Callable[[datetime, datetime], None],
         start_hour: int = 0,
         end_hour: int = 24,
+        fill_height: bool = False,
     ) -> None:
         super().__init__()
         self.store = store
@@ -60,12 +61,21 @@ class TimelineCanvas(Gtk.DrawingArea):
         self.on_create_slot = on_create_slot
         self.start_hour = max(0, min(23, start_hour))
         self.end_hour = max(self.start_hour + 1, min(24, end_hour))
+        self.fill_height = fill_height
         self.hit_boxes: list[tuple[float, float, float, float, str]] = []
 
         self.set_size_request(360, (self.end_hour - self.start_hour) * HOUR_HEIGHT)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.connect("draw", self.on_draw)
         self.connect("button-press-event", self.on_button_press)
+
+    def _effective_hour_height(self) -> float:
+        num_hours = max(1, self.end_hour - self.start_hour)
+        if self.fill_height:
+            alloc_h = float(self.get_allocation().height)
+            if alloc_h > num_hours * HOUR_HEIGHT:
+                return alloc_h / num_hours
+        return float(HOUR_HEIGHT)
 
     def update_data(self, store: dict[str, Any], days: list[date]) -> None:
         self.store = store
@@ -107,7 +117,8 @@ class TimelineCanvas(Gtk.DrawingArea):
         alloc = widget.get_allocation()
         width = float(alloc.width)
         num_hours = max(1, self.end_hour - self.start_hour)
-        height = float(num_hours * HOUR_HEIGHT)
+        hour_h = self._effective_hour_height()
+        height = max(float(alloc.height), num_hours * hour_h)
         vis_start_min = self.start_hour * 60
         vis_end_min = self.end_hour * 60
         num_days = max(1, len(self.days))
@@ -134,7 +145,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         if work_start > self.start_hour:
             shade_h = min(self.end_hour, work_start) - self.start_hour
             if shade_h > 0:
-                cr.rectangle(TIME_AXIS_WIDTH, 0, width - TIME_AXIS_WIDTH, shade_h * HOUR_HEIGHT)
+                cr.rectangle(TIME_AXIS_WIDTH, 0, width - TIME_AXIS_WIDTH, shade_h * hour_h)
                 cr.fill()
         if work_end < self.end_hour:
             shade_start = max(self.start_hour, work_end)
@@ -142,9 +153,9 @@ class TimelineCanvas(Gtk.DrawingArea):
             if shade_h > 0:
                 cr.rectangle(
                     TIME_AXIS_WIDTH,
-                    (shade_start - self.start_hour) * HOUR_HEIGHT,
+                    (shade_start - self.start_hour) * hour_h,
                     width - TIME_AXIS_WIDTH,
-                    shade_h * HOUR_HEIGHT,
+                    shade_h * hour_h,
                 )
                 cr.fill()
 
@@ -158,7 +169,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         label_font = Pango.FontDescription("monospace 8")
 
         for idx, h in enumerate(range(self.start_hour, self.end_hour)):
-            y = idx * HOUR_HEIGHT
+            y = idx * hour_h
             y_px = math.floor(y) + 0.5
             cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, line_alpha)
             cr.set_line_width(1.0)
@@ -204,8 +215,8 @@ class TimelineCanvas(Gtk.DrawingArea):
 
                 draw_start = max(vis_start_min, start_min)
                 draw_end = min(vis_end_min, end_min)
-                top_y = ((draw_start - vis_start_min) / 60.0) * HOUR_HEIGHT + 1.0
-                box_h = max(18.0, ((draw_end - draw_start) / 60.0) * HOUR_HEIGHT - 2.0)
+                top_y = ((draw_start - vis_start_min) / 60.0) * hour_h + 1.0
+                box_h = max(18.0, ((draw_end - draw_start) / 60.0) * hour_h - 2.0)
                 sub_w = col_w / total_cols
                 box_x = col_x + col * sub_w + 3.0
                 box_w = max(24.0, sub_w - 6.0)
@@ -271,7 +282,7 @@ class TimelineCanvas(Gtk.DrawingArea):
             # Rote 1px-Live-Zeitlinie auf dem heutigen Tag
             now_min = now.hour * 60 + now.minute
             if day == today and vis_start_min <= now_min <= vis_end_min:
-                now_y = ((now_min - vis_start_min) / 60.0) * HOUR_HEIGHT
+                now_y = ((now_min - vis_start_min) / 60.0) * hour_h
                 now_y_px = math.floor(now_y) + 0.5
                 cr.set_source_rgba(0.88, 0.11, 0.28, 0.95)
                 cr.arc(col_x, now_y_px, 3.2, 0, 2 * math.pi)
@@ -299,9 +310,10 @@ class TimelineCanvas(Gtk.DrawingArea):
             col_w = max(40.0, (alloc.width - TIME_AXIS_WIDTH) / len(self.days))
             day_idx = int((event.x - TIME_AXIS_WIDTH) // col_w)
             day_idx = max(0, min(len(self.days) - 1, day_idx))
+            hour_h = self._effective_hour_height()
             hour = max(
                 self.start_hour,
-                min(self.end_hour - 1, self.start_hour + int(event.y // HOUR_HEIGHT)),
+                min(self.end_hour - 1, self.start_hour + int(event.y // hour_h)),
             )
             clicked_day = self.days[day_idx]
             start_dt = datetime(clicked_day.year, clicked_day.month, clicked_day.day, hour, 0)
@@ -806,8 +818,13 @@ class CalendarViewsWidget(Gtk.Box):
             timeline_col.pack_start(recollapse_btn, False, False, 0)
 
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+        scrolled.set_policy(
+            Gtk.PolicyType.NEVER,
+            Gtk.PolicyType.AUTOMATIC if collapsed else Gtk.PolicyType.ALWAYS,
+        )
+        scrolled.set_overlay_scrolling(False)
         scroll_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        scroll_body.set_vexpand(True)
 
         if collapsed and work_start > 0:
             early_count = 0
@@ -836,8 +853,10 @@ class CalendarViewsWidget(Gtk.Box):
             on_create_slot=self.on_create_slot,
             start_hour=work_start if collapsed else 0,
             end_hour=work_end if collapsed else 24,
+            fill_height=collapsed,
         )
-        scroll_body.pack_start(canvas, False, False, 0)
+        canvas.set_vexpand(collapsed)
+        scroll_body.pack_start(canvas, collapsed, collapsed, 0)
 
         if collapsed and work_end < 24:
             late_count = 0

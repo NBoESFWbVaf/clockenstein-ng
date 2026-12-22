@@ -7,6 +7,11 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-22
+
+### Verbessert
+- **Volle Höhennutzung bei eingeklappten Randzeiten:** Sind die Stunden außerhalb der Kernarbeitszeiten in der Tages- oder Wochenansicht eingeklappt, dehnen sich die Zeilen der Kernzeiten nun automatisch auf die gesamte freigewordene Fensterhöhe aus (mit Mindest-Stundenhöhe für sehr kleine Fenster). Termine, Live-Zeitlinie und Klick-Erkennung skalieren exakt mit — sowohl in der nativen GTK3-Anwendung als auch in der Web-Vorschau.
+
 ## [1.6.0] - 2026-12-22
 
 ### Hinzugefügt & Geändert
