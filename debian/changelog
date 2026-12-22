@@ -1,3 +1,14 @@
+clockenstein-ng (1.2.0-1) unstable; urgency=medium
+
+  * Reiteranordnung auf Tag, Woche, Monat, Agenda, Jahr umgestellt.
+  * Neue Jahreskalender-Ansicht (12 Monate im 4x3-Raster mit Terminmarkierungen,
+    Monats- und Tagessprung sowie +/-1-Jahr-Navigation).
+  * Alle Raster-, Spalten-, Rahmen- und Zeitlinien in Tages- und Wochenansicht
+    auf scharfe 1px vereinheitlicht.
+  * Stundenabstaende um 1/3 verringert (von 60px auf 40px pro Stunde).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 22:55:00 +0100
+
 clockenstein-ng (1.1.0-1) unstable; urgency=medium
 
   * Native GTK3-Oberflaeche vollstaendig an die Vorschau angeglichen:

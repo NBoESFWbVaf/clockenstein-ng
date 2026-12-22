@@ -149,6 +149,33 @@ _GTK3_APP_CSS = b"""
     color: #ffffff;
     border-color: #177348;
 }
+
+.cn-year-month-current {
+    border-color: #1E8E5A;
+}
+
+.cn-year-day-btn {
+    min-width: 24px;
+    min-height: 22px;
+    padding: 1px 2px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-size: 11px;
+}
+
+.cn-year-day-today {
+    background-image: none;
+    background-color: #1E8E5A;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.cn-year-day-selected {
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.22);
+    border: 1px solid #1E8E5A;
+    font-weight: 700;
+}
 """
 
 

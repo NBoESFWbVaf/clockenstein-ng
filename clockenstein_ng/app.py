@@ -129,10 +129,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         view_box.get_style_context().add_class("linked")
         self.view_buttons: dict[str, Gtk.ToggleButton] = {}
         for mode_id, mode_lbl, shortcut in [
-            ("month", "Monat", "M"),
-            ("week", "Woche", "W"),
             ("day", "Tag", "D"),
+            ("week", "Woche", "W"),
+            ("month", "Monat", "M"),
             ("agenda", "Agenda", "A"),
+            ("year", "Jahr", "J"),
         ]:
             tb = Gtk.ToggleButton(label=mode_lbl)
             tb.set_tooltip_text(f"{mode_lbl}-Ansicht (Taste {shortcut})")
@@ -389,7 +390,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def _update_period_heading(self) -> None:
         d = self.selected_date
-        if self.view_mode == "month":
+        if self.view_mode == "year":
+            txt = f"Jahr {d.year}"
+        elif self.view_mode == "month":
             txt = f"{GERMAN_MONTHS[d.month - 1]} {d.year}"
         elif self.view_mode == "week":
             ws = start_of_week(d)
@@ -441,7 +444,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def step_period(self, direction: int) -> None:
         d = self.selected_date
-        if self.view_mode == "month":
+        if self.view_mode == "year":
+            year = d.year + direction
+            last_day = calendar.monthrange(year, d.month)[1]
+            self.set_selected_date(date(year, d.month, min(d.day, last_day)))
+        elif self.view_mode == "month":
             month = d.month + direction
             year = d.year
             if month < 1:
@@ -640,8 +647,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         if key_name == "n":
             self.open_quick_add()
             return True
-        if key_name in ("m", "w", "d", "a"):
-            mapping = {"m": "month", "w": "week", "d": "day", "a": "agenda"}
+        if key_name in ("d", "w", "m", "a", "j", "y"):
+            mapping = {
+                "d": "day",
+                "w": "week",
+                "m": "month",
+                "a": "agenda",
+                "j": "year",
+                "y": "year",
+            }
             self.switch_section("calendar")
             self.set_view_mode(mapping[key_name])
             return True

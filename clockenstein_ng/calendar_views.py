@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import math
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -15,6 +16,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from .storage import (
+    GERMAN_MONTHS,
     GERMAN_WEEKDAYS_SHORT,
     find_conflicts,
     find_next_free_slots,
@@ -25,7 +27,7 @@ from .storage import (
 )
 from .theme import hex_to_rgba_tuple
 
-HOUR_HEIGHT = 60
+HOUR_HEIGHT = 40
 TIME_AXIS_WIDTH = 64
 
 
@@ -139,41 +141,42 @@ class TimelineCanvas(Gtk.DrawingArea):
         cr.rectangle(0, 0, TIME_AXIS_WIDTH, height)
         cr.fill()
 
-        # Horizontale Stundenlinien + exakte Stundenbeschriftung (kein kumulativer Versatz!)
+        # Horizontale 1px-Stundenlinien + exakte Stundenbeschriftung (kein kumulativer Versatz!)
         line_alpha = 0.16 if is_dark else 0.11
-        label_font = Pango.FontDescription("monospace 8.5")
+        label_font = Pango.FontDescription("monospace 8")
 
         for h in range(24):
             y = h * HOUR_HEIGHT
+            y_px = math.floor(y) + 0.5
             cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, line_alpha)
             cr.set_line_width(1.0)
-            cr.move_to(TIME_AXIS_WIDTH, y + 0.5)
-            cr.line_to(width, y + 0.5)
+            cr.move_to(TIME_AXIS_WIDTH, y_px)
+            cr.line_to(width, y_px)
             cr.stroke()
 
             layout = PangoCairo.create_layout(cr)
             layout.set_font_description(label_font)
             layout.set_text(f"{h:02d}:00", -1)
             tw, th = layout.get_pixel_size()
-            label_y = y + 3.0 if h == 0 else y - th / 2.0
+            label_y = y + 2.0 if h == 0 else y - th / 2.0
             cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.55)
             cr.move_to(TIME_AXIS_WIDTH - tw - 8.0, label_y)
             PangoCairo.show_layout(cr, layout)
 
-        # Vertikale Tagesspalten
+        # Vertikale 1px-Tagesspalten
         cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.18 if is_dark else 0.14)
         cr.set_line_width(1.0)
         for i in range(num_days + 1):
-            x = TIME_AXIS_WIDTH + i * col_w
-            cr.move_to(x + 0.5, 0)
-            cr.line_to(x + 0.5, height)
+            x_px = math.floor(TIME_AXIS_WIDTH + i * col_w) + 0.5
+            cr.move_to(x_px, 0)
+            cr.line_to(x_px, height)
             cr.stroke()
 
         # Terminbloecke zeichnen + Hit-Boxes erfassen
         self.hit_boxes = []
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
-        title_font = Pango.FontDescription("Sans Bold 9")
-        meta_font = Pango.FontDescription("monospace 8")
+        title_font = Pango.FontDescription("Sans Bold 8.5")
+        meta_font = Pango.FontDescription("monospace 7.5")
 
         now = datetime.now()
         today = now.date()
@@ -186,7 +189,7 @@ class TimelineCanvas(Gtk.DrawingArea):
                 end_min = min(24 * 60, max(start_min + 25, raw_end_min))
 
                 top_y = (start_min / 60.0) * HOUR_HEIGHT + 1.0
-                box_h = max(26.0, ((end_min - start_min) / 60.0) * HOUR_HEIGHT - 2.0)
+                box_h = max(18.0, ((end_min - start_min) / 60.0) * HOUR_HEIGHT - 2.0)
                 sub_w = col_w / total_cols
                 box_x = col_x + col * sub_w + 3.0
                 box_w = max(24.0, sub_w - 6.0)
@@ -194,7 +197,14 @@ class TimelineCanvas(Gtk.DrawingArea):
                 src = source_map.get(ev["calendar_id"], {})
                 r, g, b = hex_to_rgba_tuple(src.get("color", "#1E8E5A"))
 
-                _rounded_rect(cr, box_x, top_y, box_w, box_h, 5.0)
+                _rounded_rect(
+                    cr,
+                    math.floor(box_x) + 0.5,
+                    math.floor(top_y) + 0.5,
+                    max(1.0, math.floor(box_w)),
+                    max(1.0, math.floor(box_h)),
+                    4.0,
+                )
                 cr.set_source_rgba(r, g, b, 0.22 if is_dark else 0.14)
                 cr.fill_preserve()
 
@@ -202,55 +212,56 @@ class TimelineCanvas(Gtk.DrawingArea):
                     cr.set_source_rgba(0.85, 0.47, 0.02, 0.9)
                 else:
                     cr.set_source_rgba(r, g, b, 0.65)
-                cr.set_line_width(1.2)
+                cr.set_line_width(1.0)
                 cr.stroke()
 
                 self.hit_boxes.append((box_x, top_y, box_w, box_h, ev["id"]))
 
                 # Clip Text sauber in den Terminblock
                 cr.save()
-                cr.rectangle(box_x + 4.0, top_y + 2.0, max(1.0, box_w - 8.0), max(1.0, box_h - 4.0))
+                cr.rectangle(box_x + 4.0, top_y + 1.0, max(1.0, box_w - 8.0), max(1.0, box_h - 2.0))
                 cr.clip()
 
                 # Farbpunkt
                 cr.set_source_rgba(r, g, b, 1.0)
-                cr.arc(box_x + 10.0, top_y + 11.0, 3.2, 0, 2 * math.pi)
+                cr.arc(box_x + 9.0, top_y + 9.0, 2.8, 0, 2 * math.pi)
                 cr.fill()
 
                 # Titel
                 t_layout = PangoCairo.create_layout(cr)
                 t_layout.set_font_description(title_font)
                 t_layout.set_ellipsize(Pango.EllipsizeMode.END)
-                t_layout.set_width(int(max(10.0, box_w - 22.0) * Pango.SCALE))
+                t_layout.set_width(int(max(10.0, box_w - 20.0) * Pango.SCALE))
                 prefix = "⚠ " if has_conflict else ""
                 t_layout.set_text(f"{prefix}{ev.get('title', 'Termin')}", -1)
                 cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.96)
-                cr.move_to(box_x + 17.0, top_y + 4.0)
+                cr.move_to(box_x + 15.0, top_y + 2.0)
                 PangoCairo.show_layout(cr, t_layout)
 
                 # Uhrzeit + Ort (wenn genug Hoehe)
-                if box_h >= 38.0:
+                if box_h >= 30.0:
                     m_layout = PangoCairo.create_layout(cr)
                     m_layout.set_font_description(meta_font)
                     m_layout.set_ellipsize(Pango.EllipsizeMode.END)
-                    m_layout.set_width(int(max(10.0, box_w - 14.0) * Pango.SCALE))
+                    m_layout.set_width(int(max(10.0, box_w - 12.0) * Pango.SCALE))
                     loc = f" · {ev['location']}" if ev.get("location") else ""
                     m_layout.set_text(f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}{loc}", -1)
                     cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.72)
-                    cr.move_to(box_x + 7.0, top_y + 21.0)
+                    cr.move_to(box_x + 6.0, top_y + 16.5)
                     PangoCairo.show_layout(cr, m_layout)
 
                 cr.restore()
 
-            # Rote Live-Zeitlinie auf dem heutigen Tag
+            # Rote 1px-Live-Zeitlinie auf dem heutigen Tag
             if day == today:
                 now_y = ((now.hour * 60 + now.minute) / 60.0) * HOUR_HEIGHT
+                now_y_px = math.floor(now_y) + 0.5
                 cr.set_source_rgba(0.88, 0.11, 0.28, 0.95)
-                cr.arc(col_x, now_y, 3.8, 0, 2 * math.pi)
+                cr.arc(col_x, now_y_px, 3.2, 0, 2 * math.pi)
                 cr.fill()
-                cr.set_line_width(1.6)
-                cr.move_to(col_x, now_y)
-                cr.line_to(col_x + col_w, now_y)
+                cr.set_line_width(1.0)
+                cr.move_to(col_x, now_y_px)
+                cr.line_to(col_x + col_w, now_y_px)
                 cr.stroke()
 
         return False
@@ -315,7 +326,9 @@ class CalendarViewsWidget(Gtk.Box):
         for child in self.content_box.get_children():
             self.content_box.remove(child)
 
-        if view_mode == "month":
+        if view_mode == "year":
+            widget = self._build_year_view()
+        elif view_mode == "month":
             widget = self._build_month_view()
         elif view_mode == "week":
             week_start = start_of_week(selected_date)
@@ -328,6 +341,112 @@ class CalendarViewsWidget(Gtk.Box):
 
         self.content_box.pack_start(widget, True, True, 0)
         self.content_box.show_all()
+
+    # ------------------------------------------------------------------
+    # JAHRESANSICHT (12 Monate im 4x3 Raster)
+    # ------------------------------------------------------------------
+    def _build_year_view(self) -> Gtk.Widget:
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+        year = self.selected_date.year
+        today = date.today()
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+
+        grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        grid.set_border_width(16)
+        grid.set_column_homogeneous(True)
+
+        for month_idx in range(12):
+            month_num = month_idx + 1
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.get_style_context().add_class("cn-panel")
+            if year == today.year and month_num == today.month:
+                card.get_style_context().add_class("cn-year-month-current")
+
+            days_in_month = calendar.monthrange(year, month_num)[1]
+            month_event_total = 0
+            day_events_cache: dict[int, list[tuple[datetime, datetime, dict[str, Any]]]] = {}
+            for d_num in range(1, days_in_month + 1):
+                items = get_day_instances(self.store, date(year, month_num, d_num), only_visible=True)
+                if items:
+                    day_events_cache[d_num] = items
+                    month_event_total += len(items)
+
+            # Monats-Kopfzeile
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            m_btn = Gtk.Button()
+            m_btn.set_relief(Gtk.ReliefStyle.NONE)
+            m_lbl = Gtk.Label()
+            if year == today.year and month_num == today.month:
+                m_lbl.set_markup(f"<span foreground='#1E8E5A'><b>{GERMAN_MONTHS[month_idx]}</b></span>")
+            else:
+                m_lbl.set_markup(f"<b>{GERMAN_MONTHS[month_idx]}</b>")
+            m_lbl.set_xalign(0.0)
+            m_btn.add(m_lbl)
+            m_btn.set_tooltip_text(f"{GERMAN_MONTHS[month_idx]} {year} öffnen")
+            m_btn.connect("clicked", self._on_year_month_jump, date(year, month_num, 1))
+            hdr.pack_start(m_btn, False, False, 0)
+
+            if month_event_total > 0:
+                cnt_lbl = Gtk.Label(
+                    label=f"{month_event_total} {'Termin' if month_event_total == 1 else 'Termine'}"
+                )
+                cnt_lbl.get_style_context().add_class("dim-label")
+                cnt_lbl.get_style_context().add_class("cn-mono")
+                hdr.pack_end(cnt_lbl, False, False, 0)
+            card.pack_start(hdr, False, False, 0)
+
+            # 7-Spalten Tagesraster (Mo..So)
+            m_grid = Gtk.Grid(column_spacing=2, row_spacing=2)
+            m_grid.set_column_homogeneous(True)
+            for col_i, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
+                wd_lbl = Gtk.Label(label=wd)
+                wd_lbl.get_style_context().add_class("dim-label")
+                m_grid.attach(wd_lbl, col_i, 0, 1, 1)
+
+            first_wd = date(year, month_num, 1).isoweekday() - 1  # Mo=0..So=6
+            for d_num in range(1, days_in_month + 1):
+                day_obj = date(year, month_num, d_num)
+                cell_idx = first_wd + d_num - 1
+                row_i = (cell_idx // 7) + 1
+                col_i = cell_idx % 7
+
+                day_btn = Gtk.Button()
+                day_btn.set_relief(Gtk.ReliefStyle.NONE)
+                ctx = day_btn.get_style_context()
+                ctx.add_class("cn-year-day-btn")
+
+                evs = day_events_cache.get(d_num, [])
+                if day_obj == today:
+                    ctx.add_class("cn-year-day-today")
+                elif day_obj == self.selected_date:
+                    ctx.add_class("cn-year-day-selected")
+
+                lbl = Gtk.Label()
+                if evs:
+                    first_src = source_map.get(evs[0][2]["calendar_id"], {})
+                    dot_col = "#ffffff" if day_obj == today else first_src.get("color", "#1E8E5A")
+                    lbl.set_markup(f"{d_num}<span foreground='{dot_col}'>·</span>")
+                    day_btn.set_tooltip_text(
+                        f"{format_german_date(day_obj)} · {len(evs)} {'Termin' if len(evs) == 1 else 'Termine'}"
+                    )
+                else:
+                    lbl.set_text(str(d_num))
+                    day_btn.set_tooltip_text(format_german_date(day_obj))
+                day_btn.add(lbl)
+                day_btn.connect("clicked", self._on_month_day_jump, day_obj)
+                m_grid.attach(day_btn, col_i, row_i, 1, 1)
+
+            card.pack_start(m_grid, True, True, 0)
+            grid.attach(card, month_idx % 4, month_idx // 4, 1, 1)
+
+        scrolled.add(grid)
+        return scrolled
+
+    def _on_year_month_jump(self, _btn: Gtk.Button, target: date) -> None:
+        self.on_select_date(target)
+        self.on_change_view("month")
 
     # ------------------------------------------------------------------
     # MONATSANSICHT (6x7 Grid + KW)

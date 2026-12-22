@@ -28,6 +28,7 @@ import {
   formatReminderLabel,
   formatShortGermanDate,
   formatTime,
+  GERMAN_MONTHS,
   GERMAN_WEEKDAYS_SHORT,
   getIsoWeekNumber,
   getMonthGridDays,
@@ -52,7 +53,7 @@ interface CalendarViewsProps {
   onCreateAtSlot: (start: Date, end: Date, allDay?: boolean) => void;
 }
 
-const HOUR_HEIGHT = 60; // px per hour in Week/Day grids
+const HOUR_HEIGHT = 40; // px per hour in Week/Day grids (1/3 kompakter)
 
 export const CalendarViews: React.FC<CalendarViewsProps> = ({
   viewMode,
@@ -91,6 +92,14 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
   // Date range for current view
   const { rangeStart, rangeEnd, gridDays } = useMemo(() => {
+    if (viewMode === 'year') {
+      const y = selectedDate.getFullYear();
+      return {
+        rangeStart: new Date(y, 0, 1, 0, 0, 0, 0),
+        rangeEnd: new Date(y, 11, 31, 23, 59, 59, 999),
+        gridDays: [],
+      };
+    }
     if (viewMode === 'month') {
       const days = getMonthGridDays(selectedDate.getFullYear(), selectedDate.getMonth(), true);
       return {
@@ -145,6 +154,148 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   }, [viewMode, events, visibleCalendarIds, freeSlotDuration, workdayStartHour, workdayEndHour, selectedDate]);
 
   const getColor = (calId: string) => sourceMap.get(calId)?.color || '#1E8E5A';
+
+  /* ==================== YEAR VIEW ==================== */
+  if (viewMode === 'year') {
+    const year = selectedDate.getFullYear();
+    const eventsByDateKey = new Map<string, ExpandedEventInstance[]>();
+    const eventsCountByMonth = new Array<number>(12).fill(0);
+
+    for (const inst of instances) {
+      const cur = new Date(inst.start.getFullYear(), inst.start.getMonth(), inst.start.getDate());
+      const last = new Date(inst.end.getFullYear(), inst.end.getMonth(), inst.end.getDate());
+      while (cur <= last) {
+        if (cur.getFullYear() === year) {
+          const key = toDateKey(cur);
+          const list = eventsByDateKey.get(key) || [];
+          list.push(inst);
+          eventsByDateKey.set(key, list);
+          eventsCountByMonth[cur.getMonth()] += 1;
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+
+    return (
+      <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-5 lg:p-6">
+        <div className="max-w-7xl mx-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {GERMAN_MONTHS.map((monthName, monthIdx) => {
+              const firstOfMonth = new Date(year, monthIdx, 1);
+              const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+              const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mo=0..So=6
+              const cells: (Date | null)[] = [
+                ...Array.from({ length: startOffset }, () => null),
+                ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, monthIdx, d + 1)),
+              ];
+              while (cells.length % 7 !== 0) {
+                cells.push(null);
+              }
+              const isCurrentMonth = now.getFullYear() === year && now.getMonth() === monthIdx;
+              const monthCount = eventsCountByMonth[monthIdx];
+
+              return (
+                <section
+                  key={monthIdx}
+                  className={`rounded-lg border p-3 flex flex-col bg-slate-50/40 dark:bg-[#111821] transition-colors ${
+                    isCurrentMonth
+                      ? 'border-emerald-600/50 dark:border-emerald-500/40'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectDate(new Date(year, monthIdx, 1));
+                        onChangeView('month');
+                      }}
+                      className={`text-sm font-semibold hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer ${
+                        isCurrentMonth
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {monthName}
+                    </button>
+                    {monthCount > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {monthCount} {monthCount === 1 ? 'Termin' : 'Termine'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-0.5 mb-1">
+                    {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
+                      <div
+                        key={wd}
+                        className={`text-center text-[10px] font-medium py-0.5 ${
+                          i >= 5
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-0.5">
+                    {cells.map((day, idx) => {
+                      if (!day) {
+                        return <div key={`empty_${idx}`} className="h-7" />;
+                      }
+                      const key = toDateKey(day);
+                      const dayEvs = eventsByDateKey.get(key) || [];
+                      const isToday = isSameDay(day, now);
+                      const isSelected = isSameDay(day, selectedDate);
+                      const isWeekend = idx % 7 >= 5;
+                      const dotColor = dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
+
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          title={
+                            dayEvs.length > 0
+                              ? `${formatGermanDate(day)} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
+                              : formatGermanDate(day)
+                          }
+                          onClick={() => {
+                            onSelectDate(day);
+                            onChangeView('day');
+                          }}
+                          className={`relative h-7 rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                            isToday
+                              ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                              : isSelected
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
+                              : isWeekend
+                              ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                              : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="leading-none">{day.getDate()}</span>
+                          {dotColor && (
+                            <span
+                              className="w-1 h-1 rounded-full mt-0.5"
+                              style={{
+                                backgroundColor: isToday ? '#ffffff' : dotColor,
+                              }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   /* ==================== MONTH VIEW ==================== */
   if (viewMode === 'month') {
@@ -518,7 +669,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                     );
                   })}
 
-                  {/* Current time indicator line */}
+                  {/* Current time indicator line (1px) */}
                   {isToday && (
                     <div
                       aria-hidden="true"
@@ -526,7 +677,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
                     >
                       <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
-                      <div className="h-[1.5px] bg-rose-600 w-full" />
+                      <div className="h-[1px] bg-rose-600 w-full" />
                     </div>
                   )}
 
@@ -538,7 +689,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       : 24 * 60;
                     const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
                     const topPx = (startMin / 60) * HOUR_HEIGHT;
-                    const heightPx = Math.max(28, ((endMin - startMin) / 60) * HOUR_HEIGHT - 2);
+                    const heightPx = Math.max(20, ((endMin - startMin) / 60) * HOUR_HEIGHT - 2);
                     const widthPct = 100 / totalCols;
                     const leftPct = col * widthPct;
                     const color = getColor(inst.calendarId);
@@ -559,14 +710,14 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           backgroundColor: `${color}1C`,
                           borderColor: hasConflict ? '#D97706' : `${color}55`,
                         }}
-                        className="absolute z-10 rounded-md border px-2 py-1 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
+                        className="absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col justify-center transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
                           <span
-                            className="w-2 h-2 rounded-full shrink-0"
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
                             style={{ backgroundColor: color }}
                           />
-                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <span className="text-[11px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate">
                             {inst.title}
                           </span>
                           {hasConflict && (
@@ -575,10 +726,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                          {formatTime(inst.start)}–{formatTime(inst.end)}
-                          {inst.location ? ` · ${inst.location}` : ''}
-                        </div>
+                        {heightPx >= 32 && (
+                          <div className="text-[10px] font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                            {formatTime(inst.start)}–{formatTime(inst.end)}
+                            {inst.location ? ` · ${inst.location}` : ''}
+                          </div>
+                        )}
                       </button>
                     );
                   })}

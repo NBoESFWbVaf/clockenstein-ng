@@ -6,7 +6,7 @@ export type WorkspaceSection =
   | 'sources'
   | 'install';
 
-export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
+export type CalendarViewMode = 'day' | 'week' | 'month' | 'agenda' | 'year';
 
 export type CalendarProviderType = 'local' | 'caldav' | 'google' | 'webcal';
 

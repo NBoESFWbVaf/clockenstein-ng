@@ -306,10 +306,11 @@ export default function App() {
         e.preventDefault();
         setQuickAddOpen(true);
       } else if (activeSection === 'calendar') {
-        if (key === 'm') setViewMode('month');
+        if (key === 'd') setViewMode('day');
         else if (key === 'w') setViewMode('week');
-        else if (key === 'd') setViewMode('day');
+        else if (key === 'm') setViewMode('month');
         else if (key === 'a') setViewMode('agenda');
+        else if (key === 'j' || key === 'y') setViewMode('year');
         else if (e.key === 'ArrowLeft') handleNavigatePeriod(-1);
         else if (e.key === 'ArrowRight') handleNavigatePeriod(1);
       }
@@ -333,6 +334,7 @@ export default function App() {
 
   const handleNavigatePeriod = (direction: -1 | 1) => {
     setSelectedDate((prev) => {
+      if (viewMode === 'year') return addMonths(prev, direction * 12);
       if (viewMode === 'month') return addMonths(prev, direction);
       if (viewMode === 'week') return addDays(prev, direction * 7);
       if (viewMode === 'day') return addDays(prev, direction);
@@ -447,6 +449,9 @@ export default function App() {
 
   // Current period title for Calendar Top Bar
   const periodTitle = useMemo(() => {
+    if (viewMode === 'year') {
+      return `Jahr ${selectedDate.getFullYear()}`;
+    }
     if (viewMode === 'month') {
       return `${GERMAN_MONTHS[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`;
     }
@@ -527,10 +532,11 @@ export default function App() {
             <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 shrink-0 ml-2">
               {(
                 [
-                  ['month', 'Monat'],
-                  ['week', 'Woche'],
                   ['day', 'Tag'],
+                  ['week', 'Woche'],
+                  ['month', 'Monat'],
                   ['agenda', 'Agenda'],
+                  ['year', 'Jahr'],
                 ] as const
               ).map(([mode, label]) => (
                 <button
@@ -630,10 +636,11 @@ export default function App() {
           <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
             {(
               [
-                ['month', 'Monat'],
-                ['week', 'Woche'],
                 ['day', 'Tag'],
+                ['week', 'Woche'],
+                ['month', 'Monat'],
                 ['agenda', 'Agenda'],
+                ['year', 'Jahr'],
               ] as const
             ).map(([mode, label]) => (
               <button

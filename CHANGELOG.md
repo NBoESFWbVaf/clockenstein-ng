@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+### Hinzugefügt & Geändert
+- **Reiteranordnung:** Kalender-Ansichten in GTK3-App und Web-Vorschau auf `Tag | Woche | Monat | Agenda | Jahr` umgestellt (inkl. Tastenkürzel `J`/`Y` für Jahr).
+- **Jahreskalender (`Jahr`):** Neue 12-Monats-Übersicht mit Heute-/Auswahl-Hervorhebung, farbigen Termin-Markierungen, Monatszählern sowie direktem Sprung in Monats- oder Tagesansicht.
+- **1px-Linien in Tages- & Wochenansicht:** Pixelgenaue 1px-Stunden-, Spalten-, Rahmen- und Jetzt-Linien sowohl im Cairo-Zeitraster (GTK3) als auch in der Web-Vorschau.
+- **Kompakteres Stundenraster:** Stundenabstand in Tages- und Wochenansicht um 1/3 von `60px` auf `40px` pro Stunde reduziert.
+
 ## [1.1.0] - 2026-12-21
 
 ### Geändert & Hinzugefügt
