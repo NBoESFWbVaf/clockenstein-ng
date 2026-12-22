@@ -397,46 +397,63 @@ class CalendarViewsWidget(Gtk.Box):
                 hdr.pack_end(cnt_lbl, False, False, 0)
             card.pack_start(hdr, False, False, 0)
 
-            # 7-Spalten Tagesraster (Mo..So)
+            # 8-Spalten Tagesraster (KW + Mo..So)
             m_grid = Gtk.Grid(column_spacing=2, row_spacing=2)
             m_grid.set_column_homogeneous(True)
+            kw_hdr = Gtk.Label(label="KW")
+            kw_hdr.get_style_context().add_class("dim-label")
+            kw_hdr.get_style_context().add_class("cn-year-kw")
+            m_grid.attach(kw_hdr, 0, 0, 1, 1)
             for col_i, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
                 wd_lbl = Gtk.Label(label=wd)
                 wd_lbl.get_style_context().add_class("dim-label")
-                m_grid.attach(wd_lbl, col_i, 0, 1, 1)
+                m_grid.attach(wd_lbl, col_i + 1, 0, 1, 1)
 
             first_wd = date(year, month_num, 1).isoweekday() - 1  # Mo=0..So=6
-            for d_num in range(1, days_in_month + 1):
-                day_obj = date(year, month_num, d_num)
-                cell_idx = first_wd + d_num - 1
-                row_i = (cell_idx // 7) + 1
-                col_i = cell_idx % 7
+            month_cells: list[date | None] = [None] * first_wd + [
+                date(year, month_num, d_num) for d_num in range(1, days_in_month + 1)
+            ]
+            while len(month_cells) % 7 != 0:
+                month_cells.append(None)
 
-                day_btn = Gtk.Button()
-                day_btn.set_relief(Gtk.ReliefStyle.NONE)
-                ctx = day_btn.get_style_context()
-                ctx.add_class("cn-year-day-btn")
+            for w_idx in range(len(month_cells) // 7):
+                row_cells = month_cells[w_idx * 7 : w_idx * 7 + 7]
+                first_valid = next((c for c in row_cells if c is not None), None)
+                kw_num = first_valid.isocalendar().week if first_valid else 0
+                kw_lbl = Gtk.Label(label=str(kw_num) if kw_num else "")
+                kw_lbl.get_style_context().add_class("dim-label")
+                kw_lbl.get_style_context().add_class("cn-year-kw")
+                m_grid.attach(kw_lbl, 0, w_idx + 1, 1, 1)
 
-                evs = day_events_cache.get(d_num, [])
-                if day_obj == today:
-                    ctx.add_class("cn-year-day-today")
-                elif day_obj == self.selected_date:
-                    ctx.add_class("cn-year-day-selected")
+                for col_i, day_obj in enumerate(row_cells):
+                    if day_obj is None:
+                        continue
+                    d_num = day_obj.day
+                    day_btn = Gtk.Button()
+                    day_btn.set_relief(Gtk.ReliefStyle.NONE)
+                    ctx = day_btn.get_style_context()
+                    ctx.add_class("cn-year-day-btn")
 
-                lbl = Gtk.Label()
-                if evs:
-                    first_src = source_map.get(evs[0][2]["calendar_id"], {})
-                    dot_col = "#ffffff" if day_obj == today else first_src.get("color", "#1E8E5A")
-                    lbl.set_markup(f"{d_num}<span foreground='{dot_col}'>·</span>")
-                    day_btn.set_tooltip_text(
-                        f"{format_german_date(day_obj)} · {len(evs)} {'Termin' if len(evs) == 1 else 'Termine'}"
-                    )
-                else:
-                    lbl.set_text(str(d_num))
-                    day_btn.set_tooltip_text(format_german_date(day_obj))
-                day_btn.add(lbl)
-                day_btn.connect("clicked", self._on_month_day_jump, day_obj)
-                m_grid.attach(day_btn, col_i, row_i, 1, 1)
+                    evs = day_events_cache.get(d_num, [])
+                    if day_obj == today:
+                        ctx.add_class("cn-year-day-today")
+                    elif day_obj == self.selected_date:
+                        ctx.add_class("cn-year-day-selected")
+
+                    lbl = Gtk.Label()
+                    if evs:
+                        first_src = source_map.get(evs[0][2]["calendar_id"], {})
+                        dot_col = "#ffffff" if day_obj == today else first_src.get("color", "#1E8E5A")
+                        lbl.set_markup(f"{d_num}<span foreground='{dot_col}'>·</span>")
+                        day_btn.set_tooltip_text(
+                            f"{format_german_date(day_obj)} · KW {kw_num} · {len(evs)} {'Termin' if len(evs) == 1 else 'Termine'}"
+                        )
+                    else:
+                        lbl.set_text(str(d_num))
+                        day_btn.set_tooltip_text(f"{format_german_date(day_obj)} · KW {kw_num}")
+                    day_btn.add(lbl)
+                    day_btn.connect("clicked", self._on_month_day_jump, day_obj)
+                    m_grid.attach(day_btn, col_i + 1, w_idx + 1, 1, 1)
 
             card.pack_start(m_grid, True, True, 0)
             grid.attach(card, month_idx % 4, month_idx // 4, 1, 1)

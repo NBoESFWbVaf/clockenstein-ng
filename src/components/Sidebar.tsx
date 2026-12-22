@@ -20,7 +20,6 @@ import {
   GERMAN_MONTHS,
   GERMAN_WEEKDAYS_SHORT,
   getIsoWeekNumber,
-  getMonthGridDays,
   isSameDay,
   toDateKey,
 } from '../utils/dateUtils';
@@ -68,8 +67,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setMiniMonthDate(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
   }, [selectedDate]);
 
-  const miniDays = useMemo(
-    () => getMonthGridDays(miniMonthDate.getFullYear(), miniMonthDate.getMonth(), true),
+  const threeMonths = useMemo(
+    () => [
+      { offset: -1, date: addMonths(miniMonthDate, -1) },
+      { offset: 0, date: miniMonthDate },
+      { offset: 1, date: addMonths(miniMonthDate, 1) },
+    ],
     [miniMonthDate]
   );
 
@@ -169,16 +172,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Scrollable Mini Month & Calendars */}
       <div className="flex-1 overflow-y-auto p-4 space-y-6">
-        {/* Mini Month Calendar */}
-        <section aria-label="Monatsübersicht">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              {GERMAN_MONTHS[miniMonthDate.getMonth()]} {miniMonthDate.getFullYear()}
+        {/* 3 Mini-Kalender: Vergangener, Aktueller & Künftiger Monat */}
+        <section aria-label="3-Monats-Übersicht" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              3-Monats-Ansicht
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               <button
                 type="button"
-                aria-label="Vorheriger Monat"
+                aria-label="Einen Monat zurück"
                 onClick={() => setMiniMonthDate((d) => addMonths(d, -1))}
                 className="p-1 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -186,7 +189,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               <button
                 type="button"
-                aria-label="Nächster Monat"
+                aria-label="Zum aktuellen Monat"
+                onClick={() =>
+                  setMiniMonthDate(new Date(today.getFullYear(), today.getMonth(), 1))
+                }
+                className="px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Heute
+              </button>
+              <button
+                type="button"
+                aria-label="Einen Monat vor"
                 onClick={() => setMiniMonthDate((d) => addMonths(d, 1))}
                 className="p-1 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -195,79 +208,119 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          <div
-            className={`grid gap-y-1 text-center ${
-              showWeekNumbers ? 'grid-cols-8' : 'grid-cols-7'
-            }`}
-          >
-            {showWeekNumbers && (
-              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 py-1">
-                KW
-              </span>
-            )}
-            {GERMAN_WEEKDAYS_SHORT.map((wd) => (
-              <span
-                key={wd}
-                className="text-[11px] font-medium text-slate-500 dark:text-slate-400 py-1"
-              >
-                {wd}
-              </span>
-            ))}
+          {threeMonths.map(({ offset, date: mDate }) => {
+            const year = mDate.getFullYear();
+            const month = mDate.getMonth();
+            const firstOfMonth = new Date(year, month, 1);
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const startOffset = (firstOfMonth.getDay() + 6) % 7;
+            const cells: (Date | null)[] = [
+              ...Array.from({ length: startOffset }, () => null),
+              ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, month, d + 1)),
+            ];
+            while (cells.length % 7 !== 0) {
+              cells.push(null);
+            }
+            const isCenter = offset === 0;
 
-            {Array.from({ length: 6 }).map((_, weekIdx) => {
-              const rowDays = miniDays.slice(weekIdx * 7, weekIdx * 7 + 7);
-              const kw = getIsoWeekNumber(rowDays[0]);
-              return (
-                <React.Fragment key={weekIdx}>
+            return (
+              <div
+                key={`${year}-${month}`}
+                className={`rounded-lg border p-2 ${
+                  isCenter
+                    ? 'border-emerald-600/45 dark:border-emerald-500/40 bg-emerald-50/20 dark:bg-emerald-950/15'
+                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]/60'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5 px-0.5">
+                  <span
+                    className={`text-xs font-semibold ${
+                      isCenter
+                        ? 'text-emerald-800 dark:text-emerald-300'
+                        : 'text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {GERMAN_MONTHS[month]} {year}
+                  </span>
+                </div>
+
+                <div
+                  className={`grid gap-y-0.5 text-center ${
+                    showWeekNumbers ? 'grid-cols-8' : 'grid-cols-7'
+                  }`}
+                >
                   {showWeekNumbers && (
-                    <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 flex items-center justify-center">
-                      {kw}
+                    <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
+                      KW
                     </span>
                   )}
-                  {rowDays.map((day) => {
-                    const inMonth = day.getMonth() === miniMonthDate.getMonth();
-                    const isToday = isSameDay(day, today);
-                    const isSelected = isSameDay(day, selectedDate);
-                    const hasEvent = eventDateKeys.has(toDateKey(day));
+                  {GERMAN_WEEKDAYS_SHORT.map((wd) => (
+                    <span
+                      key={wd}
+                      className="text-[10px] font-medium text-slate-500 dark:text-slate-400 py-0.5"
+                    >
+                      {wd}
+                    </span>
+                  ))}
+
+                  {Array.from({ length: cells.length / 7 }).map((_, weekIdx) => {
+                    const rowDays = cells.slice(weekIdx * 7, weekIdx * 7 + 7);
+                    const firstValid = rowDays.find((d): d is Date => d !== null);
+                    const kw = firstValid ? getIsoWeekNumber(firstValid) : '';
                     return (
-                      <button
-                        key={toDateKey(day)}
-                        type="button"
-                        onClick={() => {
-                          onSelectDate(day);
-                          if (activeSection !== 'calendar') {
-                            onSelectSection('calendar');
-                          }
-                          onCloseMobile();
-                        }}
-                        className={`relative h-7 w-7 mx-auto rounded-md text-xs font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
-                            : isToday
-                            ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-semibold'
-                            : inMonth
-                            ? 'text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            : 'text-slate-400 dark:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <span>{day.getDate()}</span>
-                        {hasEvent && (
-                          <span
-                            aria-hidden="true"
-                            className={`w-1 h-1 rounded-full -mt-0.5 ${
-                              isSelected
-                                ? 'bg-white'
-                                : 'bg-emerald-600 dark:bg-emerald-400'
-                            }`}
-                          />
+                      <React.Fragment key={weekIdx}>
+                        {showWeekNumbers && (
+                          <span className="text-[9px] font-mono tabular-nums text-slate-400 dark:text-slate-500 flex items-center justify-center">
+                            {kw}
+                          </span>
                         )}
-                      </button>
+                        {rowDays.map((day, dIdx) => {
+                          if (!day) {
+                            return <span key={`e_${weekIdx}_${dIdx}`} className="h-6 w-6" />;
+                          }
+                          const isToday = isSameDay(day, today);
+                          const isSelected = isSameDay(day, selectedDate);
+                          const hasEvent = eventDateKeys.has(toDateKey(day));
+                          return (
+                            <button
+                              key={toDateKey(day)}
+                              type="button"
+                              onClick={() => {
+                                onSelectDate(day);
+                                if (activeSection !== 'calendar') {
+                                  onSelectSection('calendar');
+                                }
+                                onCloseMobile();
+                              }}
+                              className={`relative h-6 w-6 mx-auto rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                                  : isToday
+                                  ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-semibold'
+                                  : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="leading-none">{day.getDate()}</span>
+                              {hasEvent && (
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-1 h-1 rounded-full mt-0.5 ${
+                                    isSelected
+                                      ? 'bg-white'
+                                      : 'bg-emerald-600 dark:bg-emerald-400'
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </React.Fragment>
                     );
                   })}
-                </React.Fragment>
-              );
-            })}
-          </div>
+                </div>
+              </div>
+            );
+          })}
         </section>
 
         {/* Calendar Sources List */}

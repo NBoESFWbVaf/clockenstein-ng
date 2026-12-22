@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-21
+
+### Hinzugefügt
+- **Wochennummern (KW) in der Jahresansicht:** Jeder der 12 Monate im Reiter `Jahr` zeigt nun links die ISO-Kalenderwoche (`KW`) pro Wochenzeile an (GTK3-App und Web-Vorschau).
+- **3-Monats-Seitenleiste:** Die linke Spalte zeigt jetzt untereinander 3 synchronisierte Monatskalender für den vergangenen, den aktuellen (hervorgehoben) und den künftigen Monat inklusive KW, Terminmarkierungen und gemeinsamer Monatsnavigation.
+
 ## [1.2.0] - 2026-12-21
 
 ### Hinzugefügt & Geändert

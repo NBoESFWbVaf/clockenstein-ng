@@ -53,6 +53,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.active_section: str = "calendar"
         self.view_mode: str = "week"
         self.selected_date: date = date.today()
+        self.mini_center_year: int = self.selected_date.year
+        self.mini_center_month: int = self.selected_date.month
         self.timer_running: bool = False
         self.timer_left: int = 0
 
@@ -237,19 +239,50 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         scroll_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
 
-        # Mini-Kalender mit KW
-        cal_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        # 3 Mini-Kalender mit KW: Vergangener, Aktueller & Kuenftiger Monat
+        cal_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         cal_wrap.set_margin_start(10)
         cal_wrap.set_margin_end(10)
-        self.mini_calendar = Gtk.Calendar()
-        self.mini_calendar.set_display_options(
-            Gtk.CalendarDisplayOptions.SHOW_HEADING
-            | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
-            | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
-        )
-        self.mini_calendar.connect("day-selected", self._on_mini_calendar_day_selected)
-        self.mini_calendar.connect("month-changed", lambda *_: self._refresh_mini_calendar_marks())
-        cal_wrap.pack_start(self.mini_calendar, False, False, 0)
+
+        mini_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mh_lbl = Gtk.Label()
+        mh_lbl.set_markup("<small><b>3-MONATS-ANSICHT</b></small>")
+        mh_lbl.set_xalign(0.0)
+        mh_lbl.get_style_context().add_class("dim-label")
+        mini_hdr.pack_start(mh_lbl, True, True, 0)
+
+        mini_nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        mini_nav.get_style_context().add_class("linked")
+        m_prev = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
+        m_prev.set_tooltip_text("Einen Monat zurück")
+        m_prev.connect("clicked", lambda *_: self._shift_mini_triplet(-1))
+        m_today = Gtk.Button.new_with_label("Heute")
+        m_today.set_tooltip_text("Zum aktuellen Monat springen")
+        m_today.connect("clicked", lambda *_: self._reset_mini_triplet_today())
+        m_next = Gtk.Button.new_from_icon_name("go-next-symbolic", Gtk.IconSize.MENU)
+        m_next.set_tooltip_text("Einen Monat vor")
+        m_next.connect("clicked", lambda *_: self._shift_mini_triplet(1))
+        mini_nav.pack_start(m_prev, False, False, 0)
+        mini_nav.pack_start(m_today, False, False, 0)
+        mini_nav.pack_start(m_next, False, False, 0)
+        mini_hdr.pack_end(mini_nav, False, False, 0)
+        cal_wrap.pack_start(mini_hdr, False, False, 0)
+
+        self.mini_calendars: list[tuple[int, Gtk.Calendar]] = []
+        for offset in (-1, 0, 1):
+            cal = Gtk.Calendar()
+            cal.set_display_options(
+                Gtk.CalendarDisplayOptions.SHOW_HEADING
+                | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
+                | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
+                | Gtk.CalendarDisplayOptions.NO_MONTH_CHANGE
+            )
+            if offset == 0:
+                cal.get_style_context().add_class("cn-mini-cal-current")
+            cal.connect("day-selected", self._on_mini_calendar_day_selected)
+            self.mini_calendars.append((offset, cal))
+            cal_wrap.pack_start(cal, False, False, 0)
+
         scroll_inner.pack_start(cal_wrap, False, False, 0)
 
         scroll_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
@@ -466,29 +499,62 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         else:
             self.set_selected_date(d + timedelta(days=14 * direction))
 
+    @staticmethod
+    def _shift_year_month(year: int, month: int, delta: int) -> tuple[int, int]:
+        total = year * 12 + (month - 1) + delta
+        return total // 12, (total % 12) + 1
+
+    def _shift_mini_triplet(self, delta: int) -> None:
+        self.mini_center_year, self.mini_center_month = self._shift_year_month(
+            self.mini_center_year, self.mini_center_month, delta
+        )
+        self._render_mini_calendars()
+
+    def _reset_mini_triplet_today(self) -> None:
+        today = date.today()
+        self.mini_center_year = today.year
+        self.mini_center_month = today.month
+        self._render_mini_calendars()
+
     def _sync_mini_calendar_date(self) -> None:
+        self.mini_center_year = self.selected_date.year
+        self.mini_center_month = self.selected_date.month
+        self._render_mini_calendars()
+
+    def _render_mini_calendars(self) -> None:
         self._syncing_calendar = True
         try:
-            self.mini_calendar.select_month(self.selected_date.month - 1, self.selected_date.year)
-            self.mini_calendar.select_day(self.selected_date.day)
+            for offset, cal in self.mini_calendars:
+                y, m = self._shift_year_month(
+                    self.mini_center_year, self.mini_center_month, offset
+                )
+                cal.select_month(m - 1, y)
+                if self.selected_date.year == y and self.selected_date.month == m:
+                    cal.select_day(self.selected_date.day)
+                else:
+                    cal.select_day(0)
         finally:
             self._syncing_calendar = False
         self._refresh_mini_calendar_marks()
 
     def _refresh_mini_calendar_marks(self) -> None:
-        year, month_zero, _day = self.mini_calendar.get_date()
-        month = month_zero + 1
-        self.mini_calendar.clear_marks()
-        days_in_month = calendar.monthrange(year, month)[1]
-        for day_num in range(1, days_in_month + 1):
-            if get_day_instances(self.store, date(year, month, day_num), only_visible=True):
-                self.mini_calendar.mark_day(day_num)
+        for _offset, cal in self.mini_calendars:
+            year, month_zero, _day = cal.get_date()
+            month = month_zero + 1
+            cal.clear_marks()
+            days_in_month = calendar.monthrange(year, month)[1]
+            for day_num in range(1, days_in_month + 1):
+                if get_day_instances(self.store, date(year, month, day_num), only_visible=True):
+                    cal.mark_day(day_num)
 
     def _on_mini_calendar_day_selected(self, cal: Gtk.Calendar) -> None:
         if self._syncing_calendar:
             return
         year, month_zero, day = cal.get_date()
+        if day <= 0:
+            return
         self.selected_date = date(year, month_zero + 1, day)
+        self._sync_mini_calendar_date()
         if self.active_section != "calendar":
             self.switch_section("calendar")
         self._update_period_heading()

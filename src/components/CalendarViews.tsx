@@ -225,7 +225,18 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-7 gap-0.5 mb-1">
+                  <div
+                    className={`grid gap-0.5 mb-1 ${
+                      showWeekNumbers
+                        ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                        : 'grid-cols-7'
+                    }`}
+                  >
+                    {showWeekNumbers && (
+                      <div className="text-center text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
+                        KW
+                      </div>
+                    )}
                     {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
                       <div
                         key={wd}
@@ -240,51 +251,73 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-7 gap-0.5">
-                    {cells.map((day, idx) => {
-                      if (!day) {
-                        return <div key={`empty_${idx}`} className="h-7" />;
-                      }
-                      const key = toDateKey(day);
-                      const dayEvs = eventsByDateKey.get(key) || [];
-                      const isToday = isSameDay(day, now);
-                      const isSelected = isSameDay(day, selectedDate);
-                      const isWeekend = idx % 7 >= 5;
-                      const dotColor = dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
-
+                  <div className="space-y-0.5">
+                    {Array.from({ length: cells.length / 7 }, (_, weekRowIdx) => {
+                      const rowCells = cells.slice(weekRowIdx * 7, weekRowIdx * 7 + 7);
+                      const firstValidDay = rowCells.find((c): c is Date => c !== null);
+                      const kw = firstValidDay ? getIsoWeekNumber(firstValidDay) : '';
                       return (
-                        <button
-                          key={key}
-                          type="button"
-                          title={
-                            dayEvs.length > 0
-                              ? `${formatGermanDate(day)} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
-                              : formatGermanDate(day)
-                          }
-                          onClick={() => {
-                            onSelectDate(day);
-                            onChangeView('day');
-                          }}
-                          className={`relative h-7 rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
-                            isToday
-                              ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
-                              : isSelected
-                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
-                              : isWeekend
-                              ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                              : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                        <div
+                          key={`w_${weekRowIdx}`}
+                          className={`grid gap-0.5 ${
+                            showWeekNumbers
+                              ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                              : 'grid-cols-7'
                           }`}
                         >
-                          <span className="leading-none">{day.getDate()}</span>
-                          {dotColor && (
-                            <span
-                              className="w-1 h-1 rounded-full mt-0.5"
-                              style={{
-                                backgroundColor: isToday ? '#ffffff' : dotColor,
-                              }}
-                            />
+                          {showWeekNumbers && (
+                            <div className="h-7 flex items-center justify-center text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200/70 dark:border-slate-800/70 pr-0.5">
+                              {kw}
+                            </div>
                           )}
-                        </button>
+                          {rowCells.map((day, idx) => {
+                            if (!day) {
+                              return <div key={`empty_${weekRowIdx}_${idx}`} className="h-7" />;
+                            }
+                            const key = toDateKey(day);
+                            const dayEvs = eventsByDateKey.get(key) || [];
+                            const isToday = isSameDay(day, now);
+                            const isSelected = isSameDay(day, selectedDate);
+                            const isWeekend = idx >= 5;
+                            const dotColor =
+                              dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
+
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                title={
+                                  dayEvs.length > 0
+                                    ? `${formatGermanDate(day)} · KW ${kw} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
+                                    : `${formatGermanDate(day)} · KW ${kw}`
+                                }
+                                onClick={() => {
+                                  onSelectDate(day);
+                                  onChangeView('day');
+                                }}
+                                className={`relative h-7 rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                                  isToday
+                                    ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                                    : isSelected
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
+                                    : isWeekend
+                                    ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                                    : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <span className="leading-none">{day.getDate()}</span>
+                                {dotColor && (
+                                  <span
+                                    className="w-1 h-1 rounded-full mt-0.5"
+                                    style={{
+                                      backgroundColor: isToday ? '#ffffff' : dotColor,
+                                    }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       );
                     })}
                   </div>

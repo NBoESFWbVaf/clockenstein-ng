@@ -155,12 +155,19 @@ _GTK3_APP_CSS = b"""
 }
 
 .cn-year-day-btn {
-    min-width: 24px;
-    min-height: 22px;
+    min-width: 20px;
+    min-height: 20px;
     padding: 1px 2px;
     border-radius: 4px;
     font-family: monospace;
     font-size: 11px;
+}
+
+.cn-year-kw {
+    font-family: monospace;
+    font-size: 10px;
+    padding-right: 4px;
+    border-right: 1px solid alpha(@borders, 0.7);
 }
 
 .cn-year-day-today {
@@ -175,6 +182,11 @@ _GTK3_APP_CSS = b"""
     background-color: alpha(#1E8E5A, 0.22);
     border: 1px solid #1E8E5A;
     font-weight: 700;
+}
+
+.cn-mini-cal-current {
+    border: 1px solid #1E8E5A;
+    border-radius: 6px;
 }
 """
 
