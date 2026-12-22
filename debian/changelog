@@ -1,3 +1,11 @@
+clockenstein-ng (1.0.1-1) unstable; urgency=high
+
+  * Behoben: GTK3-Fenster zeigte weder Inhalt noch Fensterschaltflaechen
+    (fehlendes show_all() ergaenzt und auf native Fensterdekoration mit
+    oberer Werkzeugleiste fuer Linux Mint/Cinnamon umgestellt).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 22:28:00 +0100
+
 clockenstein-ng (1.0.0-1) unstable; urgency=medium
 
   * Erste Version von clockenstein-ng als native GTK3-Systemanwendung.

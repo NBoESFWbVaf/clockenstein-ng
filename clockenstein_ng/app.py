@@ -46,23 +46,27 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             prefer_gtk3=self.store["settings"].get("prefer_gtk3_theme", True),
         )
 
-        # HeaderBar + StackSwitcher (nativ GTK3)
+        # Haupt-Container: native Fensterleiste (WM-Schaltflaechen Minimieren/Maximieren/Schliessen)
+        # + obere Werkzeugleiste + Seiten-Stack
+        main_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(150)
 
-        header = Gtk.HeaderBar()
-        header.set_show_close_button(True)
-        header.set_title(__app_name__)
-
-        switcher = Gtk.StackSwitcher()
-        switcher.set_stack(self.stack)
-        header.set_custom_title(switcher)
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        toolbar.set_border_width(8)
+        toolbar.get_style_context().add_class("primary-toolbar")
 
         new_event_btn = Gtk.Button.new_with_label("Neuer Termin")
         new_event_btn.get_style_context().add_class("suggested-action")
         new_event_btn.connect("clicked", lambda *_: self.open_event_dialog())
-        header.pack_start(new_event_btn)
+        toolbar.pack_start(new_event_btn, False, False, 0)
+
+        switcher = Gtk.StackSwitcher()
+        switcher.set_stack(self.stack)
+        switcher.set_halign(Gtk.Align.CENTER)
+        toolbar.pack_start(switcher, True, True, 0)
 
         self.theme_combo = Gtk.ComboBoxText()
         self.theme_combo.append("system", "GTK3 / System")
@@ -70,9 +74,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.theme_combo.append("dark", "Dunkel")
         self.theme_combo.set_active_id(self.store["settings"].get("theme", "system"))
         self.theme_combo.connect("changed", self.on_theme_changed)
-        header.pack_end(self.theme_combo)
+        toolbar.pack_end(self.theme_combo, False, False, 0)
 
-        self.set_titlebar(header)
+        main_vbox.pack_start(toolbar, False, False, 0)
+        main_vbox.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
         # Seiten aufbauen
         self.stack.add_titled(self._build_calendar_page(), "calendar", "Kalender")
@@ -81,8 +86,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.stack.add_titled(self._build_worldclock_page(), "worldclock", "Weltzeit")
         self.stack.add_titled(self._build_sources_page(), "sources", "Quellen & ICS")
 
-        self.add(self.stack)
+        main_vbox.pack_start(self.stack, True, True, 0)
+        self.add(main_vbox)
         self.refresh_all()
+        self.show_all()
 
         # Weltzeituhr alle 15 Sekunden aktualisieren
         GLib.timeout_add_seconds(15, self._tick_world_clocks)
@@ -267,8 +274,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             flags=Gtk.DialogFlags.MODAL,
         )
         dialog.add_buttons(
-            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
-            Gtk.STOCK_SAVE, Gtk.ResponseType.OK,
+            "Abbrechen", Gtk.ResponseType.CANCEL,
+            "Speichern", Gtk.ResponseType.OK,
         )
         dialog.set_default_size(440, 320)
 
@@ -351,6 +358,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.task_entry = Gtk.Entry(placeholder_text="Neue Aufgabe hinzufügen…")
         self.task_entry.set_hexpand(True)
+        self.task_entry.connect("activate", self.on_add_task)
         self.task_duration_spin = Gtk.SpinButton.new_with_range(15, 240, 15)
         self.task_duration_spin.set_value(45)
         add_btn = Gtk.Button.new_with_label("Hinzufügen")
@@ -473,6 +481,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.alarm_time_entry.set_width_chars(6)
         self.alarm_label_entry = Gtk.Entry(placeholder_text="Beschriftung")
         self.alarm_label_entry.set_hexpand(True)
+        self.alarm_label_entry.connect("activate", self.on_add_alarm)
         add_alarm_btn = Gtk.Button.new_with_label("Hinzufügen")
         add_alarm_btn.connect("clicked", self.on_add_alarm)
         add_box.pack_start(self.alarm_time_entry, False, False, 0)
@@ -704,7 +713,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             parent=self,
             action=Gtk.FileChooserAction.SAVE,
         )
-        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+        dialog.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Speichern", Gtk.ResponseType.OK)
         dialog.set_current_name("clockenstein-ng.ics")
         if dialog.run() == Gtk.ResponseType.OK:
             filename = dialog.get_filename()
@@ -719,7 +728,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             parent=self,
             action=Gtk.FileChooserAction.OPEN,
         )
-        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        dialog.add_buttons("Abbrechen", Gtk.ResponseType.CANCEL, "Öffnen", Gtk.ResponseType.OK)
         if dialog.run() == Gtk.ResponseType.OK:
             filename = dialog.get_filename()
             if filename:
@@ -747,6 +756,7 @@ class ClockensteinApp(Gtk.Application):
         win = self.props.active_window
         if not win:
             win = ClockensteinWindow(self)
+        win.show_all()
         win.present()
 
 

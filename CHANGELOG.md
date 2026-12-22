@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+### Behoben
+- **GTK3-Fensteranzeige & Fensterschaltknöpfe (`clockenstein_ng/app.py`):** Fehlendes `show_all()` vor `present()` ergänzt (GTK 3 blendet Kind-Widgets sonst standardmäßig aus) und die Titelzeile auf native Fensterdekoration (Minimieren/Maximieren/Schließen über den Window Manager) mit oberer GTK3-Werkzeugleiste umgestellt.
+- **GTK3-Dialog-Schaltflächen:** Veraltete `Gtk.STOCK_*`-Konstanten durch klare deutsche Schaltflächen ersetzt.
+
 ## [1.0.0] - 2026-12-21
 
 ### Hinzugefügt
