@@ -1,4 +1,5 @@
 import { ThemeMode } from '../types/clockenstein';
+import { APP_VERSION } from '../version';
 
 export interface InstallerArtifact {
   id: string;
@@ -15,7 +16,7 @@ export function buildClockensteinGtk3ThemePy(themeMode: ThemeMode, preferGtk3: b
   const preferGtk3Py = preferGtk3 ? 'True' : 'False';
   return `#!/usr/bin/env python3
 """
-Clockenstein GTK3 Theme Helper
+Clockenstein GTK3 Theme Helper (v${APP_VERSION})
 Priorisiert explizit das konfigurierte GTK3-Desktop-Theme (Dark/Light).
 Kompatibel mit Linux Mint (Cinnamon), MATE, XFCE und xapp-project/clockenstein.
 """
@@ -128,7 +129,7 @@ if __name__ == "__main__":
 export function buildGtk3InstallScript(themeMode: ThemeMode, preferGtk3: boolean): string {
   return `#!/usr/bin/env bash
 # ==============================================================================
-# Clockenstein (xapp-project/clockenstein) — Linux Mint / Debian GTK3 Installer
+# Clockenstein (xapp-project/clockenstein) — Linux Mint / Debian GTK3 Installer (v${APP_VERSION})
 # Baut Clockenstein direkt aus dem offiziellen GitHub-Repository, integriert den
 # GTK3-Theme-Vorrang (Dark/Light) und installiert das fertige .deb-Paket.
 # ==============================================================================
@@ -216,7 +217,7 @@ export function buildDesktopLauncherInstaller(appUrl: string): string {
   const desktopContent = buildDesktopEntry(appUrl);
   return `#!/usr/bin/env bash
 # ==============================================================================
-# Clockenstein (Erweitert) — Linux Desktop-Starter Installer (.desktop)
+# Clockenstein (Erweitert v${APP_VERSION}) — Linux Desktop-Starter Installer (.desktop)
 # Registriert die erweiterte Clockenstein-App direkt im Linux-Startmenue
 # (Cinnamon / MATE / XFCE / GNOME) als eigenstaendiges App-Fenster.
 # ==============================================================================

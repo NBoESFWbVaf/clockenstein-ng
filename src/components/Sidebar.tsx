@@ -14,6 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { CalendarSource, WorkspaceSection } from '../types/clockenstein';
+import { APP_VERSION } from '../version';
 import {
   addMonths,
   GERMAN_MONTHS,
@@ -351,7 +352,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Footer Info */}
       <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
         <span>Lokal gespeichert</span>
-        <span className="font-mono tabular-nums">XApp Kalender</span>
+        <span className="font-mono tabular-nums">v{APP_VERSION}</span>
       </div>
     </aside>
   );
