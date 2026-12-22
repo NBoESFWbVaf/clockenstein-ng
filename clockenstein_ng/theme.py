@@ -214,6 +214,11 @@ _GTK3_APP_CSS = b"""
     font-size: 11px;
     font-weight: 700;
 }
+
+.cn-drop-target {
+    background-color: alpha(#1E8E5A, 0.18);
+    box-shadow: inset 0 0 0 2px #1E8E5A;
+}
 """
 
 

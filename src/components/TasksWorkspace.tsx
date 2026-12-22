@@ -3,8 +3,10 @@ import {
   CalendarPlus,
   Check,
   Clock,
+  Pencil,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CalendarEvent,
@@ -27,6 +29,7 @@ interface TasksWorkspaceProps {
   workdayStartHour: number;
   workdayEndHour: number;
   onAddTask: (task: TaskItem) => void;
+  onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onScheduleTaskAsEvent: (task: TaskItem, event: CalendarEvent) => void;
@@ -51,6 +54,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   workdayStartHour,
   workdayEndHour,
   onAddTask,
+  onUpdateTask,
   onToggleTask,
   onDeleteTask,
   onScheduleTaskAsEvent,
@@ -66,6 +70,14 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [calendarId, setCalendarId] = useState(writableSources[0]?.id || sources[0]?.id || '');
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('open');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editPriority, setEditPriority] = useState<TaskPriority>('medium');
+  const [editDurationMinutes, setEditDurationMinutes] = useState(45);
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editCalendarId, setEditCalendarId] = useState('');
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
@@ -103,6 +115,36 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     });
     setTitle('');
     setNotes('');
+  };
+
+  const startEdit = (task: TaskItem) => {
+    setEditingTaskId(task.id);
+    setEditTitle(task.title);
+    setEditNotes(task.notes || '');
+    setEditPriority(task.priority);
+    setEditDurationMinutes(task.durationMinutes);
+    setEditDueDate(task.dueDate || '');
+    setEditCalendarId(task.calendarId || writableSources[0]?.id || sources[0]?.id || '');
+  };
+
+  const cancelEdit = () => {
+    setEditingTaskId(null);
+  };
+
+  const handleSaveEdit = (e: React.FormEvent, task: TaskItem) => {
+    e.preventDefault();
+    const trimmed = editTitle.trim();
+    if (!trimmed) return;
+    onUpdateTask({
+      ...task,
+      title: trimmed,
+      notes: editNotes.trim() || undefined,
+      priority: editPriority,
+      durationMinutes: editDurationMinutes,
+      dueDate: editDueDate || undefined,
+      calendarId: editCalendarId || task.calendarId,
+    });
+    setEditingTaskId(null);
   };
 
   const handleTimebox = (task: TaskItem) => {
@@ -281,6 +323,129 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
             {filteredTasks.map((task) => {
               const src = sourceMap.get(task.calendarId);
+              const isEditing = editingTaskId === task.id;
+
+              if (isEditing) {
+                const currentCalOption =
+                  editCalendarId && !writableSources.some((s) => s.id === editCalendarId)
+                    ? sourceMap.get(editCalendarId)
+                    : undefined;
+
+                return (
+                  <form
+                    key={task.id}
+                    onSubmit={(e) => handleSaveEdit(e, task)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelEdit();
+                      }
+                    }}
+                    className="my-2.5 p-3.5 rounded-xl border border-emerald-600/50 dark:border-emerald-500/50 bg-slate-50/90 dark:bg-[#111821] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                        Aufgabe bearbeiten
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Bearbeitung abbrechen"
+                        onClick={cancelEdit}
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder="Aufgabentitel…"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <select
+                        aria-label="Priorität bearbeiten"
+                        value={editPriority}
+                        onChange={(e) => setEditPriority(e.target.value as TaskPriority)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="high">Priorität: Hoch</option>
+                        <option value="medium">Priorität: Mittel</option>
+                        <option value="low">Priorität: Niedrig</option>
+                      </select>
+
+                      <select
+                        aria-label="Geschätzte Dauer bearbeiten"
+                        value={editDurationMinutes}
+                        onChange={(e) => setEditDurationMinutes(Number(e.target.value))}
+                        className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value={15}>15 Min. Zeitblock</option>
+                        <option value={30}>30 Min. Zeitblock</option>
+                        <option value={45}>45 Min. Zeitblock</option>
+                        <option value={60}>60 Min. Zeitblock</option>
+                        <option value={90}>90 Min. Zeitblock</option>
+                        <option value={120}>120 Min. Zeitblock</option>
+                      </select>
+
+                      <input
+                        type="date"
+                        aria-label="Fälligkeitsdatum bearbeiten"
+                        value={editDueDate}
+                        onChange={(e) => setEditDueDate(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      />
+
+                      <select
+                        aria-label="Kalender bearbeiten"
+                        value={editCalendarId}
+                        onChange={(e) => setEditCalendarId(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        {currentCalOption && (
+                          <option value={currentCalOption.id}>{currentCalOption.name}</option>
+                        )}
+                        {writableSources.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      placeholder="Optionale Notiz zur Aufgabe…"
+                      className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                    />
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={cancelEdit}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        Abbrechen
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!editTitle.trim()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-40 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Speichern</span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
+
               return (
                 <div
                   key={task.id}
@@ -354,7 +519,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 pl-8 sm:pl-0">
+                  <div className="flex items-center gap-1.5 shrink-0 pl-8 sm:pl-0">
                     {!task.completed && (
                       <button
                         type="button"
@@ -367,8 +532,21 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     )}
                     <button
                       type="button"
+                      aria-label="Aufgabe bearbeiten"
+                      title="Aufgabe bearbeiten"
+                      onClick={() => startEdit(task)}
+                      className="p-1.5 rounded-md text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label="Aufgabe löschen"
-                      onClick={() => onDeleteTask(task.id)}
+                      title="Aufgabe löschen"
+                      onClick={() => {
+                        if (editingTaskId === task.id) setEditingTaskId(null);
+                        onDeleteTask(task.id);
+                      }}
                       className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />

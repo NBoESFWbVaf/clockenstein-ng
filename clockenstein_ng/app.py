@@ -314,6 +314,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_change_view=self.set_view_mode,
             on_click_event=self.open_event_by_id,
             on_create_slot=lambda s, e: self.open_event_editor(None, (s, e)),
+            on_move_event=self._on_move_event,
         )
         self.tasks_page = TasksPage(
             get_store=lambda: self.store,
@@ -606,6 +607,30 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         else:
             events.append(payload)
         self.persist_and_refresh()
+
+    def _on_move_event(
+        self,
+        event_id: str,
+        new_start: datetime,
+        new_end: datetime,
+        new_all_day: bool,
+    ) -> None:
+        source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        for ev in self.store.get("events", []):
+            if ev.get("id") != event_id:
+                continue
+            src = source_map.get(ev.get("calendar_id"), {})
+            if src.get("read_only") or src.get("sync_status") == "offline_readonly":
+                return
+            ev["all_day"] = bool(new_all_day)
+            if new_all_day:
+                ev["start"] = f"{new_start.strftime('%Y-%m-%d')}T00:00"
+                ev["end"] = f"{new_end.strftime('%Y-%m-%d')}T23:59"
+            else:
+                ev["start"] = new_start.strftime("%Y-%m-%dT%H:%M")
+                ev["end"] = new_end.strftime("%Y-%m-%dT%H:%M")
+            self.persist_and_refresh()
+            return
 
     def _on_delete_event(self, event_id: str) -> None:
         self.store["events"] = [e for e in self.store["events"] if e["id"] != event_id]

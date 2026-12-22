@@ -37,6 +37,7 @@ import {
   getMonthGridDays,
   isSameDay,
   pad2,
+  parseLocalDateTime,
   startOfDay,
   startOfWeek,
   toDateKey,
@@ -58,6 +59,22 @@ interface CalendarViewsProps {
   onChangeView: (mode: CalendarViewMode) => void;
   onClickEvent: (eventId: string) => void;
   onCreateAtSlot: (start: Date, end: Date, allDay?: boolean) => void;
+  onMoveEvent: (eventId: string, newStart: Date, newEnd: Date, newAllDay?: boolean) => void;
+}
+
+interface TimelineDragState {
+  eventId: string;
+  title: string;
+  color: string;
+  origStart: Date;
+  origEnd: Date;
+  durationMin: number;
+  startClientX: number;
+  startClientY: number;
+  pointerOffsetY: number;
+  active: boolean;
+  targetDayIdx: number;
+  targetStartMin: number;
 }
 
 const HOUR_HEIGHT = 40; // px per hour in Week/Day grids (1/3 kompakter)
@@ -78,6 +95,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   onChangeView,
   onClickEvent,
   onCreateAtSlot,
+  onMoveEvent,
 }) => {
   const [agendaQuery, setAgendaQuery] = useState('');
   const [freeSlotDuration, setFreeSlotDuration] = useState(60);
@@ -85,8 +103,25 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [yearCols, setYearCols] = useState<number>(4);
   const [timelineViewportHeight, setTimelineViewportHeight] = useState<number>(0);
   const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
+  const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null);
+  const [dragOverAllDayKey, setDragOverAllDayKey] = useState<string | null>(null);
+  const [timelineDrag, setTimelineDrag] = useState<TimelineDragState | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const timelineGridRef = useRef<HTMLDivElement | null>(null);
   const yearContainerRef = useRef<HTMLDivElement | null>(null);
+  const timelineDragRef = useRef<TimelineDragState | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const timelineMetricsRef = useRef<{
+    gridDays: Date[];
+    visibleStartMin: number;
+    visibleEndMin: number;
+    effectiveHourHeight: number;
+  }>({
+    gridDays: [],
+    visibleStartMin: 0,
+    visibleEndMin: 24 * 60,
+    effectiveHourHeight: HOUR_HEIGHT,
+  });
 
   useEffect(() => {
     setOffHoursCollapsed(collapseOffHours);
@@ -229,6 +264,155 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   }, [viewMode, events, visibleCalendarIds, freeSlotDuration, workdayStartHour, workdayEndHour, selectedDate]);
 
   const getColor = (calId: string) => sourceMap.get(calId)?.color || '#1E8E5A';
+
+  const isEventLocked = (calId: string) => {
+    const src = sourceMap.get(calId);
+    return Boolean(src?.readOnly || src?.syncStatus === 'offline_readonly');
+  };
+
+  const handleDropEventOnDay = (
+    eventId: string,
+    targetDay: Date,
+    forceAllDay = false
+  ) => {
+    const ev = events.find((item) => item.id === eventId);
+    if (!ev || isEventLocked(ev.calendarId)) return;
+    const origStart = parseLocalDateTime(ev.start);
+    const origEnd = parseLocalDateTime(ev.end);
+    const allDay = forceAllDay ? true : ev.allDay;
+    if (allDay) {
+      const spanDays = Math.max(
+        0,
+        Math.round(
+          (startOfDay(origEnd).getTime() - startOfDay(origStart).getTime()) / 86400000
+        )
+      );
+      const newStart = new Date(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate(), 0, 0);
+      const endDay = addDays(targetDay, spanDays);
+      const newEnd = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), 23, 59);
+      onMoveEvent(eventId, newStart, newEnd, true);
+    } else {
+      const durationMs = Math.max(15 * 60000, origEnd.getTime() - origStart.getTime());
+      const newStart = new Date(
+        targetDay.getFullYear(),
+        targetDay.getMonth(),
+        targetDay.getDate(),
+        origStart.getHours(),
+        origStart.getMinutes()
+      );
+      const newEnd = new Date(newStart.getTime() + durationMs);
+      onMoveEvent(eventId, newStart, newEnd, false);
+    }
+  };
+
+  const hasActiveTimelineDrag = timelineDrag !== null;
+  useEffect(() => {
+    if (!hasActiveTimelineDrag) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const d = timelineDragRef.current;
+      const gridEl = timelineGridRef.current;
+      if (!d || !gridEl) return;
+
+      let active = d.active;
+      if (!active) {
+        if (Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) < 6) {
+          return;
+        }
+        active = true;
+      }
+
+      const rect = gridEl.getBoundingClientRect();
+      const { gridDays: daysList, visibleStartMin, visibleEndMin, effectiveHourHeight } =
+        timelineMetricsRef.current;
+      if (daysList.length === 0) return;
+
+      const axisWidth = 64;
+      const colAreaWidth = Math.max(1, rect.width - axisWidth);
+      const rawCol = Math.floor(((e.clientX - (rect.left + axisWidth)) / colAreaWidth) * daysList.length);
+      const targetDayIdx = Math.max(0, Math.min(daysList.length - 1, rawCol));
+
+      const rawY = e.clientY - rect.top - d.pointerOffsetY;
+      const rawMin = visibleStartMin + (rawY / effectiveHourHeight) * 60;
+      const snapped = Math.round(rawMin / 15) * 15;
+      const maxStart = Math.max(visibleStartMin, visibleEndMin - 15);
+      const targetStartMin = Math.max(visibleStartMin, Math.min(maxStart, snapped));
+
+      if (
+        d.active !== active ||
+        d.targetDayIdx !== targetDayIdx ||
+        d.targetStartMin !== targetStartMin
+      ) {
+        const next: TimelineDragState = {
+          ...d,
+          active,
+          targetDayIdx,
+          targetStartMin,
+        };
+        timelineDragRef.current = next;
+        setTimelineDrag(next);
+      }
+    };
+
+    const finishDrag = (commit: boolean) => {
+      const d = timelineDragRef.current;
+      timelineDragRef.current = null;
+      setTimelineDrag(null);
+      if (!d) return;
+
+      if (d.active) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 50);
+
+        if (commit) {
+          const { gridDays: daysList } = timelineMetricsRef.current;
+          const targetDay = daysList[Math.max(0, Math.min(daysList.length - 1, d.targetDayIdx))];
+          if (targetDay) {
+            const sh = Math.floor(d.targetStartMin / 60);
+            const sm = d.targetStartMin % 60;
+            const newStart = new Date(
+              targetDay.getFullYear(),
+              targetDay.getMonth(),
+              targetDay.getDate(),
+              sh,
+              sm
+            );
+            let newEnd = new Date(newStart.getTime() + d.durationMin * 60000);
+            const dayLimit = new Date(
+              targetDay.getFullYear(),
+              targetDay.getMonth(),
+              targetDay.getDate(),
+              23,
+              59
+            );
+            if (isSameDay(d.origStart, d.origEnd) && newEnd > dayLimit) {
+              newEnd = dayLimit;
+            }
+            if (
+              newStart.getTime() !== d.origStart.getTime() ||
+              newEnd.getTime() !== d.origEnd.getTime()
+            ) {
+              onMoveEvent(d.eventId, newStart, newEnd, false);
+            }
+          }
+        }
+      }
+    };
+
+    const onPointerUp = () => finishDrag(true);
+    const onPointerCancel = () => finishDrag(false);
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+    };
+  }, [hasActiveTimelineDrag, onMoveEvent]);
 
   /* ==================== YEAR VIEW ==================== */
   if (viewMode === 'year') {
@@ -475,6 +659,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   const maxVisible = 3;
                   const hiddenCount = Math.max(0, dayEvents.length - maxVisible);
 
+                  const isDropHovered = dragOverDayKey === dayKey;
                   return (
                     <div
                       key={dayKey}
@@ -484,8 +669,26 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10, 0);
                         onCreateAtSlot(s, e, false);
                       }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverDayKey !== dayKey) setDragOverDayKey(dayKey);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDragOverDayKey((prev) => (prev === dayKey ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragOverDayKey(null);
+                        const evId = e.dataTransfer.getData('text/plain');
+                        if (evId) handleDropEventOnDay(evId, day, false);
+                      }}
                       className={`group p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0 flex flex-col min-w-0 transition-colors cursor-pointer ${
-                        !inMonth
+                        isDropHovered
+                          ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35'
+                          : !inMonth
                           ? 'bg-slate-50/60 dark:bg-[#0B1117]/60'
                           : isSelected
                           ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
@@ -529,15 +732,26 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       <div className="space-y-1 flex-1 min-w-0">
                         {dayEvents.slice(0, maxVisible).map((inst) => {
                           const color = getColor(inst.calendarId);
+                          const locked = isEventLocked(inst.calendarId);
                           return (
                             <button
                               key={inst.instanceId}
                               type="button"
+                              draggable={!locked}
+                              onDragStart={(e) => {
+                                if (locked) return;
+                                e.stopPropagation();
+                                e.dataTransfer.setData('text/plain', inst.eventId);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => setDragOverDayKey(null)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onClickEvent(inst.eventId);
                               }}
-                              className="w-full text-left px-1.5 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border transition-opacity hover:opacity-90 cursor-pointer"
+                              className={`w-full text-left px-1.5 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border transition-opacity hover:opacity-90 ${
+                                locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                              }`}
                               style={{
                                 backgroundColor: `${color}16`,
                                 borderColor: `${color}3D`,
@@ -611,6 +825,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
     const showDescriptionInTimeline =
       viewMode === 'day' ? showDescriptionDay : showDescriptionWeek;
+    timelineMetricsRef.current = {
+      gridDays,
+      visibleStartMin,
+      visibleEndMin,
+      effectiveHourHeight,
+    };
 
     const dayAllDayEvents = (day: Date) =>
       instances.filter(
@@ -748,20 +968,50 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           </div>
           {gridDays.map((day) => {
             const allDays = dayAllDayEvents(day);
+            const dayKey = toDateKey(day);
+            const isDropTarget = dragOverAllDayKey === dayKey;
             return (
               <div
-                key={`allday_${toDateKey(day)}`}
-                className="p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0 space-y-1 min-h-[34px]"
+                key={`allday_${dayKey}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverAllDayKey !== dayKey) setDragOverAllDayKey(dayKey);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverAllDayKey((prev) => (prev === dayKey ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverAllDayKey(null);
+                  const evId = e.dataTransfer.getData('text/plain');
+                  if (evId) handleDropEventOnDay(evId, day, true);
+                }}
+                className={`p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0 space-y-1 min-h-[34px] transition-colors ${
+                  isDropTarget ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35' : ''
+                }`}
               >
                 {allDays.map((inst) => {
                   const color = getColor(inst.calendarId);
                   const descText = inst.description?.trim();
+                  const locked = isEventLocked(inst.calendarId);
                   return (
                     <button
                       key={inst.instanceId}
                       type="button"
+                      draggable={!locked}
+                      onDragStart={(e) => {
+                        if (locked) return;
+                        e.dataTransfer.setData('text/plain', inst.eventId);
+                        e.dataTransfer.effectAllowed = 'move';
+                      }}
+                      onDragEnd={() => setDragOverAllDayKey(null)}
                       onClick={() => onClickEvent(inst.eventId)}
-                      className="w-full text-left px-2 py-0.5 rounded text-xs font-medium truncate border cursor-pointer"
+                      className={`w-full text-left px-2 py-0.5 rounded text-xs font-medium truncate border ${
+                        locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                      }`}
                       style={{
                         backgroundColor: `${color}1C`,
                         borderColor: `${color}45`,
@@ -823,7 +1073,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             )}
 
             <div
-              className="grid relative shrink-0"
+              ref={timelineGridRef}
+              className={`grid relative shrink-0 ${timelineDrag?.active ? 'select-none cursor-grabbing' : ''}`}
               style={{
                 gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
                 height: `${gridHeightPx}px`,
@@ -852,9 +1103,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               </div>
 
               {/* Day columns */}
-              {gridDays.map((day) => {
+              {gridDays.map((day, dayIdx) => {
                 const timed = computePositionedEvents(dayTimedEvents(day));
                 const isToday = isSameDay(day, now);
+                const showGhostInCol = Boolean(
+                  timelineDrag?.active && timelineDrag.targetDayIdx === dayIdx
+                );
                 return (
                   <div
                     key={`col_${toDateKey(day)}`}
@@ -868,6 +1122,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         <div
                           key={h}
                           onClick={() => {
+                            if (suppressNextClickRef.current) return;
                             const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, 0);
                             const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1, 0);
                             onCreateAtSlot(s, e, false);
@@ -916,6 +1171,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       const widthPct = 100 / totalCols;
                       const leftPct = col * widthPct;
                       const color = getColor(inst.calendarId);
+                      const locked = isEventLocked(inst.calendarId);
+                      const isDraggingThis = Boolean(
+                        timelineDrag?.active && timelineDrag.eventId === inst.eventId
+                      );
                       const descText = inst.description?.trim() || '';
                       const showDescBlock = showDescriptionInTimeline && descText.length > 0;
                       const showSeparateDesc = showDescBlock && heightPx >= 44;
@@ -930,8 +1189,34 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                               ? `${inst.title} (${formatTime(inst.start)}–${formatTime(inst.end)})\n${descText}`
                               : `${inst.title} (${formatTime(inst.start)}–${formatTime(inst.end)})`
                           }
+                          onPointerDown={(e) => {
+                            if (locked || e.button !== 0) return;
+                            e.stopPropagation();
+                            const btnRect = e.currentTarget.getBoundingClientRect();
+                            const durationMin = Math.max(
+                              15,
+                              Math.round((inst.end.getTime() - inst.start.getTime()) / 60000)
+                            );
+                            const nextDrag: TimelineDragState = {
+                              eventId: inst.eventId,
+                              title: inst.title,
+                              color,
+                              origStart: inst.start,
+                              origEnd: inst.end,
+                              durationMin,
+                              startClientX: e.clientX,
+                              startClientY: e.clientY,
+                              pointerOffsetY: Math.max(0, Math.min(btnRect.height, e.clientY - btnRect.top)),
+                              active: false,
+                              targetDayIdx: dayIdx,
+                              targetStartMin: startMin,
+                            };
+                            timelineDragRef.current = nextDrag;
+                            setTimelineDrag(nextDrag);
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (suppressNextClickRef.current) return;
                             onClickEvent(inst.eventId);
                           }}
                           style={{
@@ -942,8 +1227,14 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             backgroundColor: `${color}1C`,
                             borderColor: hasConflict ? '#D97706' : `${color}55`,
                           }}
-                          className={`absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                          className={`absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm touch-none focus-visible:outline-2 focus-visible:outline-emerald-600 ${
                             showSeparateDesc ? 'justify-start pt-1' : 'justify-center'
+                          } ${
+                            isDraggingThis
+                              ? 'opacity-35'
+                              : locked
+                              ? 'cursor-pointer'
+                              : 'cursor-grab active:cursor-grabbing'
                           }`}
                         >
                           <div className="flex items-center gap-1 min-w-0 shrink-0">
@@ -978,6 +1269,47 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         </button>
                       );
                     })}
+
+                    {/* Live snapped drag preview ghost */}
+                    {showGhostInCol && timelineDrag && (() => {
+                      const ghostStart = Math.max(visibleStartMin, timelineDrag.targetStartMin);
+                      const ghostRawEnd = Math.min(24 * 60, timelineDrag.targetStartMin + timelineDrag.durationMin);
+                      const ghostEnd = Math.min(visibleEndMin, Math.max(ghostStart + 15, ghostRawEnd));
+                      const ghostTop = ((ghostStart - visibleStartMin) / 60) * effectiveHourHeight;
+                      const ghostHeight = Math.max(
+                        24,
+                        ((ghostEnd - ghostStart) / 60) * effectiveHourHeight - 2
+                      );
+                      const sh = Math.floor(timelineDrag.targetStartMin / 60);
+                      const sm = timelineDrag.targetStartMin % 60;
+                      const endMinClamped = Math.min(
+                        23 * 60 + 59,
+                        timelineDrag.targetStartMin + timelineDrag.durationMin
+                      );
+                      const eh = Math.floor(endMinClamped / 60);
+                      const em = endMinClamped % 60;
+                      return (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            top: `${ghostTop}px`,
+                            height: `${ghostHeight}px`,
+                            left: '3px',
+                            right: '3px',
+                            backgroundColor: `${timelineDrag.color}30`,
+                            borderColor: timelineDrag.color,
+                          }}
+                          className="absolute z-30 rounded border-2 border-dashed px-1.5 py-0.5 pointer-events-none overflow-hidden shadow-sm"
+                        >
+                          <div className="text-[11px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate">
+                            <span className="font-mono tabular-nums">
+                              {pad2(sh)}:{pad2(sm)}–{pad2(eh)}:{pad2(em)}
+                            </span>{' '}
+                            · {timelineDrag.title}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

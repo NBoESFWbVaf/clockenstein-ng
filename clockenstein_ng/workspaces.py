@@ -13,6 +13,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from .daemon import send_desktop_notification
+from .dialogs import open_task_editor_dialog
 from .ics import export_ics, import_ics
 from .storage import (
     CALENDAR_PALETTE,
@@ -209,6 +210,14 @@ class TasksPage(Gtk.Box):
                 t_lbl.set_xalign(0.0)
                 info.pack_start(t_lbl, False, False, 0)
 
+                notes_txt = str(task.get("notes") or "").strip()
+                if notes_txt:
+                    n_lbl = Gtk.Label(label=notes_txt)
+                    n_lbl.set_xalign(0.0)
+                    n_lbl.set_line_wrap(True)
+                    n_lbl.get_style_context().add_class("dim-label")
+                    info.pack_start(n_lbl, False, False, 0)
+
                 p_txt, p_col = prio_labels.get(task.get("priority", "medium"), ("Mittel", "#D97706"))
                 src = source_map.get(task.get("calendar_id"), {})
                 meta = f"<span foreground='{p_col}'><b>{p_txt}</b></span> · <tt>{task.get('duration_minutes', 30)} Min.</tt>"
@@ -229,6 +238,10 @@ class TasksPage(Gtk.Box):
                     tb_btn.connect("clicked", self._on_timebox, task["id"])
                     row.pack_start(tb_btn, False, False, 0)
 
+                edit_btn = Gtk.Button.new_with_label("Bearbeiten")
+                edit_btn.connect("clicked", self._on_edit, task["id"])
+                row.pack_start(edit_btn, False, False, 0)
+
                 del_btn = Gtk.Button.new_with_label("Löschen")
                 del_btn.connect("clicked", self._on_delete, task["id"])
                 row.pack_end(del_btn, False, False, 0)
@@ -241,6 +254,20 @@ class TasksPage(Gtk.Box):
             if t["id"] == task_id:
                 t["completed"] = btn.get_active()
         self.on_mutate()
+
+    def _on_edit(self, _btn: Gtk.Button, task_id: str) -> None:
+        store = self.get_store()
+        task = next((t for t in store["tasks"] if t["id"] == task_id), None)
+        if not task:
+            return
+        toplevel = self.get_toplevel()
+        parent = toplevel if isinstance(toplevel, Gtk.Window) else None
+
+        def on_save(updated: dict[str, Any]) -> None:
+            task.update(updated)
+            self.on_mutate()
+
+        open_task_editor_dialog(parent, store, task, on_save)
 
     def _on_delete(self, _btn: Gtk.Button, task_id: str) -> None:
         store = self.get_store()

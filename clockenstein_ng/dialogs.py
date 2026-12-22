@@ -911,3 +911,139 @@ def open_settings_dialog(
     dialog.run()
     dialog.destroy()
 
+
+def open_task_editor_dialog(
+    parent: Gtk.Window | None,
+    store: dict[str, Any],
+    task: dict[str, Any],
+    on_save: Callable[[dict[str, Any]], None],
+) -> None:
+    dialog = Gtk.Dialog(
+        title="Aufgabe bearbeiten",
+        transient_for=parent if isinstance(parent, Gtk.Window) else None,
+        flags=Gtk.DialogFlags.MODAL,
+    )
+    dialog.set_default_size(480, 390)
+
+    content = dialog.get_content_area()
+    content.set_border_width(18)
+    content.set_spacing(12)
+
+    grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+
+    def add_row(row_idx: int, label_text: str, widget: Gtk.Widget) -> None:
+        lbl = Gtk.Label(label=label_text)
+        lbl.set_xalign(0.0)
+        grid.attach(lbl, 0, row_idx, 1, 1)
+        widget.set_hexpand(True)
+        grid.attach(widget, 1, row_idx, 1, 1)
+
+    title_entry = Gtk.Entry(text=str(task.get("title", "")))
+    title_entry.set_placeholder_text("Aufgabentitel…")
+    title_entry.set_activates_default(True)
+    add_row(0, "Titel", title_entry)
+
+    prio_combo = Gtk.ComboBoxText()
+    prio_combo.append("high", "Hoch")
+    prio_combo.append("medium", "Mittel")
+    prio_combo.append("low", "Niedrig")
+    prio_combo.set_active_id(str(task.get("priority", "medium")))
+    if prio_combo.get_active_id() is None:
+        prio_combo.set_active_id("medium")
+    add_row(1, "Priorität", prio_combo)
+
+    dur_combo = Gtk.ComboBoxText()
+    current_dur = int(task.get("duration_minutes", 45))
+    dur_options = [15, 30, 45, 60, 90, 120]
+    if current_dur not in dur_options:
+        dur_options.append(current_dur)
+        dur_options.sort()
+    for mins in dur_options:
+        dur_combo.append(str(mins), f"{mins} Min. Zeitblock")
+    dur_combo.set_active_id(str(current_dur))
+    add_row(2, "Dauer", dur_combo)
+
+    due_entry = Gtk.Entry(text=str(task.get("due_date") or ""))
+    due_entry.set_placeholder_text("JJJJ-MM-TT (optional)")
+    add_row(3, "Fällig am", due_entry)
+
+    cal_combo = Gtk.ComboBoxText()
+    sources = store.get("sources", [])
+    writable = [
+        s for s in sources if not s.get("read_only") and s.get("sync_status") != "offline_readonly"
+    ]
+    current_cal_id = str(task.get("calendar_id") or "")
+    added_ids: set[str] = set()
+    for src in writable:
+        cal_combo.append(src["id"], src["name"])
+        added_ids.add(src["id"])
+    if current_cal_id and current_cal_id not in added_ids:
+        current_src = next((s for s in sources if s["id"] == current_cal_id), None)
+        if current_src:
+            cal_combo.append(current_src["id"], current_src["name"])
+            added_ids.add(current_src["id"])
+    if not added_ids and sources:
+        cal_combo.append(sources[0]["id"], sources[0]["name"])
+    if current_cal_id:
+        cal_combo.set_active_id(current_cal_id)
+    if cal_combo.get_active_id() is None:
+        cal_combo.set_active(0)
+    add_row(4, "Kalender", cal_combo)
+
+    completed_cb = Gtk.CheckButton.new_with_label("Aufgabe erledigt")
+    completed_cb.set_active(bool(task.get("completed")))
+    add_row(5, "Status", completed_cb)
+
+    notes_view = Gtk.TextView()
+    notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    notes_buf = notes_view.get_buffer()
+    notes_buf.set_text(str(task.get("notes") or ""))
+    notes_scroll = Gtk.ScrolledWindow()
+    notes_scroll.set_min_content_height(96)
+    notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
+    notes_scroll.set_vexpand(True)
+    notes_scroll.add(notes_view)
+    add_row(6, "Notizen", notes_scroll)
+
+    content.pack_start(grid, True, True, 0)
+
+    action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    cancel_btn = Gtk.Button.new_with_label("Abbrechen")
+    cancel_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.CANCEL))
+    save_btn = Gtk.Button.new_with_label("Speichern")
+    save_btn.get_style_context().add_class("cn-primary-btn")
+    save_btn.set_can_default(True)
+    save_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.OK))
+
+    def _sync_save_sensitivity(*_args: Any) -> None:
+        save_btn.set_sensitive(bool(title_entry.get_text().strip()))
+
+    title_entry.connect("changed", _sync_save_sensitivity)
+    _sync_save_sensitivity()
+
+    action_bar.pack_end(save_btn, False, False, 0)
+    action_bar.pack_end(cancel_btn, False, False, 0)
+    content.pack_end(action_bar, False, False, 0)
+
+    dialog.set_default(save_btn)
+    dialog.show_all()
+
+    if dialog.run() == Gtk.ResponseType.OK:
+        new_title = title_entry.get_text().strip()
+        if new_title:
+            start_it, end_it = notes_buf.get_bounds()
+            new_notes = notes_buf.get_text(start_it, end_it, True).strip()
+            on_save(
+                {
+                    "title": new_title,
+                    "notes": new_notes,
+                    "priority": prio_combo.get_active_id() or "medium",
+                    "duration_minutes": int(dur_combo.get_active_id() or str(current_dur)),
+                    "due_date": due_entry.get_text().strip(),
+                    "calendar_id": cal_combo.get_active_id() or current_cal_id,
+                    "completed": completed_cb.get_active(),
+                }
+            )
+    dialog.destroy()
+
+

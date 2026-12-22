@@ -51,6 +51,7 @@ import {
   startOfDay,
   startOfWeek,
   toDateKey,
+  toLocalDateTimeInput,
 } from './utils/dateUtils';
 import { playNotificationSound } from './utils/soundUtils';
 
@@ -387,6 +388,28 @@ export default function App() {
     setEditingEventId(null);
   };
 
+  const handleMoveEvent = (
+    eventId: string,
+    newStart: Date,
+    newEnd: Date,
+    newAllDay?: boolean
+  ) => {
+    setEvents((prev) =>
+      prev.map((ev) => {
+        if (ev.id !== eventId) return ev;
+        const src = sources.find((s) => s.id === ev.calendarId);
+        if (src?.readOnly || src?.syncStatus === 'offline_readonly') return ev;
+        const allDay = newAllDay !== undefined ? newAllDay : ev.allDay;
+        return {
+          ...ev,
+          allDay,
+          start: allDay ? `${toDateKey(newStart)}T00:00` : toLocalDateTimeInput(newStart),
+          end: allDay ? `${toDateKey(newEnd)}T23:59` : toLocalDateTimeInput(newEnd),
+        };
+      })
+    );
+  };
+
   const handleDuplicateEvent = (ev: CalendarEvent) => {
     const copy: CalendarEvent = {
       ...ev,
@@ -699,6 +722,7 @@ export default function App() {
                 setEditingEventId(id);
               }}
               onCreateAtSlot={(start, end, allDay) => handleOpenNewEvent(start, end, allDay)}
+              onMoveEvent={handleMoveEvent}
             />
           )}
 
@@ -710,6 +734,9 @@ export default function App() {
               workdayStartHour={settings.workdayStartHour}
               workdayEndHour={settings.workdayEndHour}
               onAddTask={(task) => setTasks((prev) => [task, ...prev])}
+              onUpdateTask={(updated) =>
+                setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
+              }
               onToggleTask={(taskId) =>
                 setTasks((prev) =>
                   prev.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t))

@@ -23,12 +23,14 @@ from .storage import (
     format_german_date,
     get_day_instances,
     get_month_grid_days,
+    parse_dt,
     start_of_week,
 )
 from .theme import hex_to_rgba_tuple
 
 HOUR_HEIGHT = 40
 TIME_AXIS_WIDTH = 64
+DND_EVENT_TARGETS = [Gtk.TargetEntry.new("text/plain", Gtk.TargetFlags.SAME_APP, 0)]
 
 
 def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
@@ -42,7 +44,7 @@ def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> 
 
 
 class TimelineCanvas(Gtk.DrawingArea):
-    """24-Stunden-Zeitraster (Woche & Tag) mit exakter Cairo-Darstellung und Klick-Erkennung."""
+    """24-Stunden-Zeitraster (Woche & Tag) mit Cairo-Darstellung, Klick-Erkennung & Drag&Drop."""
 
     def __init__(
         self,
@@ -50,6 +52,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         days: list[date],
         on_click_event: Callable[[str], None],
         on_create_slot: Callable[[datetime, datetime], None],
+        on_move_event: Callable[[str, datetime, datetime, bool], None] | None = None,
         start_hour: int = 0,
         end_hour: int = 24,
         fill_height: bool = False,
@@ -60,16 +63,24 @@ class TimelineCanvas(Gtk.DrawingArea):
         self.days = days
         self.on_click_event = on_click_event
         self.on_create_slot = on_create_slot
+        self.on_move_event = on_move_event
         self.start_hour = max(0, min(23, start_hour))
         self.end_hour = max(self.start_hour + 1, min(24, end_hour))
         self.fill_height = fill_height
         self.show_description = show_description
-        self.hit_boxes: list[tuple[float, float, float, float, str]] = []
+        self.hit_boxes: list[dict[str, Any]] = []
+        self._drag: dict[str, Any] | None = None
 
         self.set_size_request(360, (self.end_hour - self.start_hour) * HOUR_HEIGHT)
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
         self.connect("draw", self.on_draw)
         self.connect("button-press-event", self.on_button_press)
+        self.connect("motion-notify-event", self.on_motion_notify)
+        self.connect("button-release-event", self.on_button_release)
 
     def _effective_hour_height(self) -> float:
         num_hours = max(1, self.end_hour - self.start_hour)
@@ -226,6 +237,11 @@ class TimelineCanvas(Gtk.DrawingArea):
 
                 src = source_map.get(ev["calendar_id"], {})
                 r, g, b = hex_to_rgba_tuple(src.get("color", "#1E8E5A"))
+                locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
+                is_being_dragged = bool(
+                    self._drag and self._drag.get("dragging") and self._drag.get("ev_id") == ev["id"]
+                )
+                fade = 0.35 if is_being_dragged else 1.0
 
                 _rounded_rect(
                     cr,
@@ -235,17 +251,33 @@ class TimelineCanvas(Gtk.DrawingArea):
                     max(1.0, math.floor(box_h)),
                     4.0,
                 )
-                cr.set_source_rgba(r, g, b, 0.22 if is_dark else 0.14)
+                cr.set_source_rgba(r, g, b, (0.22 if is_dark else 0.14) * fade)
                 cr.fill_preserve()
 
                 if has_conflict:
-                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.9)
+                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.9 * fade)
                 else:
-                    cr.set_source_rgba(r, g, b, 0.65)
+                    cr.set_source_rgba(r, g, b, 0.65 * fade)
                 cr.set_line_width(1.0)
                 cr.stroke()
 
-                self.hit_boxes.append((box_x, top_y, box_w, box_h, ev["id"]))
+                self.hit_boxes.append(
+                    {
+                        "x": box_x,
+                        "y": top_y,
+                        "w": box_w,
+                        "h": box_h,
+                        "ev_id": ev["id"],
+                        "day_idx": day_idx,
+                        "start_dt": s_dt,
+                        "end_dt": e_dt,
+                        "start_min": start_min,
+                        "duration_min": max(15, int(round((e_dt - s_dt).total_seconds() / 60.0))),
+                        "locked": locked,
+                        "color": (r, g, b),
+                        "title": ev.get("title", "Termin"),
+                    }
+                )
 
                 # Clip Text sauber in den Terminblock
                 cr.save()
@@ -315,16 +347,87 @@ class TimelineCanvas(Gtk.DrawingArea):
                 cr.line_to(col_x + col_w, now_y_px)
                 cr.stroke()
 
+        # Live-Vorschau beim Drag&Drop eines Terminblocks
+        if self._drag and self._drag.get("dragging") and self.days:
+            d = self._drag
+            t_day_idx = max(0, min(len(self.days) - 1, int(d["target_day_idx"])))
+            t_start_min = int(d["target_start_min"])
+            dur_min = int(d["duration_min"])
+            t_end_min = min(24 * 60, t_start_min + dur_min)
+            draw_start = max(vis_start_min, t_start_min)
+            draw_end = min(vis_end_min, max(draw_start + 15, t_end_min))
+            gx = TIME_AXIS_WIDTH + t_day_idx * col_w + 3.0
+            gw = max(24.0, col_w - 6.0)
+            gy = ((draw_start - vis_start_min) / 60.0) * hour_h + 1.0
+            gh = max(22.0, ((draw_end - draw_start) / 60.0) * hour_h - 2.0)
+            gr, gg, gb = d["color"]
+
+            cr.save()
+            _rounded_rect(
+                cr,
+                math.floor(gx) + 0.5,
+                math.floor(gy) + 0.5,
+                max(1.0, math.floor(gw)),
+                max(1.0, math.floor(gh)),
+                4.0,
+            )
+            cr.set_source_rgba(gr, gg, gb, 0.32 if is_dark else 0.24)
+            cr.fill_preserve()
+            cr.set_source_rgba(gr, gg, gb, 0.95)
+            cr.set_dash([4.0, 3.0])
+            cr.set_line_width(1.5)
+            cr.stroke()
+            cr.set_dash([])
+
+            cr.rectangle(gx + 4.0, gy + 1.0, max(1.0, gw - 8.0), max(1.0, gh - 2.0))
+            cr.clip()
+            sh, sm = divmod(t_start_min, 60)
+            eh, em = divmod(min(23 * 60 + 59, t_start_min + dur_min), 60)
+            g_layout = PangoCairo.create_layout(cr)
+            g_layout.set_font_description(title_font)
+            g_layout.set_ellipsize(Pango.EllipsizeMode.END)
+            g_layout.set_width(int(max(10.0, gw - 12.0) * Pango.SCALE))
+            g_layout.set_text(f"{sh:02d}:{sm:02d}–{eh:02d}:{em:02d} · {d['title']}", -1)
+            cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.98)
+            cr.move_to(gx + 6.0, gy + 3.0)
+            PangoCairo.show_layout(cr, g_layout)
+            cr.restore()
+
         return False
+
+    def _set_cursor(self, cursor_name: str | None) -> None:
+        gdk_win = self.get_window()
+        if gdk_win is None:
+            return
+        if cursor_name:
+            cursor = Gdk.Cursor.new_from_name(gdk_win.get_display(), cursor_name)
+            gdk_win.set_cursor(cursor)
+        else:
+            gdk_win.set_cursor(None)
 
     def on_button_press(self, widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
         if event.button != 1:
             return False
 
-        # Zuerst pruefen, ob ein bestehender Terminblock angeklickt wurde
-        for bx, by, bw, bh, ev_id in reversed(self.hit_boxes):
+        # Zuerst pruefen, ob ein bestehender Terminblock gedrueckt wurde (Klick oder Drag&Drop)
+        for box in reversed(self.hit_boxes):
+            bx, by, bw, bh = box["x"], box["y"], box["w"], box["h"]
             if bx <= event.x <= bx + bw and by <= event.y <= by + bh:
-                self.on_click_event(ev_id)
+                self._drag = {
+                    "ev_id": box["ev_id"],
+                    "orig_start": box["start_dt"],
+                    "orig_end": box["end_dt"],
+                    "duration_min": box["duration_min"],
+                    "locked": box["locked"],
+                    "color": box["color"],
+                    "title": box["title"],
+                    "press_x": event.x,
+                    "press_y": event.y,
+                    "offset_y": max(0.0, min(bh, event.y - by)),
+                    "dragging": False,
+                    "target_day_idx": box["day_idx"],
+                    "target_start_min": box["start_min"],
+                }
                 return True
 
         # Sonst leeren Zeitslot geklickt -> neuen Termin an dieser Uhrzeit anlegen
@@ -346,9 +449,64 @@ class TimelineCanvas(Gtk.DrawingArea):
 
         return False
 
+    def on_motion_notify(self, widget: Gtk.Widget, event: Gdk.EventMotion) -> bool:
+        if not self._drag or self._drag.get("locked") or not self.on_move_event or not self.days:
+            return False
+
+        d = self._drag
+        if not d["dragging"]:
+            if math.hypot(event.x - d["press_x"], event.y - d["press_y"]) < 6.0:
+                return False
+            d["dragging"] = True
+            self._set_cursor("grabbing")
+
+        alloc = widget.get_allocation()
+        col_w = max(40.0, (alloc.width - TIME_AXIS_WIDTH) / len(self.days))
+        day_idx = int((event.x - TIME_AXIS_WIDTH) // col_w)
+        day_idx = max(0, min(len(self.days) - 1, day_idx))
+
+        hour_h = self._effective_hour_height()
+        vis_start_min = self.start_hour * 60
+        vis_end_min = self.end_hour * 60
+        raw_y = event.y - d["offset_y"]
+        raw_min = vis_start_min + (raw_y / hour_h) * 60.0
+        snapped = int(round(raw_min / 15.0) * 15)
+        max_start = max(vis_start_min, vis_end_min - 15)
+        snapped = max(vis_start_min, min(max_start, snapped))
+
+        if d["target_day_idx"] != day_idx or d["target_start_min"] != snapped:
+            d["target_day_idx"] = day_idx
+            d["target_start_min"] = snapped
+            self.queue_draw()
+        return True
+
+    def on_button_release(self, _widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
+        if event.button != 1 or not self._drag:
+            return False
+
+        d = self._drag
+        self._drag = None
+        self._set_cursor(None)
+        self.queue_draw()
+
+        if d["dragging"] and self.on_move_event and self.days:
+            target_day = self.days[max(0, min(len(self.days) - 1, int(d["target_day_idx"])))]
+            sh, sm = divmod(int(d["target_start_min"]), 60)
+            new_start = datetime(target_day.year, target_day.month, target_day.day, sh, sm)
+            new_end = new_start + timedelta(minutes=int(d["duration_min"]))
+            day_limit = datetime(target_day.year, target_day.month, target_day.day, 23, 59)
+            if d["orig_start"].date() == d["orig_end"].date() and new_end > day_limit:
+                new_end = day_limit
+            if new_start != d["orig_start"] or new_end != d["orig_end"]:
+                self.on_move_event(d["ev_id"], new_start, new_end, False)
+            return True
+
+        self.on_click_event(d["ev_id"])
+        return True
+
 
 class CalendarViewsWidget(Gtk.Box):
-    """Container fuer alle 4 Kalenderansichten: Monat, Woche, Tag (+ Freie Slots) und Agenda."""
+    """Container fuer alle 5 Kalenderansichten: Jahr, Monat, Woche, Tag (+ Freie Slots) und Agenda."""
 
     def __init__(
         self,
@@ -357,6 +515,7 @@ class CalendarViewsWidget(Gtk.Box):
         on_change_view: Callable[[str], None],
         on_click_event: Callable[[str], None],
         on_create_slot: Callable[[datetime, datetime], None],
+        on_move_event: Callable[[str, datetime, datetime, bool], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.store = store
@@ -371,9 +530,86 @@ class CalendarViewsWidget(Gtk.Box):
         self.on_change_view = on_change_view
         self.on_click_event = on_click_event
         self.on_create_slot = on_create_slot
+        self.on_move_event = on_move_event
 
         self.content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.pack_start(self.content_box, True, True, 0)
+
+    def _is_event_locked(self, ev: dict[str, Any]) -> bool:
+        for src in self.store.get("sources", []):
+            if src.get("id") == ev.get("calendar_id"):
+                return bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
+        return False
+
+    def _attach_event_drag_source(self, widget: Gtk.Widget, ev: dict[str, Any]) -> None:
+        if not self.on_move_event or self._is_event_locked(ev):
+            return
+        widget.drag_source_set(
+            Gdk.ModifierType.BUTTON1_MASK,
+            DND_EVENT_TARGETS,
+            Gdk.DragAction.MOVE,
+        )
+        widget.connect(
+            "drag-data-get",
+            lambda _w, _ctx, sel, _info, _time, eid=ev["id"]: sel.set_text(eid, -1),
+        )
+
+    def _attach_day_drop_target(
+        self,
+        widget: Gtk.Widget,
+        target_day: date,
+        force_all_day: bool = False,
+    ) -> None:
+        if not self.on_move_event:
+            return
+        widget.drag_dest_set(Gtk.DestDefaults.ALL, DND_EVENT_TARGETS, Gdk.DragAction.MOVE)
+
+        def on_motion(w: Gtk.Widget, _ctx: Any, _x: int, _y: int, _time: int) -> bool:
+            w.get_style_context().add_class("cn-drop-target")
+            return True
+
+        def on_leave(w: Gtk.Widget, _ctx: Any, _time: int) -> None:
+            w.get_style_context().remove_class("cn-drop-target")
+
+        def on_received(
+            w: Gtk.Widget,
+            _ctx: Any,
+            _x: int,
+            _y: int,
+            sel: Gtk.SelectionData,
+            _info: int,
+            _time: int,
+        ) -> None:
+            w.get_style_context().remove_class("cn-drop-target")
+            ev_id = (sel.get_text() or "").strip()
+            if not ev_id or not self.on_move_event:
+                return
+            ev = next((e for e in self.store.get("events", []) if e.get("id") == ev_id), None)
+            if not ev or self._is_event_locked(ev):
+                return
+            orig_start = parse_dt(ev["start"])
+            orig_end = parse_dt(ev["end"])
+            all_day = True if force_all_day else bool(ev.get("all_day"))
+            if all_day:
+                span_days = max(0, (orig_end.date() - orig_start.date()).days)
+                new_start = datetime(target_day.year, target_day.month, target_day.day, 0, 0)
+                end_day = target_day + timedelta(days=span_days)
+                new_end = datetime(end_day.year, end_day.month, end_day.day, 23, 59)
+            else:
+                duration = max(timedelta(minutes=15), orig_end - orig_start)
+                new_start = datetime(
+                    target_day.year,
+                    target_day.month,
+                    target_day.day,
+                    orig_start.hour,
+                    orig_start.minute,
+                )
+                new_end = new_start + duration
+            self.on_move_event(ev_id, new_start, new_end, all_day)
+
+        widget.connect("drag-motion", on_motion)
+        widget.connect("drag-leave", on_leave)
+        widget.connect("drag-data-received", on_received)
 
     def render(self, store: dict[str, Any], view_mode: str, selected_date: date) -> None:
         self.store = store
@@ -682,6 +918,7 @@ class CalendarViewsWidget(Gtk.Box):
                     ctx.add_class("cn-month-cell-muted")
                 elif day == today:
                     ctx.add_class("cn-month-cell-today")
+                self._attach_day_drop_target(cell, day, force_all_day=False)
 
                 top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
                 day_btn = Gtk.Button.new_with_label(str(day.day))
@@ -724,6 +961,7 @@ class CalendarViewsWidget(Gtk.Box):
                     lbl.set_width_chars(1)
                     chip.add(lbl)
                     chip.connect("clicked", lambda _b, eid=ev["id"]: self.on_click_event(eid))
+                    self._attach_event_drag_source(chip, ev)
                     cell.pack_start(chip, False, False, 0)
 
                 if len(day_events) > 3:
@@ -804,6 +1042,7 @@ class CalendarViewsWidget(Gtk.Box):
         ad_cols.set_border_width(4)
         for day in days:
             col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self._attach_day_drop_target(col_box, day, force_all_day=True)
             all_days = [
                 ev
                 for _s, _e, ev in get_day_instances(self.store, day, only_visible=True)
@@ -829,6 +1068,7 @@ class CalendarViewsWidget(Gtk.Box):
                 l.set_ellipsize(Pango.EllipsizeMode.END)
                 b.add(l)
                 b.connect("clicked", lambda _btn, eid=ev["id"]: self.on_click_event(eid))
+                self._attach_event_drag_source(b, ev)
                 col_box.pack_start(b, False, False, 0)
             ad_cols.pack_start(col_box, True, True, 0)
         allday_row.pack_start(ad_cols, True, True, 0)
@@ -887,6 +1127,7 @@ class CalendarViewsWidget(Gtk.Box):
             days=days,
             on_click_event=self.on_click_event,
             on_create_slot=self.on_create_slot,
+            on_move_event=self.on_move_event,
             start_hour=work_start if collapsed else 0,
             end_hour=work_end if collapsed else 24,
             fill_height=collapsed,

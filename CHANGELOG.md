@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-22
+
+### Hinzugefügt
+- **Drag & Drop für Termine:** Termine lassen sich in der Tages-, Wochen- (Zeitraster und Ganztägig-Leiste) sowie Monatsansicht direkt per Drag & Drop zeitlich oder auf einen anderen Tag verschieben — mit 15-Minuten-Einrastung, Live-Vorschau und Schutz für schreibgeschützte bzw. Offline-Kalender (GTK3 & Web-Vorschau).
+- **Bestehende Aufgaben bearbeiten:** Alle Felder bestehender Aufgaben (Titel, Priorität, Zeitblock-Dauer, Fälligkeitsdatum, Kalender, Notizen sowie Erledigt-Status im GTK3-Dialog) lassen sich jederzeit bearbeiten — in der nativen GTK3-App über die Schaltfläche „Bearbeiten“ und in der Web-Vorschau per Inline-Editor.
+
 ## [1.6.2] - 2026-12-22
 
 ### Hinzugefügt

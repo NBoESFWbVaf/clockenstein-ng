@@ -1,3 +1,16 @@
+clockenstein-ng (1.7.0-1) unstable; urgency=medium
+
+  * Drag & Drop fuer Termine: Termine lassen sich in der Tages-, Wochen-
+    (Zeitraster & Ganztaegig-Leiste) und Monatsansicht direkt per Drag & Drop
+    auf andere Zeiten oder Tage verschieben (inkl. 15-Minuten-Raster,
+    Live-Vorschau und Schreibschutz-Pruefung fuer schreibgeschuetzte Kalender).
+  * Bestehende Aufgaben bearbeiten: Aufgaben koennen nachtraeglich vollstaendig
+    bearbeitet werden (Titel, Prioritaet, Zeitblock-Dauer, Faelligkeitsdatum,
+    Kalender, Status und Notizen) — in der nativen GTK3-Anwendung per Dialog
+    und in der Web-Vorschau direkt inline.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Tue, 22 Dec 2026 03:25:00 +0100
+
 clockenstein-ng (1.6.2-1) unstable; urgency=medium
 
   * Terminbeschreibungen pro Ansicht konfigurierbar: Drei separate
