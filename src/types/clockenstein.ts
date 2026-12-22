@@ -126,6 +126,7 @@ export interface AppSettings {
   soundEnabled: boolean;
   workdayStartHour: number;
   workdayEndHour: number;
+  collapseOffHours: boolean;
   sidebarCalendarCount: 1 | 3;
   sidebarWidth: number;
   modules: ModuleSettings;

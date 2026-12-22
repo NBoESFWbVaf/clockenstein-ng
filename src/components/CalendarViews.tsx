@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Bell,
   Calendar as CalendarIcon,
+  ChevronDown,
+  ChevronRight,
   Clock,
   MapPin,
   Plus,
@@ -48,6 +50,7 @@ interface CalendarViewsProps {
   showWeekNumbers: boolean;
   workdayStartHour: number;
   workdayEndHour: number;
+  collapseOffHours: boolean;
   onSelectDate: (date: Date) => void;
   onChangeView: (mode: CalendarViewMode) => void;
   onClickEvent: (eventId: string) => void;
@@ -64,6 +67,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   showWeekNumbers,
   workdayStartHour,
   workdayEndHour,
+  collapseOffHours,
   onSelectDate,
   onChangeView,
   onClickEvent,
@@ -73,8 +77,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [freeSlotDuration, setFreeSlotDuration] = useState(60);
   const [now, setNow] = useState(() => new Date());
   const [yearCols, setYearCols] = useState<number>(4);
+  const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const yearContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setOffHoursCollapsed(collapseOffHours);
+  }, [collapseOffHours]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 60000);
@@ -83,9 +92,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
   useEffect(() => {
     if ((viewMode === 'week' || viewMode === 'day') && scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
+      scrollContainerRef.current.scrollTop = offHoursCollapsed
+        ? 0
+        : Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
     }
-  }, [viewMode, workdayStartHour]);
+  }, [viewMode, workdayStartHour, offHoursCollapsed]);
 
   useEffect(() => {
     if (viewMode !== 'year') return;
@@ -541,7 +552,17 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
   /* ==================== WEEK & DAY TIMELINE VIEW ==================== */
   if (viewMode === 'week' || viewMode === 'day') {
-    const hours = Array.from({ length: 24 }, (_, i) => i);
+    const safeStart = Math.max(0, Math.min(22, workdayStartHour));
+    const safeEnd = Math.max(safeStart + 1, Math.min(24, workdayEndHour));
+    const visibleStartHour = offHoursCollapsed ? safeStart : 0;
+    const visibleEndHour = offHoursCollapsed ? safeEnd : 24;
+    const visibleStartMin = visibleStartHour * 60;
+    const visibleEndMin = visibleEndHour * 60;
+    const hours = Array.from(
+      { length: visibleEndHour - visibleStartHour },
+      (_, i) => visibleStartHour + i
+    );
+    const gridHeightPx = hours.length * HOUR_HEIGHT;
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
 
     const dayAllDayEvents = (day: Date) =>
@@ -551,6 +572,32 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
     const dayTimedEvents = (day: Date) =>
       instances.filter((inst) => !inst.allDay && isSameDay(inst.start, day));
+
+    const earlyHiddenCount = offHoursCollapsed
+      ? gridDays.reduce((acc, day) => {
+          return (
+            acc +
+            dayTimedEvents(day).filter((inst) => {
+              const eMin = isSameDay(inst.start, inst.end)
+                ? inst.end.getHours() * 60 + inst.end.getMinutes()
+                : 24 * 60;
+              return eMin <= safeStart * 60;
+            }).length
+          );
+        }, 0)
+      : 0;
+
+    const lateHiddenCount = offHoursCollapsed
+      ? gridDays.reduce((acc, day) => {
+          return (
+            acc +
+            dayTimedEvents(day).filter((inst) => {
+              const sMin = inst.start.getHours() * 60 + inst.start.getMinutes();
+              return sMin >= safeEnd * 60;
+            }).length
+          );
+        }, 0)
+      : 0;
 
     const computePositionedEvents = (dayEvents: ExpandedEventInstance[]) => {
       const sorted = [...dayEvents].sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -602,7 +649,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           }}
         >
           <div className="py-3 px-2 text-center text-[11px] font-mono text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 flex items-center justify-center">
-            KW {getIsoWeekNumber(gridDays[0])}
+            KW {pad2(getIsoWeekNumber(gridDays[0]))}
           </div>
           {gridDays.map((day) => {
             const isToday = isSameDay(day, now);
@@ -681,33 +728,67 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           })}
         </div>
 
+        {/* Optional strip to re-collapse off-hours when expanded */}
+        {!offHoursCollapsed && collapseOffHours && (
+          <button
+            type="button"
+            onClick={() => setOffHoursCollapsed(true)}
+            className="w-full px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111821] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer shrink-0"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span>
+              Randzeiten (00:00–{pad2(safeStart)}:00 &amp; {pad2(safeEnd)}:00–24:00) wieder einklappen
+            </span>
+          </button>
+        )}
+
         {/* Scrollable hourly grid */}
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto relative"
           style={{ scrollbarGutter: 'stable' }}
         >
+          {/* Top collapsed bar (00:00 - workdayStartHour) */}
+          {offHoursCollapsed && safeStart > 0 && (
+            <button
+              type="button"
+              onClick={() => setOffHoursCollapsed(false)}
+              className="w-full h-7 px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tabular-nums">
+                00:00–{pad2(safeStart)}:00
+              </span>
+              <span>eingeklappt</span>
+              {earlyHiddenCount > 0 && (
+                <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                  {earlyHiddenCount} {earlyHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
+                </span>
+              )}
+            </button>
+          )}
+
           <div
             className="grid relative"
             style={{
               gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
-              height: `${24 * HOUR_HEIGHT}px`,
+              height: `${gridHeightPx}px`,
             }}
           >
-            {/* Hour labels column — positioned at exact pixel coordinates (no cumulative margin drift) */}
+            {/* Hour labels column — positioned at exact pixel coordinates */}
             <div
               className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none"
-              style={{ height: `${24 * HOUR_HEIGHT}px` }}
+              style={{ height: `${gridHeightPx}px` }}
             >
-              {hours.map((h) => (
+              {hours.map((h, idx) => (
                 <div
                   key={h}
-                  style={{ top: `${h * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
+                  style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
                   className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent"
                 >
                   <span
                     className={`inline-block leading-none ${
-                      h === 0 ? 'translate-y-1' : '-translate-y-1.5'
+                      idx === 0 ? 'translate-y-1' : '-translate-y-1.5'
                     }`}
                   >
                     {pad2(h)}:00
@@ -723,12 +804,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               return (
                 <div
                   key={`col_${toDateKey(day)}`}
-                  style={{ height: `${24 * HOUR_HEIGHT}px` }}
+                  style={{ height: `${gridHeightPx}px` }}
                   className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0"
                 >
                   {/* Hour slots */}
                   {hours.map((h) => {
-                    const isWorkHour = h >= workdayStartHour && h < workdayEndHour;
+                    const isWorkHour = h >= safeStart && h < safeEnd;
                     return (
                       <div
                         key={h}
@@ -746,16 +827,20 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   })}
 
                   {/* Current time indicator line (1px) */}
-                  {isToday && (
-                    <div
-                      aria-hidden="true"
-                      style={{ top: `${(currentMinutesOfDay / 60) * HOUR_HEIGHT}px` }}
-                      className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
-                      <div className="h-[1px] bg-rose-600 w-full" />
-                    </div>
-                  )}
+                  {isToday &&
+                    currentMinutesOfDay >= visibleStartMin &&
+                    currentMinutesOfDay <= visibleEndMin && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          top: `${((currentMinutesOfDay - visibleStartMin) / 60) * HOUR_HEIGHT}px`,
+                        }}
+                        className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
+                      >
+                        <span className="w-2 h-2 rounded-full bg-rose-600 -ml-1 shrink-0" />
+                        <div className="h-[1px] bg-rose-600 w-full" />
+                      </div>
+                    )}
 
                   {/* Timed event blocks */}
                   {timed.map(({ inst, col, totalCols, hasConflict }) => {
@@ -764,8 +849,16 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       ? inst.end.getHours() * 60 + inst.end.getMinutes()
                       : 24 * 60;
                     const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
-                    const topPx = (startMin / 60) * HOUR_HEIGHT;
-                    const heightPx = Math.max(20, ((endMin - startMin) / 60) * HOUR_HEIGHT - 2);
+                    if (endMin <= visibleStartMin || startMin >= visibleEndMin) {
+                      return null;
+                    }
+                    const drawStart = Math.max(visibleStartMin, startMin);
+                    const drawEnd = Math.min(visibleEndMin, endMin);
+                    const topPx = ((drawStart - visibleStartMin) / 60) * HOUR_HEIGHT;
+                    const heightPx = Math.max(
+                      20,
+                      ((drawEnd - drawStart) / 60) * HOUR_HEIGHT - 2
+                    );
                     const widthPct = 100 / totalCols;
                     const leftPct = col * widthPct;
                     const color = getColor(inst.calendarId);
@@ -815,6 +908,26 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               );
             })}
           </div>
+
+          {/* Bottom collapsed bar (workdayEndHour - 24:00) */}
+          {offHoursCollapsed && safeEnd < 24 && (
+            <button
+              type="button"
+              onClick={() => setOffHoursCollapsed(false)}
+              className="w-full h-7 px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tabular-nums">
+                {pad2(safeEnd)}:00–24:00
+              </span>
+              <span>eingeklappt</span>
+              {lateHiddenCount > 0 && (
+                <span className="ml-auto font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                  {lateHiddenCount} {lateHiddenCount === 1 ? 'Termin' : 'Termine'} ausbl.
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
     );

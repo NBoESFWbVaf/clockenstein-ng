@@ -530,6 +530,12 @@ def open_settings_dialog(
     work_row.pack_start(Gtk.Label(label="Uhr"), False, False, 0)
     theme_page.pack_start(work_row, False, False, 0)
 
+    collapse_off_check = Gtk.CheckButton.new_with_label(
+        "Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht einklappen"
+    )
+    collapse_off_check.set_active(bool(get_store()["settings"].get("collapse_off_hours", False)))
+    theme_page.pack_start(collapse_off_check, False, False, 0)
+
     def on_theme_combo_changed(_combo: Gtk.ComboBoxText) -> None:
         if updating["flag"]:
             return
@@ -568,6 +574,12 @@ def open_settings_dialog(
         settings["workday_end_hour"] = int(we_spin.get_value())
         on_settings_changed()
 
+    def on_collapse_off_toggled(cb: Gtk.CheckButton) -> None:
+        if updating["flag"]:
+            return
+        get_store()["settings"]["collapse_off_hours"] = cb.get_active()
+        on_settings_changed()
+
     theme_combo.connect("changed", on_theme_combo_changed)
     gtk3_prio_check.connect("toggled", on_gtk3_prio_toggled)
     cal_count_combo.connect("changed", on_cal_count_changed)
@@ -575,6 +587,7 @@ def open_settings_dialog(
     width_reset_btn.connect("clicked", on_sidebar_width_reset)
     ws_spin.connect("value-changed", on_workhours_changed)
     we_spin.connect("value-changed", on_workhours_changed)
+    collapse_off_check.connect("toggled", on_collapse_off_toggled)
 
     notebook.append_page(theme_page, Gtk.Label(label="Theme & Darstellung"))
 
@@ -662,6 +675,7 @@ def open_settings_dialog(
             width_val_lbl.set_text(f"{sb_w} px")
             ws_spin.set_value(int(store["settings"].get("workday_start_hour", 8)))
             we_spin.set_value(int(store["settings"].get("workday_end_hour", 18)))
+            collapse_off_check.set_active(bool(store["settings"].get("collapse_off_hours", False)))
 
             for child in sources_list.get_children():
                 sources_list.remove(child)

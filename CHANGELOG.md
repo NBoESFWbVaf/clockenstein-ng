@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Hinzugefügt & Geändert
+- **„Neuer Termin“ in der oberen Werkzeugleiste:** Der Titel `clockenstein-ng` in der Toolbar wurde entfernt; stattdessen sitzt die Schaltfläche `+ Neuer Termin` nun direkt links in der oberen Leiste (und nicht mehr in der Seitenleiste).
+- **Einklappbare Randzeiten (Einstellungen & Zeitraster):** Unter `Einstellungen → Theme & Darstellung` lässt sich festlegen, dass Zeiten außerhalb der Kernarbeitszeiten in der Tages- und Wochenansicht eingeklappt werden. Im Zeitraster zeigen kompakte Leisten oben und unten eventuelle Randzeit-Termine an und lassen sich per Klick jederzeit auf- und wieder einklappen.
+- **Einheitliche Mini-Kalender in der linken Spalte:** Der zusätzliche Rahmen und abweichende Eckenradius beim aktuellen Monat wurden entfernt, sodass alle Monatskalender in der Seitenleiste identisch gerahmt und abgerundet sind.
+
 ## [1.5.2] - 2026-12-21
 
 ### Behoben & Verbessert

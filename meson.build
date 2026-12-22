@@ -1,5 +1,5 @@
 project('clockenstein-ng',
-  version: '1.5.2',
+  version: '1.6.0',
   meson_version: '>= 0.59.0',
 )
 

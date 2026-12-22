@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
+  Plus,
   Settings,
   Zap,
 } from 'lucide-react';
@@ -504,8 +505,8 @@ export default function App() {
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
       {/* Top Bar: Clean 3-zone header */}
       <header className="h-14 shrink-0 px-4 lg:px-6 bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-        {/* Zone 1: Brand */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 1: Neuer Termin */}
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             aria-label="Seitenleiste öffnen"
@@ -514,9 +515,14 @@ export default function App() {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-            clockenstein-ng
-          </span>
+          <button
+            type="button"
+            onClick={() => handleOpenNewEvent()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Neuer Termin</span>
+          </button>
         </div>
 
         {/* Zone 2: Contextual Navigation */}
@@ -662,7 +668,6 @@ export default function App() {
           selectedDate={selectedDate}
           onSelectDate={setSelectedDate}
           modules={settings.modules}
-          onNewEvent={() => handleOpenNewEvent()}
           openTasksCount={openTasksCount}
           activeAlarmsCount={activeAlarmsCount}
           eventDateKeys={eventDateKeys}
@@ -683,6 +688,7 @@ export default function App() {
               showWeekNumbers={settings.showWeekNumbers}
               workdayStartHour={settings.workdayStartHour}
               workdayEndHour={settings.workdayEndHour}
+              collapseOffHours={settings.collapseOffHours}
               onSelectDate={setSelectedDate}
               onChangeView={setViewMode}
               onClickEvent={(id) => {

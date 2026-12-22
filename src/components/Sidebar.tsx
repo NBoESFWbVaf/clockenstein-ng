@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Download,
   Globe,
-  Plus,
 } from 'lucide-react';
 import { ModuleSettings, WorkspaceSection } from '../types/clockenstein';
 import { APP_VERSION } from '../version';
@@ -26,7 +25,6 @@ interface SidebarProps {
   selectedDate: Date;
   onSelectDate: (date: Date) => void;
   modules: ModuleSettings;
-  onNewEvent: () => void;
   openTasksCount: number;
   activeAlarmsCount: number;
   eventDateKeys: Set<string>;
@@ -43,7 +41,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   selectedDate,
   onSelectDate,
   modules,
-  onNewEvent,
   openTasksCount,
   activeAlarmsCount,
   eventDateKeys,
@@ -128,21 +125,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       style={{ width: `${clampedWidth}px` }}
       className="flex flex-col h-full shrink-0 bg-white dark:bg-[#111821] border-r border-slate-200 dark:border-slate-800 select-none"
     >
-      {/* Primary Create Action */}
-      <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-        <button
-          type="button"
-          onClick={() => {
-            onNewEvent();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>Neuer Termin</span>
-        </button>
-      </div>
-
       {/* Main Navigation (dynamisch nach aktiven Modulen) */}
       <nav aria-label="Arbeitsbereiche" className="p-3 space-y-0.5 border-b border-slate-200 dark:border-slate-800">
         {navItems.map((item) => {
@@ -235,11 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <div
                 key={`${year}-${month}`}
-                className={`rounded-lg border p-2 ${
-                  isCenter
-                    ? 'border-emerald-600/45 dark:border-emerald-500/40 bg-emerald-50/20 dark:bg-emerald-950/15'
-                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]/60'
-                }`}
+                className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]/60 p-2"
               >
                 <div className="flex items-center justify-between mb-1.5 px-0.5">
                   <span

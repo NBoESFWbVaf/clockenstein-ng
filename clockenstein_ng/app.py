@@ -93,15 +93,13 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         bar.get_style_context().add_class("cn-topbar")
 
-        # Zone 1: Marke
+        # Zone 1: Primaere Schaltflaeche "+ Neuer Termin" (statt App-Titel)
         self.brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
-        brand_lbl = Gtk.Label(label=__app_name__)
-        brand_lbl.get_style_context().add_class("cn-brand")
-        brand_lbl.set_xalign(0.0)
-        brand_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        self.brand_box.pack_start(icon, False, False, 0)
-        self.brand_box.pack_start(brand_lbl, False, False, 0)
+        new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
+        new_ev_btn.get_style_context().add_class("cn-primary-btn")
+        new_ev_btn.set_tooltip_text("Neuen Termin erstellen")
+        new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
+        self.brand_box.pack_start(new_ev_btn, False, False, 0)
         bar.pack_start(self.brand_box, False, False, 0)
 
         # Zone 2a: Kalender-Navigation + Ansichten (nur in section == 'calendar')
@@ -198,19 +196,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         sidebar.get_style_context().add_class("cn-sidebar")
         self.sidebar = sidebar
 
-        # Primaere Schaltflaeche "+ Neuer Termin"
-        cta_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        cta_wrap.set_border_width(12)
-        new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
-        new_ev_btn.get_style_context().add_class("cn-primary-btn")
-        new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
-        cta_wrap.pack_start(new_ev_btn, False, False, 0)
-        sidebar.pack_start(cta_wrap, False, False, 0)
-
         # Scrollbarer Mittelteil der Sidebar
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        scroll_inner.set_margin_top(8)
 
         # Vertikale Navigation
         self.nav_list = Gtk.ListBox()
@@ -287,8 +277,6 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
                 | Gtk.CalendarDisplayOptions.NO_MONTH_CHANGE
             )
-            if offset == 0:
-                cal.get_style_context().add_class("cn-mini-cal-current")
             cal.connect("day-selected", self._on_mini_calendar_day_selected)
             self.mini_calendars.append((offset, cal))
             cal_wrap.pack_start(cal, False, False, 0)

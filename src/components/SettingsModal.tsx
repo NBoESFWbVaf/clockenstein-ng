@@ -529,6 +529,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="flex items-center gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
+                      checked={settings.collapseOffHours}
+                      onChange={(e) => onUpdateSettings({ collapseOffHours: e.target.checked })}
+                      className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"
+                    />
+                    <span className="text-sm text-slate-800 dark:text-slate-200">
+                      Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht einklappen
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
                       checked={settings.showWeekNumbers}
                       onChange={(e) => onUpdateSettings({ showWeekNumbers: e.target.checked })}
                       className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"

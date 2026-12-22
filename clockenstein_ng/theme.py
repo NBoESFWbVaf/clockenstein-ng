@@ -189,9 +189,13 @@ _GTK3_APP_CSS = b"""
     font-weight: 700;
 }
 
-.cn-mini-cal-current {
-    border: 1px solid #1E8E5A;
-    border-radius: 6px;
+.cn-offhours-bar {
+    border-top: 1px solid alpha(@borders, 0.7);
+    border-bottom: 1px solid alpha(@borders, 0.7);
+    border-radius: 0;
+    padding: 4px 12px;
+    background-color: alpha(@theme_bg_color, 0.85);
+    font-size: 11px;
 }
 
 .cn-agenda-today {

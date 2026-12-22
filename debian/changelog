@@ -1,3 +1,15 @@
+clockenstein-ng (1.6.0-1) unstable; urgency=medium
+
+  * Werkzeugleiste: App-Titel entfernt und durch die primaere Schaltflaeche
+    "+ Neuer Termin" ersetzt (aus der Seitenleiste nach oben verschoben).
+  * Einklappbare Randzeiten: Zeiten ausserhalb der Kernarbeitszeiten koennen
+    in den Einstellungen eingeklappt und direkt im Tages-/Wochenraster
+    bei Bedarf wieder aufgeklappt werden.
+  * Linke Seitenleiste: Einheitliche Rahmen und Eckenradien fuer alle
+    Monatskalender ohne zusaetzlichen Rahmen um den Titel des aktuellen Monats.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Tue, 22 Dec 2026 00:18:00 +0100
+
 clockenstein-ng (1.5.2-1) unstable; urgency=medium
 
   * Agenda-Ansicht: Heutiger Tag wird mit gruenem Akzentrahmen, leichtem
