@@ -119,10 +119,15 @@ export function formatIsoWeekWithYear(date: Date): string {
 
 export function getMonthGridDays(year: number, month: number, weekStartsOnMonday = true): Date[] {
   const firstDayOfMonth = new Date(year, month, 1);
+  const lastDayOfMonth = new Date(year, month + 1, 0);
   const gridStart = startOfWeek(firstDayOfMonth, weekStartsOnMonday);
+  const lastWeekStart = startOfWeek(lastDayOfMonth, weekStartsOnMonday);
+  const gridEnd = addDays(lastWeekStart, 6);
   const days: Date[] = [];
-  for (let i = 0; i < 42; i++) {
-    days.push(addDays(gridStart, i));
+  let cur = new Date(gridStart);
+  while (cur <= gridEnd) {
+    days.push(new Date(cur));
+    cur = addDays(cur, 1);
   }
   return days;
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import re
@@ -86,8 +87,11 @@ def start_of_week(d: date) -> date:
 
 def get_month_grid_days(year: int, month: int) -> list[date]:
     first = date(year, month, 1)
+    last = date(year, month, calendar.monthrange(year, month)[1])
     grid_start = start_of_week(first)
-    return [grid_start + timedelta(days=i) for i in range(42)]
+    grid_end = start_of_week(last) + timedelta(days=6)
+    total_days = (grid_end - grid_start).days + 1
+    return [grid_start + timedelta(days=i) for i in range(total_days)]
 
 
 def default_store() -> dict[str, Any]:

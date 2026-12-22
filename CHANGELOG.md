@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-21
+
+### Behoben & Verbessert
+- **Agenda-Ansicht (Heute-Hervorhebung):** Der aktuelle Tag hebt sich nun mit smaragdgrünem Akzentrahmen, dezenter Hintergrundtönung, `Heute`-Badge und betonter Kalenderwoche klar von den übrigen Tagen ab.
+- **Monatsansicht (exakter Monat, Spalten- & KW-Ausrichtung):**
+  - Die Monatsansicht zeigt nur noch die tatsächlichen Wochen des gewählten Monats (4, 5 oder 6 Zeilen) — lediglich die Randtage in der ersten und letzten Woche werden aus dem Vor-/Folgemonat aufgefüllt.
+  - Die 7 Wochentagsspalten (`Mo`–`So`) und die Tageszellen darunter sind über homogene Spaltenraster pixelgenau bündig ausgerichtet.
+  - Jede KW-Zelle liegt direkt in derselben Wochenzeile in voller Zeilenhöhe, sodass es keinen vertikalen Versatz mehr gibt.
+
 ## [1.5.1] - 2026-12-21
 
 ### Behoben & Verbessert

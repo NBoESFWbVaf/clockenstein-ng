@@ -1,3 +1,13 @@
+clockenstein-ng (1.5.2-1) unstable; urgency=medium
+
+  * Agenda-Ansicht: Heutiger Tag wird mit gruenem Akzentrahmen, leichtem
+    Hintergrund, Heute-Badge und hervorgehobener KW deutlich abgesetzt.
+  * Monatsansicht: Zeigt nur noch die exakten Kalenderwochen des gewaehlten
+    Monats (4, 5 oder 6 Wochen, keine ueberfluessigen Folgemonats-Wochen);
+    Wochentagsspalten (Mo-So) und KW-Zeilen sind nun pixelgenau buendig.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 23:59:00 +0100
+
 clockenstein-ng (1.5.1-1) unstable; urgency=medium
 
   * Agenda-Ansicht: Scrollbalken ueberlagert die Kalenderwochen nicht mehr

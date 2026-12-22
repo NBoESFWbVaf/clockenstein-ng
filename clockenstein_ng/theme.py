@@ -85,6 +85,7 @@ _GTK3_APP_CSS = b"""
 
 .cn-month-header {
     border-bottom: 1px solid @borders;
+    border-right: 1px solid alpha(@borders, 0.7);
     padding: 6px 8px;
     font-weight: 600;
     background-color: @theme_bg_color;
@@ -191,6 +192,23 @@ _GTK3_APP_CSS = b"""
 .cn-mini-cal-current {
     border: 1px solid #1E8E5A;
     border-radius: 6px;
+}
+
+.cn-agenda-today {
+    border: 1px solid #1E8E5A;
+    border-left: 4px solid #1E8E5A;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background-color: alpha(#1E8E5A, 0.10);
+}
+
+.cn-today-badge {
+    background-color: #1E8E5A;
+    color: #ffffff;
+    border-radius: 4px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 700;
 }
 """
 

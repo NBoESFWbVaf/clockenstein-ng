@@ -533,51 +533,88 @@ class CalendarViewsWidget(Gtk.Box):
         self.on_change_view("month")
 
     # ------------------------------------------------------------------
-    # MONATSANSICHT (6x7 Grid + KW)
+    # MONATSANSICHT (Exakte Monatswochen 4–6 Zeilen, buendige Spalten & KW)
     # ------------------------------------------------------------------
     def _build_month_view(self) -> Gtk.Widget:
-        wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         days = get_month_grid_days(self.selected_date.year, self.selected_date.month)
+        num_weeks = max(1, len(days) // 7)
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         today = date.today()
+        kw_col_w = 48
 
-        # Kopfzeile (KW + Mo..So)
-        header_grid = Gtk.Grid()
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_overlay_scrolling(False)
+        scrolled.set_min_content_width(220)
+        scrolled.set_propagate_natural_width(False)
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
+
+        month_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        month_container.set_hexpand(True)
+        month_container.set_vexpand(True)
+
+        # Kopfzeile: [KW 48px] + [7 homogene Wochentagsspalten Mo..So]
+        header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        header_row.set_hexpand(True)
+
         kw_hdr = Gtk.Label(label="KW")
-        kw_hdr.set_size_request(44, -1)
+        kw_hdr.set_size_request(kw_col_w, -1)
         kw_hdr.get_style_context().add_class("cn-month-header")
         kw_hdr.get_style_context().add_class("cn-mono")
-        header_grid.attach(kw_hdr, 0, 0, 1, 1)
+        header_row.pack_start(kw_hdr, False, False, 0)
 
+        wd_grid = Gtk.Grid()
+        wd_grid.set_column_homogeneous(True)
+        wd_grid.set_hexpand(True)
         for idx, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
             lbl = Gtk.Label(label=wd)
             lbl.set_hexpand(True)
             lbl.set_xalign(0.0)
             lbl.get_style_context().add_class("cn-month-header")
-            header_grid.attach(lbl, idx + 1, 0, 1, 1)
-        wrapper.pack_start(header_grid, False, False, 0)
+            wd_grid.attach(lbl, idx, 0, 1, 1)
+        header_row.pack_start(wd_grid, True, True, 0)
+        month_container.pack_start(header_row, False, False, 0)
 
-        # 6 Wochenzeilen
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        grid = Gtk.Grid()
-        grid.set_row_homogeneous(True)
+        # Wochenzeilen (nur 4, 5 oder 6 Wochen, exakt zum gewaehlten Monat)
+        weeks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        weeks_box.set_homogeneous(True)
+        weeks_box.set_hexpand(True)
+        weeks_box.set_vexpand(True)
 
-        for week_idx in range(6):
+        for week_idx in range(num_weeks):
             row_days = days[week_idx * 7 : week_idx * 7 + 7]
             kw = row_days[0].isocalendar().week
-            kw_lbl = Gtk.Label(label=str(kw))
-            kw_lbl.set_size_request(44, 110)
+
+            week_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            week_row.set_hexpand(True)
+            week_row.set_vexpand(True)
+
+            # KW-Zelle exakt in derselben Zeile und Hoehe wie die 7 Tageszellen
+            kw_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            kw_box.set_size_request(kw_col_w, -1)
+            kw_box.set_vexpand(True)
+            kw_box.get_style_context().add_class("cn-kw-cell")
+            kw_lbl = Gtk.Label(label=f"{kw:02d}")
+            kw_lbl.set_halign(Gtk.Align.CENTER)
             kw_lbl.set_valign(Gtk.Align.START)
-            kw_lbl.get_style_context().add_class("cn-kw-cell")
-            grid.attach(kw_lbl, 0, week_idx, 1, 1)
+            kw_lbl.set_margin_top(4)
+            kw_lbl.get_style_context().add_class("dim-label")
+            kw_box.pack_start(kw_lbl, False, False, 0)
+            week_row.pack_start(kw_box, False, False, 0)
+
+            # 7 exakt homogene Tagesspalten (pixelgenau unter Mo..So)
+            row_days_grid = Gtk.Grid()
+            row_days_grid.set_column_homogeneous(True)
+            row_days_grid.set_hexpand(True)
+            row_days_grid.set_vexpand(True)
 
             for col_idx, day in enumerate(row_days):
                 in_month = day.month == self.selected_date.month
                 cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 cell.set_hexpand(True)
                 cell.set_vexpand(True)
-                cell.set_size_request(110, 112)
+                cell.set_size_request(0, 96)
                 ctx = cell.get_style_context()
                 ctx.add_class("cn-month-cell")
                 if not in_month:
@@ -591,6 +628,8 @@ class CalendarViewsWidget(Gtk.Box):
                 day_btn.get_style_context().add_class("cn-mono")
                 if day == today:
                     day_btn.get_style_context().add_class("cn-day-header-today")
+                elif not in_month:
+                    day_btn.get_style_context().add_class("dim-label")
                 day_btn.connect("clicked", self._on_month_day_jump, day)
                 top_row.pack_start(day_btn, False, False, 0)
 
@@ -621,6 +660,7 @@ class CalendarViewsWidget(Gtk.Box):
                     )
                     lbl.set_xalign(0.0)
                     lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    lbl.set_width_chars(1)
                     chip.add(lbl)
                     chip.connect("clicked", lambda _b, eid=ev["id"]: self.on_click_event(eid))
                     cell.pack_start(chip, False, False, 0)
@@ -631,11 +671,14 @@ class CalendarViewsWidget(Gtk.Box):
                     more_btn.connect("clicked", self._on_month_day_jump, day)
                     cell.pack_start(more_btn, False, False, 0)
 
-                grid.attach(cell, col_idx + 1, week_idx, 1, 1)
+                row_days_grid.attach(cell, col_idx, 0, 1, 1)
 
-        scrolled.add(grid)
-        wrapper.pack_start(scrolled, True, True, 0)
-        return wrapper
+            week_row.pack_start(row_days_grid, True, True, 0)
+            weeks_box.pack_start(week_row, True, True, 0)
+
+        month_container.pack_start(weeks_box, True, True, 0)
+        scrolled.add(month_container)
+        return scrolled
 
     def _on_month_day_jump(self, _btn: Gtk.Button, target: date) -> None:
         self.on_select_date(target)
@@ -875,19 +918,33 @@ class CalendarViewsWidget(Gtk.Box):
                 continue
             found_any = True
 
+            is_today = day == today
             day_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            if is_today:
+                day_sec.get_style_context().add_class("cn-agenda-today")
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             h_lbl = Gtk.Label()
-            today_str = " <span foreground='#1E8E5A'>· Heute</span>" if day == today else ""
-            h_lbl.set_markup(f"<b>{format_german_date(day)}</b>{today_str}")
+            if is_today:
+                h_lbl.set_markup(f"<span foreground='#1E8E5A'><b>{format_german_date(day)}</b></span>")
+            else:
+                h_lbl.set_markup(f"<b>{format_german_date(day)}</b>")
             h_lbl.set_xalign(0.0)
-            hdr.pack_start(h_lbl, True, True, 0)
+            hdr.pack_start(h_lbl, False, False, 0)
+
+            if is_today:
+                badge = Gtk.Label(label="Heute")
+                badge.get_style_context().add_class("cn-today-badge")
+                hdr.pack_start(badge, False, False, 0)
 
             iso = day.isocalendar()
-            kw_lbl = Gtk.Label(label=f"KW {iso.week:02d}/{iso.year}")
+            kw_lbl = Gtk.Label()
+            if is_today:
+                kw_lbl.set_markup(f"<span foreground='#1E8E5A'><b>KW {iso.week:02d}/{iso.year}</b></span>")
+            else:
+                kw_lbl.set_text(f"KW {iso.week:02d}/{iso.year}")
+                kw_lbl.get_style_context().add_class("dim-label")
             kw_lbl.set_margin_end(4)
             kw_lbl.get_style_context().add_class("cn-mono")
-            kw_lbl.get_style_context().add_class("dim-label")
             hdr.pack_end(kw_lbl, False, False, 0)
             day_sec.pack_start(hdr, False, False, 0)
 

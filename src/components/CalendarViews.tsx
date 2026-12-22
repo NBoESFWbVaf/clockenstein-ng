@@ -371,12 +371,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
   /* ==================== MONTH VIEW ==================== */
   if (viewMode === 'month') {
-    const weeks = Array.from({ length: 6 }, (_, i) => gridDays.slice(i * 7, i * 7 + 7));
+    const weekCount = Math.max(1, Math.ceil(gridDays.length / 7));
+    const weeks = Array.from({ length: weekCount }, (_, i) => gridDays.slice(i * 7, i * 7 + 7));
     return (
-      <div className="flex flex-col h-full bg-white dark:bg-[#0F151D]">
+      <div className="flex flex-col h-full bg-white dark:bg-[#0F151D] overflow-y-auto">
         {/* Weekday header */}
         <div
-          className={`grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111821] ${
+          className={`grid shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111821] ${
             showWeekNumbers ? 'grid-cols-[44px_repeat(7,minmax(0,1fr))]' : 'grid-cols-7'
           }`}
         >
@@ -388,7 +389,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
             <div
               key={wd}
-              className={`py-2.5 px-3 text-xs font-semibold ${
+              className={`py-2.5 px-3 text-xs font-semibold border-r border-slate-200/70 dark:border-slate-800/70 last:border-r-0 ${
                 i >= 5
                   ? 'text-slate-500 dark:text-slate-400'
                   : 'text-slate-700 dark:text-slate-300'
@@ -399,8 +400,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           ))}
         </div>
 
-        {/* 6 week rows */}
-        <div className="flex-1 grid grid-rows-6 min-h-0">
+        {/* Exact month week rows (4, 5 or 6 weeks) */}
+        <div
+          className="flex-1 grid min-h-0"
+          style={{ gridTemplateRows: `repeat(${weekCount}, minmax(112px, 1fr))` }}
+        >
           {weeks.map((weekDays, wIdx) => {
             const kw = getIsoWeekNumber(weekDays[0]);
             return (
@@ -412,7 +416,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               >
                 {showWeekNumbers && (
                   <div className="pt-2 text-center text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-[#111821]/40">
-                    {kw}
+                    {pad2(kw)}
                   </div>
                 )}
                 {weekDays.map((day) => {
@@ -965,17 +969,42 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               const firstDate = dayList[0].start;
               const isToday = isSameDay(firstDate, now);
               return (
-                <section key={dateKey} className="space-y-2">
-                  <div className="flex items-baseline gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800/80">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <section
+                  key={dateKey}
+                  className={
+                    isToday
+                      ? 'space-y-2 rounded-lg border border-emerald-600/45 dark:border-emerald-500/45 border-l-4 border-l-emerald-600 dark:border-l-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/25 p-4'
+                      : 'space-y-2'
+                  }
+                >
+                  <div
+                    className={`flex items-center gap-2 pb-1.5 border-b ${
+                      isToday
+                        ? 'border-emerald-200/80 dark:border-emerald-800/60'
+                        : 'border-slate-100 dark:border-slate-800/80'
+                    }`}
+                  >
+                    <h3
+                      className={`text-sm font-semibold ${
+                        isToday
+                          ? 'text-emerald-800 dark:text-emerald-300'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
                       {formatGermanDate(firstDate)}
                     </h3>
                     {isToday && (
-                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                        · Heute
+                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-700 dark:bg-emerald-600 text-white">
+                        Heute
                       </span>
                     )}
-                    <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 ml-auto shrink-0 whitespace-nowrap">
+                    <span
+                      className={`text-xs font-mono tabular-nums ml-auto shrink-0 whitespace-nowrap ${
+                        isToday
+                          ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
                       {formatIsoWeekWithYear(firstDate)}
                     </span>
                   </div>
