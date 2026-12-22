@@ -395,6 +395,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
                 </section>
 
+                <section className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Linke Seitenleiste
+                  </h3>
+
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Anzahl der Mini-Kalender
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            count: 1 as const,
+                            title: '1 Kalender',
+                            sub: 'Nur der aktuelle Monat',
+                          },
+                          {
+                            count: 3 as const,
+                            title: '3 Kalender',
+                            sub: 'Vor-, aktueller & Folgemonat',
+                          },
+                        ]
+                      ).map((opt) => {
+                        const active = settings.sidebarCalendarCount === opt.count;
+                        return (
+                          <button
+                            key={opt.count}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ sidebarCalendarCount: opt.count })
+                            }
+                            className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F151D] text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">{opt.title}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {opt.sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="sidebar-width-range"
+                        className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                      >
+                        Breite der linken Spalte
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                          {settings.sidebarWidth} px
+                        </span>
+                        {settings.sidebarWidth !== 264 && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateSettings({ sidebarWidth: 264 })}
+                            className="text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            Standard
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      id="sidebar-width-range"
+                      type="range"
+                      min={220}
+                      max={420}
+                      step={8}
+                      value={settings.sidebarWidth}
+                      onChange={(e) =>
+                        onUpdateSettings({ sidebarWidth: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-700 dark:accent-emerald-500 cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                      <span>220 px</span>
+                      <span>264 px</span>
+                      <span>420 px</span>
+                    </div>
+                  </div>
+                </section>
+
                 <section className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Kalender & Arbeitszeiten

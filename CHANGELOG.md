@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-21
+
+### Hinzugefügt & Verbessert
+- **1 oder 3 Mini-Kalender in der linken Spalte:** Im Einstellungsfenster (`Theme & Darstellung`) lässt sich wählen, ob die linke Spalte nur den aktuellen Monat (`1 Kalender`) oder die 3-Monats-Ansicht (`3 Kalender`) anzeigt.
+- **Frei definierbare Spaltenbreite:** Die Breite der linken Seitenleiste kann in den Einstellungen stufenlos zwischen `220 px` und `420 px` eingestellt und per Klick auf den Standardwert zurückgesetzt werden (GTK3-App und Web-Vorschau).
+- **Jahresansicht (volle Höhe & responsiv):** Alle 12 Monatskalender füllen die gesamte verfügbare Höhe aus und passen ihr Spaltenraster (1 bis 4 Spalten) dynamisch an die Fenster- bzw. Containerbreite an.
+
 ## [1.4.0] - 2026-12-21
 
 ### Hinzugefügt & Geändert

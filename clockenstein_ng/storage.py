@@ -103,6 +103,8 @@ def default_store() -> dict[str, Any]:
             "prefer_gtk3_theme": True,
             "workday_start_hour": 8,
             "workday_end_hour": 18,
+            "sidebar_calendar_count": 3,
+            "sidebar_width": 272,
             "modules": {
                 "tasks": True,
                 "clocks": True,

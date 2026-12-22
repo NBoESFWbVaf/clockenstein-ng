@@ -81,6 +81,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         # GTK 3: explizites show_all(), sonst bleibt das Fenster leer
         self.show_all()
         self._sync_module_visibility()
+        self._sync_sidebar_layout()
         self._update_topbar_mode()
         self._update_timer_badge()
 
@@ -92,15 +93,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         bar.get_style_context().add_class("cn-topbar")
 
         # Zone 1: Marke
-        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        brand_box.set_size_request(246, -1)
+        self.brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.brand_box.set_size_request(254, -1)
         icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
         brand_lbl = Gtk.Label(label=__app_name__)
         brand_lbl.get_style_context().add_class("cn-brand")
         brand_lbl.set_xalign(0.0)
-        brand_box.pack_start(icon, False, False, 0)
-        brand_box.pack_start(brand_lbl, False, False, 0)
-        bar.pack_start(brand_box, False, False, 0)
+        self.brand_box.pack_start(icon, False, False, 0)
+        self.brand_box.pack_start(brand_lbl, False, False, 0)
+        bar.pack_start(self.brand_box, False, False, 0)
 
         # Zone 2a: Kalender-Navigation + Ansichten (nur in section == 'calendar')
         self.cal_controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -189,8 +190,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
     def _build_sidebar(self, parent: Gtk.Box) -> None:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        sidebar.set_size_request(264, -1)
+        sidebar.set_size_request(272, -1)
         sidebar.get_style_context().add_class("cn-sidebar")
+        self.sidebar = sidebar
 
         # Primaere Schaltflaeche "+ Neuer Termin"
         cta_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -249,11 +251,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         cal_wrap.set_margin_end(10)
 
         mini_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        mh_lbl = Gtk.Label()
-        mh_lbl.set_markup("<small><b>3-MONATS-ANSICHT</b></small>")
-        mh_lbl.set_xalign(0.0)
-        mh_lbl.get_style_context().add_class("dim-label")
-        mini_hdr.pack_start(mh_lbl, True, True, 0)
+        self.mini_header_lbl = Gtk.Label()
+        self.mini_header_lbl.set_markup("<small><b>3-MONATS-ANSICHT</b></small>")
+        self.mini_header_lbl.set_xalign(0.0)
+        self.mini_header_lbl.get_style_context().add_class("dim-label")
+        mini_hdr.pack_start(self.mini_header_lbl, True, True, 0)
 
         mini_nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         mini_nav.get_style_context().add_class("linked")
@@ -365,6 +367,21 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             mods.get(self.active_section, True)
         ):
             self.switch_section("calendar")
+
+    def _sync_sidebar_layout(self) -> None:
+        settings = self.store["settings"]
+        width = max(220, min(420, int(settings.get("sidebar_width", 272))))
+        self.sidebar.set_size_request(width, -1)
+        self.brand_box.set_size_request(max(180, width - 18), -1)
+
+        cal_count = 1 if int(settings.get("sidebar_calendar_count", 3)) == 1 else 3
+        self.mini_header_lbl.set_markup(
+            "<small><b>3-MONATS-ANSICHT</b></small>"
+            if cal_count == 3
+            else "<small><b>MONATSÜBERSICHT</b></small>"
+        )
+        for offset, cal in self.mini_calendars:
+            cal.set_visible(cal_count == 3 or offset == 0)
 
     def open_settings(self) -> None:
         open_settings_dialog(
@@ -701,6 +718,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
     def refresh_all(self) -> None:
         self._refresh_sidebar_badges()
         self._sync_module_visibility()
+        self._sync_sidebar_layout()
         self._sync_mini_calendar_date()
         self._update_period_heading()
         self._update_timer_badge()
@@ -721,6 +739,7 @@ class ClockensteinApp(Gtk.Application):
             self.win = ClockensteinWindow(self)
         self.win.show_all()
         self.win._sync_module_visibility()
+        self.win._sync_sidebar_layout()
         self.win._update_topbar_mode()
         self.win._update_timer_badge()
         self.win.present()

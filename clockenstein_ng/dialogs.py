@@ -480,6 +480,39 @@ def open_settings_dialog(
 
     theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
+    sb_hdr = Gtk.Label()
+    sb_hdr.set_markup("<b>Linke Seitenleiste</b>")
+    sb_hdr.set_xalign(0.0)
+    theme_page.pack_start(sb_hdr, False, False, 0)
+
+    cal_count_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    cal_count_row.pack_start(Gtk.Label(label="Mini-Kalender:"), False, False, 0)
+    cal_count_combo = Gtk.ComboBoxText()
+    cal_count_combo.append("1", "1 Kalender (nur aktueller Monat)")
+    cal_count_combo.append("3", "3 Kalender (Vor-, aktueller & Folgemonat)")
+    cur_cal_cnt = 1 if int(get_store()["settings"].get("sidebar_calendar_count", 3)) == 1 else 3
+    cal_count_combo.set_active_id(str(cur_cal_cnt))
+    cal_count_row.pack_start(cal_count_combo, False, False, 0)
+    theme_page.pack_start(cal_count_row, False, False, 0)
+
+    width_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    width_row.pack_start(Gtk.Label(label="Spaltenbreite:"), False, False, 0)
+    cur_sb_width = max(220, min(420, int(get_store()["settings"].get("sidebar_width", 272))))
+    sidebar_width_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 220, 420, 8)
+    sidebar_width_scale.set_draw_value(False)
+    sidebar_width_scale.set_value(cur_sb_width)
+    sidebar_width_scale.set_hexpand(True)
+    width_val_lbl = Gtk.Label(label=f"{cur_sb_width} px")
+    width_val_lbl.get_style_context().add_class("cn-mono")
+    width_val_lbl.set_width_chars(7)
+    width_reset_btn = Gtk.Button.new_with_label("Standard")
+    width_row.pack_start(sidebar_width_scale, True, True, 0)
+    width_row.pack_start(width_val_lbl, False, False, 0)
+    width_row.pack_end(width_reset_btn, False, False, 0)
+    theme_page.pack_start(width_row, False, False, 0)
+
+    theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
     wh_hdr = Gtk.Label()
     wh_hdr.set_markup("<b>Kernarbeitszeit (Tages- &amp; Wochenansicht)</b>")
     wh_hdr.set_xalign(0.0)
@@ -509,6 +542,24 @@ def open_settings_dialog(
         get_store()["settings"]["prefer_gtk3_theme"] = cb.get_active()
         on_theme_changed()
 
+    def on_cal_count_changed(_combo: Gtk.ComboBoxText) -> None:
+        if updating["flag"]:
+            return
+        val = 1 if cal_count_combo.get_active_id() == "1" else 3
+        get_store()["settings"]["sidebar_calendar_count"] = val
+        on_settings_changed()
+
+    def on_sidebar_width_changed(_scale: Gtk.Scale) -> None:
+        w = max(220, min(420, int(round(sidebar_width_scale.get_value()))))
+        width_val_lbl.set_text(f"{w} px")
+        if updating["flag"]:
+            return
+        get_store()["settings"]["sidebar_width"] = w
+        on_settings_changed()
+
+    def on_sidebar_width_reset(*_args: Any) -> None:
+        sidebar_width_scale.set_value(272)
+
     def on_workhours_changed(*_args: Any) -> None:
         if updating["flag"]:
             return
@@ -519,6 +570,9 @@ def open_settings_dialog(
 
     theme_combo.connect("changed", on_theme_combo_changed)
     gtk3_prio_check.connect("toggled", on_gtk3_prio_toggled)
+    cal_count_combo.connect("changed", on_cal_count_changed)
+    sidebar_width_scale.connect("value-changed", on_sidebar_width_changed)
+    width_reset_btn.connect("clicked", on_sidebar_width_reset)
     ws_spin.connect("value-changed", on_workhours_changed)
     we_spin.connect("value-changed", on_workhours_changed)
 
@@ -601,6 +655,11 @@ def open_settings_dialog(
                 sw.set_active(bool(mods.get(mk, True)))
             theme_combo.set_active_id(store["settings"].get("theme", "system"))
             gtk3_prio_check.set_active(bool(store["settings"].get("prefer_gtk3_theme", True)))
+            cnt = 1 if int(store["settings"].get("sidebar_calendar_count", 3)) == 1 else 3
+            cal_count_combo.set_active_id(str(cnt))
+            sb_w = max(220, min(420, int(store["settings"].get("sidebar_width", 272))))
+            sidebar_width_scale.set_value(sb_w)
+            width_val_lbl.set_text(f"{sb_w} px")
             ws_spin.set_value(int(store["settings"].get("workday_start_hour", 8)))
             we_spin.set_value(int(store["settings"].get("workday_end_hour", 18)))
 

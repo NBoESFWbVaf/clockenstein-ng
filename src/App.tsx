@@ -667,6 +667,8 @@ export default function App() {
           activeAlarmsCount={activeAlarmsCount}
           eventDateKeys={eventDateKeys}
           showWeekNumbers={settings.showWeekNumbers}
+          sidebarCalendarCount={settings.sidebarCalendarCount}
+          sidebarWidth={settings.sidebarWidth}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />

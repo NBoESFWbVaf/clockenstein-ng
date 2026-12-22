@@ -31,6 +31,8 @@ interface SidebarProps {
   activeAlarmsCount: number;
   eventDateKeys: Set<string>;
   showWeekNumbers: boolean;
+  sidebarCalendarCount: 1 | 3;
+  sidebarWidth: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -46,6 +48,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeAlarmsCount,
   eventDateKeys,
   showWeekNumbers,
+  sidebarCalendarCount,
+  sidebarWidth,
   mobileOpen,
   onCloseMobile,
 }) => {
@@ -57,14 +61,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setMiniMonthDate(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
   }, [selectedDate]);
 
-  const threeMonths = useMemo(
-    () => [
+  const visibleMiniMonths = useMemo(() => {
+    if (sidebarCalendarCount === 1) {
+      return [{ offset: 0, date: miniMonthDate }];
+    }
+    return [
       { offset: -1, date: addMonths(miniMonthDate, -1) },
       { offset: 0, date: miniMonthDate },
       { offset: 1, date: addMonths(miniMonthDate, 1) },
-    ],
-    [miniMonthDate]
-  );
+    ];
+  }, [miniMonthDate, sidebarCalendarCount]);
+
+  const clampedWidth = Math.max(220, Math.min(420, sidebarWidth || 264));
 
   const today = useMemo(() => new Date(), []);
 
@@ -116,7 +124,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const sidebarContent = (
-    <aside className="flex flex-col h-full w-[264px] shrink-0 bg-white dark:bg-[#111821] border-r border-slate-200 dark:border-slate-800 select-none">
+    <aside
+      style={{ width: `${clampedWidth}px` }}
+      className="flex flex-col h-full shrink-0 bg-white dark:bg-[#111821] border-r border-slate-200 dark:border-slate-800 select-none"
+    >
       {/* Primary Create Action */}
       <div className="p-4 border-b border-slate-200 dark:border-slate-800">
         <button
@@ -166,12 +177,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Scrollable 3-Month Mini Calendars */}
+      {/* Scrollable 1- or 3-Month Mini Calendars */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        <section aria-label="3-Monats-Übersicht" className="space-y-3">
+        <section
+          aria-label={sidebarCalendarCount === 3 ? '3-Monats-Übersicht' : 'Monatsübersicht'}
+          className="space-y-3"
+        >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              3-Monats-Ansicht
+              {sidebarCalendarCount === 3 ? '3-Monats-Ansicht' : 'Monatsübersicht'}
             </span>
             <div className="flex items-center gap-0.5">
               <button
@@ -203,7 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {threeMonths.map(({ offset, date: mDate }) => {
+          {visibleMiniMonths.map(({ offset, date: mDate }) => {
             const year = mDate.getFullYear();
             const month = mDate.getMonth();
             const firstOfMonth = new Date(year, month, 1);

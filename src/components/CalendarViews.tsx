@@ -177,154 +177,156 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     }
 
     return (
-      <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-5 lg:p-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {GERMAN_MONTHS.map((monthName, monthIdx) => {
-              const firstOfMonth = new Date(year, monthIdx, 1);
-              const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-              const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mo=0..So=6
-              const cells: (Date | null)[] = [
-                ...Array.from({ length: startOffset }, () => null),
-                ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, monthIdx, d + 1)),
-              ];
-              while (cells.length % 7 !== 0) {
-                cells.push(null);
-              }
-              const isCurrentMonth = now.getFullYear() === year && now.getMonth() === monthIdx;
-              const monthCount = eventsCountByMonth[monthIdx];
+      <div className="@container h-full w-full overflow-y-auto bg-white dark:bg-[#0F151D] p-3 lg:p-4">
+        <div className="w-full min-h-full grid grid-cols-1 @[500px]:grid-cols-2 @[780px]:grid-cols-3 @[1060px]:grid-cols-4 auto-rows-fr gap-3">
+          {GERMAN_MONTHS.map((monthName, monthIdx) => {
+            const firstOfMonth = new Date(year, monthIdx, 1);
+            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+            const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mo=0..So=6
+            const cells: (Date | null)[] = [
+              ...Array.from({ length: startOffset }, () => null),
+              ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, monthIdx, d + 1)),
+            ];
+            while (cells.length % 7 !== 0) {
+              cells.push(null);
+            }
+            const weekCount = cells.length / 7;
+            const isCurrentMonth = now.getFullYear() === year && now.getMonth() === monthIdx;
+            const monthCount = eventsCountByMonth[monthIdx];
 
-              return (
-                <section
-                  key={monthIdx}
-                  className={`rounded-lg border p-3 flex flex-col bg-slate-50/40 dark:bg-[#111821] transition-colors ${
-                    isCurrentMonth
-                      ? 'border-emerald-600/50 dark:border-emerald-500/40'
-                      : 'border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectDate(new Date(year, monthIdx, 1));
-                        onChangeView('month');
-                      }}
-                      className={`text-sm font-semibold hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer ${
-                        isCurrentMonth
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {monthName}
-                    </button>
-                    {monthCount > 0 && (
-                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {monthCount} {monthCount === 1 ? 'Termin' : 'Termine'}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    className={`grid gap-0.5 mb-1 ${
-                      showWeekNumbers
-                        ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
-                        : 'grid-cols-7'
+            return (
+              <section
+                key={monthIdx}
+                className={`h-full min-h-[210px] rounded-lg border p-2.5 flex flex-col bg-slate-50/40 dark:bg-[#111821] transition-colors ${
+                  isCurrentMonth
+                    ? 'border-emerald-600/50 dark:border-emerald-500/40'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectDate(new Date(year, monthIdx, 1));
+                      onChangeView('month');
+                    }}
+                    className={`text-sm font-semibold hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer ${
+                      isCurrentMonth
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-900 dark:text-slate-100'
                     }`}
                   >
-                    {showWeekNumbers && (
-                      <div className="text-center text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
-                        KW
-                      </div>
-                    )}
-                    {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
+                    {monthName}
+                  </button>
+                  {monthCount > 0 && (
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {monthCount} {monthCount === 1 ? 'Termin' : 'Termine'}
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className={`grid gap-0.5 mb-1 shrink-0 ${
+                    showWeekNumbers
+                      ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                      : 'grid-cols-7'
+                  }`}
+                >
+                  {showWeekNumbers && (
+                    <div className="text-center text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
+                      KW
+                    </div>
+                  )}
+                  {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
+                    <div
+                      key={wd}
+                      className={`text-center text-[10px] font-medium py-0.5 ${
+                        i >= 5
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {wd}
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  className="flex-1 grid gap-0.5"
+                  style={{ gridTemplateRows: `repeat(${weekCount}, minmax(24px, 1fr))` }}
+                >
+                  {Array.from({ length: weekCount }, (_, weekRowIdx) => {
+                    const rowCells = cells.slice(weekRowIdx * 7, weekRowIdx * 7 + 7);
+                    const firstValidDay = rowCells.find((c): c is Date => c !== null);
+                    const kw = firstValidDay ? getIsoWeekNumber(firstValidDay) : '';
+                    return (
                       <div
-                        key={wd}
-                        className={`text-center text-[10px] font-medium py-0.5 ${
-                          i >= 5
-                            ? 'text-slate-400 dark:text-slate-500'
-                            : 'text-slate-500 dark:text-slate-400'
+                        key={`w_${weekRowIdx}`}
+                        className={`grid gap-0.5 h-full ${
+                          showWeekNumbers
+                            ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                            : 'grid-cols-7'
                         }`}
                       >
-                        {wd}
+                        {showWeekNumbers && (
+                          <div className="h-full flex items-center justify-center text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200/70 dark:border-slate-800/70 pr-0.5">
+                            {kw}
+                          </div>
+                        )}
+                        {rowCells.map((day, idx) => {
+                          if (!day) {
+                            return <div key={`empty_${weekRowIdx}_${idx}`} className="h-full" />;
+                          }
+                          const key = toDateKey(day);
+                          const dayEvs = eventsByDateKey.get(key) || [];
+                          const isToday = isSameDay(day, now);
+                          const isSelected = isSameDay(day, selectedDate);
+                          const isWeekend = idx >= 5;
+                          const dotColor =
+                            dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
+
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              title={
+                                dayEvs.length > 0
+                                  ? `${formatGermanDate(day)} · KW ${kw} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
+                                  : `${formatGermanDate(day)} · KW ${kw}`
+                              }
+                              onClick={() => {
+                                onSelectDate(day);
+                                onChangeView('day');
+                              }}
+                              className={`relative h-full w-full min-h-[24px] rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                                isToday
+                                  ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                                  : isSelected
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
+                                  : isWeekend
+                                  ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                                  : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="leading-none">{day.getDate()}</span>
+                              {dotColor && (
+                                <span
+                                  className="w-1 h-1 rounded-full mt-0.5"
+                                  style={{
+                                    backgroundColor: isToday ? '#ffffff' : dotColor,
+                                  }}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
-                    ))}
-                  </div>
-
-                  <div className="space-y-0.5">
-                    {Array.from({ length: cells.length / 7 }, (_, weekRowIdx) => {
-                      const rowCells = cells.slice(weekRowIdx * 7, weekRowIdx * 7 + 7);
-                      const firstValidDay = rowCells.find((c): c is Date => c !== null);
-                      const kw = firstValidDay ? getIsoWeekNumber(firstValidDay) : '';
-                      return (
-                        <div
-                          key={`w_${weekRowIdx}`}
-                          className={`grid gap-0.5 ${
-                            showWeekNumbers
-                              ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
-                              : 'grid-cols-7'
-                          }`}
-                        >
-                          {showWeekNumbers && (
-                            <div className="h-7 flex items-center justify-center text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200/70 dark:border-slate-800/70 pr-0.5">
-                              {kw}
-                            </div>
-                          )}
-                          {rowCells.map((day, idx) => {
-                            if (!day) {
-                              return <div key={`empty_${weekRowIdx}_${idx}`} className="h-7" />;
-                            }
-                            const key = toDateKey(day);
-                            const dayEvs = eventsByDateKey.get(key) || [];
-                            const isToday = isSameDay(day, now);
-                            const isSelected = isSameDay(day, selectedDate);
-                            const isWeekend = idx >= 5;
-                            const dotColor =
-                              dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
-
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                title={
-                                  dayEvs.length > 0
-                                    ? `${formatGermanDate(day)} · KW ${kw} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
-                                    : `${formatGermanDate(day)} · KW ${kw}`
-                                }
-                                onClick={() => {
-                                  onSelectDate(day);
-                                  onChangeView('day');
-                                }}
-                                className={`relative h-7 rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
-                                  isToday
-                                    ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
-                                    : isSelected
-                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
-                                    : isWeekend
-                                    ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                                    : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                                }`}
-                              >
-                                <span className="leading-none">{day.getDate()}</span>
-                                {dotColor && (
-                                  <span
-                                    className="w-1 h-1 rounded-full mt-0.5"
-                                    style={{
-                                      backgroundColor: isToday ? '#ffffff' : dotColor,
-                                    }}
-                                  />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       </div>
     );

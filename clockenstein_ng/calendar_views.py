@@ -343,23 +343,44 @@ class CalendarViewsWidget(Gtk.Box):
         self.content_box.show_all()
 
     # ------------------------------------------------------------------
-    # JAHRESANSICHT (12 Monate im 4x3 Raster)
+    # JAHRESANSICHT (12 Monate, volle Hoehe & responsives 1–4-Spalten-Raster)
     # ------------------------------------------------------------------
     def _build_year_view(self) -> Gtk.Widget:
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
 
         year = self.selected_date.year
         today = date.today()
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
 
         grid = Gtk.Grid(column_spacing=12, row_spacing=12)
-        grid.set_border_width(16)
+        grid.set_border_width(14)
+        grid.set_hexpand(True)
+        grid.set_vexpand(True)
         grid.set_column_homogeneous(True)
+        grid.set_row_homogeneous(True)
+
+        def calc_cols(avail_w: int) -> int:
+            if avail_w >= 1040:
+                return 4
+            if avail_w >= 740:
+                return 3
+            if avail_w >= 480:
+                return 2
+            return 1
+
+        initial_w = self.get_allocation().width
+        initial_cols = calc_cols(initial_w) if initial_w > 1 else 4
+        month_cards: list[Gtk.Widget] = []
 
         for month_idx in range(12):
             month_num = month_idx + 1
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            card.set_hexpand(True)
+            card.set_vexpand(True)
+            card.set_size_request(-1, 196)
             card.get_style_context().add_class("cn-panel")
             if year == today.year and month_num == today.month:
                 card.get_style_context().add_class("cn-year-month-current")
@@ -397,17 +418,26 @@ class CalendarViewsWidget(Gtk.Box):
                 hdr.pack_end(cnt_lbl, False, False, 0)
             card.pack_start(hdr, False, False, 0)
 
-            # 8-Spalten Tagesraster (KW + Mo..So)
-            m_grid = Gtk.Grid(column_spacing=2, row_spacing=2)
-            m_grid.set_column_homogeneous(True)
+            # Kompakte Spaltenkoepfe (KW + Mo..So)
+            wd_grid = Gtk.Grid(column_spacing=2, row_spacing=0)
+            wd_grid.set_column_homogeneous(True)
+            wd_grid.set_hexpand(True)
             kw_hdr = Gtk.Label(label="KW")
             kw_hdr.get_style_context().add_class("dim-label")
             kw_hdr.get_style_context().add_class("cn-year-kw")
-            m_grid.attach(kw_hdr, 0, 0, 1, 1)
+            wd_grid.attach(kw_hdr, 0, 0, 1, 1)
             for col_i, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
                 wd_lbl = Gtk.Label(label=wd)
                 wd_lbl.get_style_context().add_class("dim-label")
-                m_grid.attach(wd_lbl, col_i + 1, 0, 1, 1)
+                wd_grid.attach(wd_lbl, col_i + 1, 0, 1, 1)
+            card.pack_start(wd_grid, False, False, 0)
+
+            # 8-Spalten Wochenraster (fuellt 100% der verbleibenden Kartenhoehe)
+            m_grid = Gtk.Grid(column_spacing=2, row_spacing=2)
+            m_grid.set_column_homogeneous(True)
+            m_grid.set_row_homogeneous(True)
+            m_grid.set_hexpand(True)
+            m_grid.set_vexpand(True)
 
             first_wd = date(year, month_num, 1).isoweekday() - 1  # Mo=0..So=6
             month_cells: list[date | None] = [None] * first_wd + [
@@ -421,9 +451,11 @@ class CalendarViewsWidget(Gtk.Box):
                 first_valid = next((c for c in row_cells if c is not None), None)
                 kw_num = first_valid.isocalendar().week if first_valid else 0
                 kw_lbl = Gtk.Label(label=str(kw_num) if kw_num else "")
+                kw_lbl.set_hexpand(True)
+                kw_lbl.set_vexpand(True)
                 kw_lbl.get_style_context().add_class("dim-label")
                 kw_lbl.get_style_context().add_class("cn-year-kw")
-                m_grid.attach(kw_lbl, 0, w_idx + 1, 1, 1)
+                m_grid.attach(kw_lbl, 0, w_idx, 1, 1)
 
                 for col_i, day_obj in enumerate(row_cells):
                     if day_obj is None:
@@ -431,6 +463,8 @@ class CalendarViewsWidget(Gtk.Box):
                     d_num = day_obj.day
                     day_btn = Gtk.Button()
                     day_btn.set_relief(Gtk.ReliefStyle.NONE)
+                    day_btn.set_hexpand(True)
+                    day_btn.set_vexpand(True)
                     ctx = day_btn.get_style_context()
                     ctx.add_class("cn-year-day-btn")
 
@@ -453,11 +487,36 @@ class CalendarViewsWidget(Gtk.Box):
                         day_btn.set_tooltip_text(f"{format_german_date(day_obj)} · KW {kw_num}")
                     day_btn.add(lbl)
                     day_btn.connect("clicked", self._on_month_day_jump, day_obj)
-                    m_grid.attach(day_btn, col_i + 1, w_idx + 1, 1, 1)
+                    m_grid.attach(day_btn, col_i + 1, w_idx, 1, 1)
 
             card.pack_start(m_grid, True, True, 0)
-            grid.attach(card, month_idx % 4, month_idx // 4, 1, 1)
+            month_cards.append(card)
+            grid.attach(card, month_idx % initial_cols, month_idx // initial_cols, 1, 1)
 
+        layout_state = {"cols": initial_cols, "queued": 0}
+
+        def apply_year_columns(new_cols: int) -> bool:
+            layout_state["queued"] = 0
+            if grid.get_parent() is None or layout_state["cols"] == new_cols:
+                return False
+            layout_state["cols"] = new_cols
+            for c in month_cards:
+                if c.get_parent() is grid:
+                    grid.remove(c)
+            for idx, c in enumerate(month_cards):
+                grid.attach(c, idx % new_cols, idx // new_cols, 1, 1)
+            grid.show_all()
+            return False
+
+        def on_year_size_allocate(_widget: Gtk.Widget, alloc: Gdk.Rectangle) -> None:
+            if alloc.width <= 1:
+                return
+            new_cols = calc_cols(alloc.width)
+            if new_cols != layout_state["cols"] and layout_state["queued"] != new_cols:
+                layout_state["queued"] = new_cols
+                GLib.idle_add(apply_year_columns, new_cols)
+
+        scrolled.connect("size-allocate", on_year_size_allocate)
         scrolled.add(grid)
         return scrolled
 

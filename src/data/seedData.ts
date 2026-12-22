@@ -262,6 +262,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   workdayStartHour: 8,
   workdayEndHour: 18,
+  sidebarCalendarCount: 3,
+  sidebarWidth: 264,
   modules: {
     tasks: true,
     clocks: true,

@@ -1,3 +1,12 @@
+clockenstein-ng (1.5.0-1) unstable; urgency=medium
+
+  * Einstellungen erweitert: Wahl zwischen 1 oder 3 Mini-Kalendern in der
+    linken Seitenleiste sowie frei waehlbare Spaltenbreite (220 bis 420 px).
+  * Jahresansicht fuellt nun die volle verfuegbare Hoehe aus und passt die
+    Spaltenanzahl (1 bis 4 Spalten) responsiv an die Fenstergroesse an.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Mon, 21 Dec 2026 23:40:00 +0100
+
 clockenstein-ng (1.4.0-1) unstable; urgency=medium
 
   * Neues Einstellungsfenster (Strg+,) mit drei Reitern:
