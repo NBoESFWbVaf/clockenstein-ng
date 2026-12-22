@@ -53,6 +53,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         start_hour: int = 0,
         end_hour: int = 24,
         fill_height: bool = False,
+        show_description: bool = False,
     ) -> None:
         super().__init__()
         self.store = store
@@ -62,6 +63,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         self.start_hour = max(0, min(23, start_hour))
         self.end_hour = max(self.start_hour + 1, min(24, end_hour))
         self.fill_height = fill_height
+        self.show_description = show_description
         self.hit_boxes: list[tuple[float, float, float, float, str]] = []
 
         self.set_size_request(360, (self.end_hour - self.start_hour) * HOUR_HEIGHT)
@@ -200,6 +202,7 @@ class TimelineCanvas(Gtk.DrawingArea):
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         title_font = Pango.FontDescription("Sans Bold 8.5")
         meta_font = Pango.FontDescription("monospace 7.5")
+        desc_font = Pango.FontDescription("Sans 7.8")
 
         now = datetime.now()
         today = now.date()
@@ -265,17 +268,37 @@ class TimelineCanvas(Gtk.DrawingArea):
                 cr.move_to(box_x + 15.0, top_y + 2.0)
                 PangoCairo.show_layout(cr, t_layout)
 
-                # Uhrzeit + Ort (wenn genug Hoehe)
-                if box_h >= 30.0:
+                # Uhrzeit + Ort + optionale Beschreibung (wenn aktiviert & genug Hoehe)
+                desc_clean = " ".join((ev.get("description") or "").split())
+                want_desc = self.show_description and bool(desc_clean)
+                if box_h >= 28.0:
                     m_layout = PangoCairo.create_layout(cr)
                     m_layout.set_font_description(meta_font)
                     m_layout.set_ellipsize(Pango.EllipsizeMode.END)
                     m_layout.set_width(int(max(10.0, box_w - 12.0) * Pango.SCALE))
                     loc = f" · {ev['location']}" if ev.get("location") else ""
-                    m_layout.set_text(f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}{loc}", -1)
+                    if want_desc and box_h < 44.0:
+                        m_layout.set_text(
+                            f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')} · {desc_clean}",
+                            -1,
+                        )
+                    else:
+                        m_layout.set_text(f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}{loc}", -1)
                     cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.72)
-                    cr.move_to(box_x + 6.0, top_y + 16.5)
+                    cr.move_to(box_x + 6.0, top_y + 16.0)
                     PangoCairo.show_layout(cr, m_layout)
+
+                if want_desc and box_h >= 44.0:
+                    d_layout = PangoCairo.create_layout(cr)
+                    d_layout.set_font_description(desc_font)
+                    d_layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+                    d_layout.set_ellipsize(Pango.EllipsizeMode.END)
+                    d_layout.set_width(int(max(10.0, box_w - 12.0) * Pango.SCALE))
+                    d_layout.set_height(int(max(10.0, box_h - 32.0) * Pango.SCALE))
+                    d_layout.set_text(desc_clean, -1)
+                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.80)
+                    cr.move_to(box_x + 6.0, top_y + 29.0)
+                    PangoCairo.show_layout(cr, d_layout)
 
                 cr.restore()
 
@@ -761,6 +784,13 @@ class CalendarViewsWidget(Gtk.Box):
         timeline_col.pack_start(hdr_box, False, False, 0)
         timeline_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
+        show_desc = bool(
+            self.store["settings"].get(
+                "show_description_day" if include_day_rail else "show_description_week",
+                True if include_day_rail else False,
+            )
+        )
+
         # Ganztägig-Leiste
         allday_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         allday_row.get_style_context().add_class("cn-allday-strip")
@@ -786,8 +816,14 @@ class CalendarViewsWidget(Gtk.Box):
                 b.set_relief(Gtk.ReliefStyle.NONE)
                 b.get_style_context().add_class("cn-event-chip")
                 l = Gtk.Label()
+                desc_snippet = " ".join((ev.get("description") or "").split())
+                desc_markup = (
+                    f" <span alpha='70%'><small>· {GLib.markup_escape_text(desc_snippet)}</small></span>"
+                    if (show_desc and desc_snippet)
+                    else ""
+                )
                 l.set_markup(
-                    f"<span foreground='{color}'>●</span> <small><b>{GLib.markup_escape_text(ev['title'])}</b></small>"
+                    f"<span foreground='{color}'>●</span> <small><b>{GLib.markup_escape_text(ev['title'])}</b></small>{desc_markup}"
                 )
                 l.set_xalign(0.0)
                 l.set_ellipsize(Pango.EllipsizeMode.END)
@@ -854,6 +890,7 @@ class CalendarViewsWidget(Gtk.Box):
             start_hour=work_start if collapsed else 0,
             end_hour=work_end if collapsed else 24,
             fill_height=collapsed,
+            show_description=show_desc,
         )
         canvas.set_vexpand(collapsed)
         scroll_body.pack_start(canvas, collapsed, collapsed, 0)
@@ -1011,6 +1048,7 @@ class CalendarViewsWidget(Gtk.Box):
             self.agenda_list_box.remove(child)
 
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        show_agenda_desc = bool(self.store["settings"].get("show_description_agenda", True))
         today = date.today()
         found_any = False
 
@@ -1072,6 +1110,7 @@ class CalendarViewsWidget(Gtk.Box):
                 t_lbl.set_markup(f"<span foreground='{color}'>●</span> <tt>{time_str}</tt>")
                 t_lbl.set_width_chars(15)
                 t_lbl.set_xalign(0.0)
+                t_lbl.set_valign(Gtk.Align.START)
                 row_box.pack_start(t_lbl, False, False, 0)
 
                 meta_parts = [src.get("name", "Kalender")]
@@ -1089,6 +1128,17 @@ class CalendarViewsWidget(Gtk.Box):
                 m_lbl.get_style_context().add_class("dim-label")
                 info.pack_start(n_lbl, False, False, 0)
                 info.pack_start(m_lbl, False, False, 0)
+
+                desc_text = (ev.get("description") or "").strip()
+                if show_agenda_desc and desc_text:
+                    d_lbl = Gtk.Label(label=desc_text)
+                    d_lbl.set_xalign(0.0)
+                    d_lbl.set_line_wrap(True)
+                    d_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                    d_lbl.set_margin_top(3)
+                    d_lbl.get_style_context().add_class("dim-label")
+                    info.pack_start(d_lbl, False, False, 0)
+
                 row_box.pack_start(info, True, True, 0)
 
                 row_btn.add(row_box)

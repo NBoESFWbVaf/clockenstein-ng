@@ -263,6 +263,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   workdayStartHour: 8,
   workdayEndHour: 18,
   collapseOffHours: false,
+  showDescriptionDay: true,
+  showDescriptionWeek: false,
+  showDescriptionAgenda: true,
   sidebarCalendarCount: 3,
   sidebarWidth: 264,
   modules: {

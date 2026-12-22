@@ -689,6 +689,9 @@ export default function App() {
               workdayStartHour={settings.workdayStartHour}
               workdayEndHour={settings.workdayEndHour}
               collapseOffHours={settings.collapseOffHours}
+              showDescriptionDay={settings.showDescriptionDay}
+              showDescriptionWeek={settings.showDescriptionWeek}
+              showDescriptionAgenda={settings.showDescriptionAgenda}
               onSelectDate={setSelectedDate}
               onChangeView={setViewMode}
               onClickEvent={(id) => {

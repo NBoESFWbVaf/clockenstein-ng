@@ -127,6 +127,9 @@ export interface AppSettings {
   workdayStartHour: number;
   workdayEndHour: number;
   collapseOffHours: boolean;
+  showDescriptionDay: boolean;
+  showDescriptionWeek: boolean;
+  showDescriptionAgenda: boolean;
   sidebarCalendarCount: 1 | 3;
   sidebarWidth: number;
   modules: ModuleSettings;

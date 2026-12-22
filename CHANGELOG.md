@@ -7,6 +7,11 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-22
+
+### Hinzugefügt
+- **Terminbeschreibungen pro Ansicht umschaltbar:** Unter `Einstellungen → Theme & Darstellung → Terminbeschreibungen anzeigen` stehen nun drei separate Toggle-Schalter für **Tagesansicht**, **Wochenansicht** und **Agendaansicht** zur Verfügung. Ist die Option aktiv, werden gespeicherte Beschreibungen direkt in den Terminblöcken (inkl. Ganztägig-Leiste) bzw. unterhalb der Termindetails in der Agenda angezeigt — in der nativen GTK3-Anwendung sowie in der Web-Vorschau.
+
 ## [1.6.1] - 2026-12-22
 
 ### Verbessert

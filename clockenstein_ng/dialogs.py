@@ -454,6 +454,9 @@ def open_settings_dialog(
     # ------------------------------------------------------------------
     # REITER 2: THEME & DARSTELLUNG
     # ------------------------------------------------------------------
+    theme_scrolled = Gtk.ScrolledWindow()
+    theme_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    theme_scrolled.set_overlay_scrolling(False)
     theme_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
     theme_page.set_border_width(16)
 
@@ -536,6 +539,77 @@ def open_settings_dialog(
     collapse_off_check.set_active(bool(get_store()["settings"].get("collapse_off_hours", False)))
     theme_page.pack_start(collapse_off_check, False, False, 0)
 
+    theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+    desc_hdr = Gtk.Label()
+    desc_hdr.set_markup("<b>Terminbeschreibungen anzeigen</b>")
+    desc_hdr.set_xalign(0.0)
+    theme_page.pack_start(desc_hdr, False, False, 0)
+
+    desc_sub = Gtk.Label(
+        label="Für jede Ansicht einzeln festlegen, ob Terminbeschreibungen direkt eingeblendet werden."
+    )
+    desc_sub.set_xalign(0.0)
+    desc_sub.set_line_wrap(True)
+    desc_sub.get_style_context().add_class("dim-label")
+    theme_page.pack_start(desc_sub, False, False, 0)
+
+    desc_list = Gtk.ListBox()
+    desc_list.set_selection_mode(Gtk.SelectionMode.NONE)
+    desc_switches: dict[str, Gtk.Switch] = {}
+    desc_defs = [
+        (
+            "show_description_day",
+            True,
+            "Tagesansicht",
+            "Beschreibung direkt in den Terminblöcken der Tagesansicht anzeigen",
+        ),
+        (
+            "show_description_week",
+            False,
+            "Wochenansicht",
+            "Beschreibung in den Terminblöcken der Wochenansicht anzeigen",
+        ),
+        (
+            "show_description_agenda",
+            True,
+            "Agendaansicht",
+            "Beschreibung unterhalb der Termindetails in der Agenda anzeigen",
+        ),
+    ]
+
+    def on_desc_switched(sw: Gtk.Switch, _pspec: Any, setting_key: str) -> None:
+        if updating["flag"]:
+            return
+        get_store()["settings"][setting_key] = sw.get_active()
+        on_settings_changed()
+
+    cur_settings = get_store()["settings"]
+    for s_key, default_val, title, sub_txt in desc_defs:
+        d_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        d_row.set_border_width(8)
+        d_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        dt_l = Gtk.Label()
+        dt_l.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+        dt_l.set_xalign(0.0)
+        ds_l = Gtk.Label(label=sub_txt)
+        ds_l.set_xalign(0.0)
+        ds_l.set_line_wrap(True)
+        ds_l.get_style_context().add_class("dim-label")
+        d_txt.pack_start(dt_l, False, False, 0)
+        d_txt.pack_start(ds_l, False, False, 0)
+        d_row.pack_start(d_txt, True, True, 0)
+
+        d_sw = Gtk.Switch()
+        d_sw.set_valign(Gtk.Align.CENTER)
+        d_sw.set_active(bool(cur_settings.get(s_key, default_val)))
+        d_sw.connect("notify::active", on_desc_switched, s_key)
+        desc_switches[s_key] = d_sw
+        d_row.pack_end(d_sw, False, False, 0)
+        desc_list.add(d_row)
+
+    theme_page.pack_start(desc_list, False, False, 0)
+
     def on_theme_combo_changed(_combo: Gtk.ComboBoxText) -> None:
         if updating["flag"]:
             return
@@ -589,7 +663,8 @@ def open_settings_dialog(
     we_spin.connect("value-changed", on_workhours_changed)
     collapse_off_check.connect("toggled", on_collapse_off_toggled)
 
-    notebook.append_page(theme_page, Gtk.Label(label="Theme & Darstellung"))
+    theme_scrolled.add(theme_page)
+    notebook.append_page(theme_scrolled, Gtk.Label(label="Theme & Darstellung"))
 
     # ------------------------------------------------------------------
     # REITER 3: KALENDERAUSWAHL, QUELLEN & ICS
@@ -676,6 +751,8 @@ def open_settings_dialog(
             ws_spin.set_value(int(store["settings"].get("workday_start_hour", 8)))
             we_spin.set_value(int(store["settings"].get("workday_end_hour", 18)))
             collapse_off_check.set_active(bool(store["settings"].get("collapse_off_hours", False)))
+            for s_key, default_val, _title, _sub in desc_defs:
+                desc_switches[s_key].set_active(bool(store["settings"].get(s_key, default_val)))
 
             for child in sources_list.get_children():
                 sources_list.remove(child)

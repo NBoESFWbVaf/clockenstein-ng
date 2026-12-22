@@ -562,6 +562,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </span>
                   </label>
                 </section>
+
+                <section className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Terminbeschreibungen anzeigen
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Legen Sie für jede Ansicht einzeln fest, ob gespeicherte Notizen und Beschreibungen direkt im Termin eingeblendet werden.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                    {(
+                      [
+                        {
+                          key: 'showDescriptionDay' as const,
+                          title: 'Tagesansicht',
+                          sub: 'Beschreibung direkt in den Terminblöcken der Tagesansicht anzeigen',
+                        },
+                        {
+                          key: 'showDescriptionWeek' as const,
+                          title: 'Wochenansicht',
+                          sub: 'Beschreibung in den Terminblöcken der Wochenansicht anzeigen',
+                        },
+                        {
+                          key: 'showDescriptionAgenda' as const,
+                          title: 'Agendaansicht',
+                          sub: 'Beschreibung unterhalb der Termindetails in der Agenda anzeigen',
+                        },
+                      ]
+                    ).map((item) => {
+                      const active = settings[item.key];
+                      return (
+                        <label
+                          key={item.key}
+                          className="flex items-center justify-between gap-4 px-3.5 py-3 bg-white dark:bg-[#0F151D] hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                              {item.title}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              {item.sub}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={active}
+                            aria-label={`Beschreibung in ${item.title} anzeigen`}
+                            onClick={() => onUpdateSettings({ [item.key]: !active })}
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-emerald-700 dark:bg-emerald-600'
+                                : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                active ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </section>
               </div>
             )}
 

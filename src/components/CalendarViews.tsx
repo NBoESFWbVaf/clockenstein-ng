@@ -51,6 +51,9 @@ interface CalendarViewsProps {
   workdayStartHour: number;
   workdayEndHour: number;
   collapseOffHours: boolean;
+  showDescriptionDay: boolean;
+  showDescriptionWeek: boolean;
+  showDescriptionAgenda: boolean;
   onSelectDate: (date: Date) => void;
   onChangeView: (mode: CalendarViewMode) => void;
   onClickEvent: (eventId: string) => void;
@@ -68,6 +71,9 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   workdayStartHour,
   workdayEndHour,
   collapseOffHours,
+  showDescriptionDay,
+  showDescriptionWeek,
+  showDescriptionAgenda,
   onSelectDate,
   onChangeView,
   onClickEvent,
@@ -603,6 +609,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     const effectiveHourHeight = availGridHeightPx / Math.max(1, hours.length);
     const gridHeightPx = availGridHeightPx;
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
+    const showDescriptionInTimeline =
+      viewMode === 'day' ? showDescriptionDay : showDescriptionWeek;
 
     const dayAllDayEvents = (day: Date) =>
       instances.filter(
@@ -747,6 +755,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               >
                 {allDays.map((inst) => {
                   const color = getColor(inst.calendarId);
+                  const descText = inst.description?.trim();
                   return (
                     <button
                       key={inst.instanceId}
@@ -759,6 +768,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       }}
                     >
                       <span className="text-slate-900 dark:text-slate-100">{inst.title}</span>
+                      {showDescriptionInTimeline && descText && (
+                        <span className="font-normal text-slate-600 dark:text-slate-300/85">
+                          {' '}· {descText}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -902,11 +916,20 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       const widthPct = 100 / totalCols;
                       const leftPct = col * widthPct;
                       const color = getColor(inst.calendarId);
+                      const descText = inst.description?.trim() || '';
+                      const showDescBlock = showDescriptionInTimeline && descText.length > 0;
+                      const showSeparateDesc = showDescBlock && heightPx >= 44;
+                      const showInlineDesc = showDescBlock && !showSeparateDesc && heightPx >= 28;
 
                       return (
                         <button
                           key={inst.instanceId}
                           type="button"
+                          title={
+                            descText
+                              ? `${inst.title} (${formatTime(inst.start)}–${formatTime(inst.end)})\n${descText}`
+                              : `${inst.title} (${formatTime(inst.start)}–${formatTime(inst.end)})`
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             onClickEvent(inst.eventId);
@@ -919,9 +942,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             backgroundColor: `${color}1C`,
                             borderColor: hasConflict ? '#D97706' : `${color}55`,
                           }}
-                          className="absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col justify-center transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
+                          className={`absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                            showSeparateDesc ? 'justify-start pt-1' : 'justify-center'
+                          }`}
                         >
-                          <div className="flex items-center gap-1 min-w-0">
+                          <div className="flex items-center gap-1 min-w-0 shrink-0">
                             <span
                               className="w-1.5 h-1.5 rounded-full shrink-0"
                               style={{ backgroundColor: color }}
@@ -935,10 +960,19 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                               </span>
                             )}
                           </div>
-                          {heightPx >= 32 && (
-                            <div className="text-[10px] font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                          {(heightPx >= 32 || showInlineDesc) && (
+                            <div className="text-[10px] font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-300 truncate mt-0.5 shrink-0">
                               {formatTime(inst.start)}–{formatTime(inst.end)}
-                              {inst.location ? ` · ${inst.location}` : ''}
+                              {showInlineDesc
+                                ? ` · ${descText}`
+                                : inst.location
+                                ? ` · ${inst.location}`
+                                : ''}
+                            </div>
+                          )}
+                          {showSeparateDesc && (
+                            <div className="text-[10px] leading-snug text-slate-600/95 dark:text-slate-300/85 mt-0.5 line-clamp-3 break-words">
+                              {descText}
                             </div>
                           )}
                         </button>
@@ -1172,9 +1206,9 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           key={inst.instanceId}
                           type="button"
                           onClick={() => onClickEvent(inst.eventId)}
-                          className="w-full py-3 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5 text-left transition-colors cursor-pointer"
+                          className="w-full py-3 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 text-left transition-colors cursor-pointer"
                         >
-                          <div className="w-32 shrink-0 flex items-center gap-2">
+                          <div className="w-32 shrink-0 flex items-center gap-2 sm:pt-0.5">
                             <span
                               className="w-2.5 h-2.5 rounded-full shrink-0"
                               style={{ backgroundColor: color }}
@@ -1225,6 +1259,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                                 </>
                               )}
                             </div>
+                            {showDescriptionAgenda && inst.description?.trim() && (
+                              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300/90 whitespace-pre-line">
+                                {inst.description.trim()}
+                              </p>
+                            )}
                           </div>
                         </button>
                       );
