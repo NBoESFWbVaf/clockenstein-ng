@@ -747,6 +747,221 @@ def event_occurs_on_date_rfc5545(event: dict[str, Any], target_day: date) -> tup
     return None
 
 
+def is_custom_rrule(rrule_str: str | None) -> bool:
+    """Prueft, ob eine RRULE ueber die 5 einfachen UI-Presets hinausgeht (z. B. INTERVAL, COUNT, UNTIL, BYDAY)."""
+    clean = str(rrule_str or "").strip()
+    if not clean:
+        return False
+    if clean.upper().startswith("RRULE:"):
+        clean = clean[6:].strip()
+    parsed = parse_rrule(clean)
+    if not parsed:
+        return True
+    if parsed.get("interval", 1) != 1:
+        return True
+    if parsed.get("count") is not None or parsed.get("until") is not None:
+        return True
+    for extra_k in ("bymonth", "bymonthday", "byyearday", "byweekno", "bysetpos"):
+        if parsed.get(extra_k):
+            return True
+    freq = parsed.get("freq")
+    byday = parsed.get("byday")
+    if freq == "WEEKLY" and byday:
+        if any(ord_v is not None for ord_v, _wd in byday):
+            return True
+        if {wd for _ord, wd in byday} != {0, 1, 2, 3, 4}:
+            return True
+    elif byday:
+        return True
+    return freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+
+
+def format_task_recurrence_label(task: dict[str, Any]) -> str:
+    """Liefert eine kompakte deutsche Beschreibung der Aufgaben-Wiederholung."""
+    rrule_raw = str(task.get("rrule") or "").strip()
+    simple = str(task.get("recurrence") or "none").strip().lower()
+    if not rrule_raw and simple in ("", "none"):
+        rdates = [str(x).strip() for x in (task.get("rdates") or []) if str(x).strip()]
+        return "Zusatztermine" if rdates else ""
+
+    if rrule_raw:
+        parsed = parse_rrule(rrule_raw)
+        if parsed:
+            freq = parsed.get("freq", "")
+            interval = int(parsed.get("interval", 1))
+            byday = parsed.get("byday")
+            if freq == "DAILY":
+                base = "Täglich" if interval == 1 else f"Alle {interval} Tage"
+            elif freq == "WEEKLY":
+                if (
+                    interval == 1
+                    and byday
+                    and all(o is None for o, _w in byday)
+                    and {w for _o, w in byday} == {0, 1, 2, 3, 4}
+                ):
+                    base = "Werktags"
+                else:
+                    base = "Wöchentlich" if interval == 1 else f"Alle {interval} Wochen"
+            elif freq == "MONTHLY":
+                base = "Monatlich" if interval == 1 else f"Alle {interval} Monate"
+            elif freq == "YEARLY":
+                base = "Jährlich" if interval == 1 else f"Alle {interval} Jahre"
+            else:
+                base = "Wiederkehrend"
+            if parsed.get("count") is not None:
+                base += f" ({parsed['count']}×)"
+            elif parsed.get("until") is not None:
+                base += f" (bis {parsed['until'].strftime('%d.%m.%Y')})"
+            return base
+        return "Wiederkehrend"
+
+    labels = {
+        "daily": "Täglich",
+        "weekdays": "Werktags",
+        "weekly": "Wöchentlich",
+        "monthly": "Monatlich",
+        "yearly": "Jährlich",
+    }
+    return labels.get(simple, "")
+
+
+def advance_recurring_task(
+    task: dict[str, Any],
+    today_date: date | None = None,
+) -> tuple[bool, str | None]:
+    """Schreibt eine wiederkehrende Aufgabe beim Abhaken auf das naechste Faelligkeits-/Startdatum fort.
+
+    Gibt (True, next_iso_date) zurueck, wenn eine naechste Instanz existiert und die Aufgabe
+    weiterlaeuft; sonst (False, None), sodass die Aufgabe regulaer als COMPLETED markiert wird.
+    """
+    rrule_raw = str(task.get("rrule") or "").strip()
+    simple = str(task.get("recurrence") or "none").strip().lower()
+    if not rrule_raw and simple in _SIMPLE_RRULE_MAP:
+        rrule_raw = _SIMPLE_RRULE_MAP[simple]
+    rdates_raw = [str(x).strip() for x in (task.get("rdates") or []) if str(x).strip()]
+    if not rrule_raw and not rdates_raw:
+        return False, None
+
+    today = today_date or date.today()
+    start_str = str(task.get("start_date") or "").strip()
+    due_str = str(task.get("due_date") or "").strip()
+    has_start = bool(start_str)
+    due_delta: timedelta | None = None
+
+    if has_start:
+        start_time = str(task.get("start_time") or "").strip()
+        try:
+            anchor_dt = (
+                parse_dt(f"{start_str[:10]}T{start_time[:5]}")
+                if start_time and not task.get("start_all_day", True)
+                else parse_dt(start_str[:10])
+            )
+        except ValueError:
+            anchor_dt = datetime.combine(today, datetime.min.time())
+        if due_str:
+            try:
+                due_delta = parse_dt(due_str[:10]).date() - anchor_dt.date()
+            except ValueError:
+                due_delta = None
+    elif due_str:
+        due_time = str(task.get("due_time") or "").strip()
+        try:
+            anchor_dt = (
+                parse_dt(f"{due_str[:10]}T{due_time[:5]}")
+                if due_time and not task.get("due_all_day", True)
+                else parse_dt(due_str[:10])
+            )
+        except ValueError:
+            anchor_dt = datetime.combine(today, datetime.min.time())
+    else:
+        anchor_dt = datetime.combine(today, datetime.min.time())
+
+    anchor_day = anchor_dt.date()
+    ex_days, ex_datetimes = _build_exdate_sets(task.get("exdates"))
+
+    def _is_excluded(d: date) -> bool:
+        d_iso = d.isoformat()
+        dt_iso = datetime.combine(d, anchor_dt.time()).strftime("%Y-%m-%dT%H:%M")
+        return d_iso in ex_days or dt_iso in ex_datetimes
+
+    parsed_rule = parse_rrule(rrule_raw) if rrule_raw else None
+    rrule_dates: list[date] = []
+    if parsed_rule is not None:
+        rule_count = parsed_rule.get("count")
+        if rule_count is None or rule_count > 1:
+            interval = max(1, int(parsed_rule.get("interval", 1)))
+            horizon_years = max(5, min(25, interval * 4))
+            win_start = anchor_day + timedelta(days=1)
+            win_end = anchor_day + timedelta(days=366 * horizon_years)
+            rrule_dates = _iter_rrule_dates(anchor_dt, parsed_rule, win_start, win_end)
+
+    cand_days: set[date] = {d for d in rrule_dates if d > anchor_day and not _is_excluded(d)}
+    for r_val in rdates_raw:
+        try:
+            r_day = parse_dt(r_val).date()
+            if r_day > anchor_day and not _is_excluded(r_day):
+                cand_days.add(r_day)
+        except ValueError:
+            continue
+
+    if not cand_days:
+        return False, None
+
+    next_day = min(cand_days)
+    next_iso = next_day.isoformat()
+
+    if has_start:
+        task["start_date"] = next_iso
+        if due_delta is not None:
+            task["due_date"] = (next_day + due_delta).isoformat()
+    else:
+        task["due_date"] = next_iso
+
+    # COUNT in RRULE entsprechend der verbrauchten Wiederholungen dekrementieren
+    if parsed_rule is not None and parsed_rule.get("count") is not None:
+        old_count = int(parsed_rule["count"])
+        skipped_before = sum(1 for d in rrule_dates if d < next_day)
+        consumed = 1 + skipped_before
+        new_count = max(1, old_count - consumed)
+        base_rrule = rrule_raw[6:].strip() if rrule_raw.upper().startswith("RRULE:") else rrule_raw
+        task["rrule"] = re.sub(r"(?i)\bCOUNT=\d+", f"COUNT={new_count}", base_rrule)
+
+    # Vergangene EXDATEs und verbrauchte RDATEs bereinigen
+    if task.get("exdates"):
+        kept_ex = []
+        for ex in task["exdates"]:
+            try:
+                if parse_dt(str(ex)).date() > anchor_day:
+                    kept_ex.append(ex)
+            except ValueError:
+                kept_ex.append(ex)
+        if kept_ex:
+            task["exdates"] = kept_ex
+        else:
+            task.pop("exdates", None)
+
+    if task.get("rdates"):
+        kept_r = []
+        for rd in task["rdates"]:
+            try:
+                if parse_dt(str(rd)).date() > next_day:
+                    kept_r.append(rd)
+            except ValueError:
+                kept_r.append(rd)
+        if kept_r:
+            task["rdates"] = kept_r
+        else:
+            task.pop("rdates", None)
+
+    task["completed"] = False
+    task["status"] = "NEEDS-ACTION"
+    task["percent_complete"] = 0
+    task.pop("completed_at", None)
+    task.pop("scheduled_event_id", None)
+
+    return True, next_iso
+
+
 # ----------------------------------------------------------------------
 # RFC 5545 EXPORT (inkl. RRULE, EXDATE, RDATE, Round-Trip-Puffer, 75-Oktett-Faltung)
 # ----------------------------------------------------------------------
@@ -781,6 +996,9 @@ _MANAGED_VTODO_PROPS = frozenset(
         "DTSTART",
         "DUE",
         "DURATION",
+        "RRULE",
+        "EXDATE",
+        "RDATE",
     }
 )
 
@@ -1072,6 +1290,62 @@ def _append_vtodo_lines(
     if isinstance(dur_mins, int) and dur_mins > 0 and task.get("has_explicit_duration"):
         lines.append(f"DURATION:PT{dur_mins}M")
 
+    rrule_out = str(task.get("rrule") or "").strip()
+    if not rrule_out:
+        rrule_out = _SIMPLE_RRULE_MAP.get(str(task.get("recurrence") or "none").lower(), "")
+    if rrule_out:
+        clean_rrule = rrule_out[6:].strip() if rrule_out.upper().startswith("RRULE:") else rrule_out
+        if clean_rrule:
+            lines.append(_fold_ics_line(f"RRULE:{clean_rrule}"))
+
+    # Anker-Uhrzeit fuer EXDATE/RDATE bestimmen (falls DTSTART/DUE eine Uhrzeit besitzt)
+    anchor_all_day = True
+    anchor_time = datetime.min.time()
+    if start_raw and task.get("start_time") and not task.get("start_all_day", True):
+        anchor_all_day = False
+        try:
+            anchor_time = parse_dt(f"{start_raw[:10]}T{str(task['start_time'])[:5]}").time()
+        except ValueError:
+            anchor_all_day = True
+    elif not start_raw and due_raw and task.get("due_time") and not task.get("due_all_day", True):
+        anchor_all_day = False
+        try:
+            anchor_time = parse_dt(f"{due_raw[:10]}T{str(task['due_time'])[:5]}").time()
+        except ValueError:
+            anchor_all_day = True
+
+    def _format_task_date_list(prop_name: str, raw_list: Any) -> None:
+        items = [str(x).strip() for x in (raw_list or []) if str(x).strip()]
+        if not items:
+            return
+        date_only: list[str] = []
+        date_times: list[str] = []
+        for raw_val in items:
+            try:
+                parsed_val = parse_dt(raw_val)
+            except ValueError:
+                continue
+            if len(raw_val) == 10 and anchor_all_day:
+                date_only.append(parsed_val.strftime("%Y%m%d"))
+            else:
+                dt_val = (
+                    datetime.combine(parsed_val.date(), anchor_time)
+                    if len(raw_val) == 10
+                    else parsed_val
+                )
+                date_times.append(
+                    _format_local_to_utc_ics(dt_val)
+                    if use_utc
+                    else dt_val.strftime("%Y%m%dT%H%M%S")
+                )
+        if date_only:
+            lines.append(_fold_ics_line(f"{prop_name};VALUE=DATE:{','.join(date_only)}"))
+        if date_times:
+            lines.append(_fold_ics_line(f"{prop_name}:{','.join(date_times)}"))
+
+    _format_task_date_list("EXDATE", task.get("exdates"))
+    _format_task_date_list("RDATE", task.get("rdates"))
+
     _append_extra_ics_lines(
         lines,
         task.get("extra_ics_lines"),
@@ -1268,6 +1542,10 @@ def import_ics_components(
                     "status": "",
                     "percent_complete": None,
                     "parent_uid": "",
+                    "recurrence": "none",
+                    "rrule": "",
+                    "exdates": [],
+                    "rdates": [],
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                 }
@@ -1483,6 +1761,35 @@ def import_ics_components(
                     mins = max(5, int(round(dur.total_seconds() / 60)))
                     current_task["duration_minutes"] = mins
                     current_task["has_explicit_duration"] = True
+            elif base_key == "RRULE":
+                rrule_clean = val.strip()
+                if rrule_clean:
+                    current_task["rrule"] = rrule_clean
+                    current_task["recurrence"] = _rrule_to_simple_frequency(parse_rrule(rrule_clean))
+            elif base_key == "EXDATE":
+                for item in val.split(","):
+                    parsed = _parse_ics_dt(item, tzid, vtimezones)
+                    if parsed:
+                        dt, is_all_day = parsed
+                        formatted = (
+                            dt.strftime("%Y-%m-%d")
+                            if (is_all_day or val_type == "DATE")
+                            else dt.strftime("%Y-%m-%dT%H:%M")
+                        )
+                        if formatted not in current_task["exdates"]:
+                            current_task["exdates"].append(formatted)
+            elif base_key == "RDATE":
+                for item in val.split(","):
+                    parsed = _parse_ics_dt(item, tzid, vtimezones)
+                    if parsed:
+                        dt, is_all_day = parsed
+                        formatted = (
+                            dt.strftime("%Y-%m-%d")
+                            if (is_all_day or val_type == "DATE")
+                            else dt.strftime("%Y-%m-%dT%H:%M")
+                        )
+                        if formatted not in current_task["rdates"]:
+                            current_task["rdates"].append(formatted)
             elif base_key not in _MANAGED_VTODO_PROPS:
                 clean = _sanitize_raw_ics_line(line)
                 if clean:
@@ -1592,6 +1899,14 @@ def import_ics_components(
             task_record["due_all_day"] = False
         if t_item.get("has_explicit_duration"):
             task_record["has_explicit_duration"] = True
+        if t_item.get("recurrence") and t_item["recurrence"] != "none":
+            task_record["recurrence"] = t_item["recurrence"]
+        if t_item.get("rrule"):
+            task_record["rrule"] = t_item["rrule"]
+        if t_item.get("exdates"):
+            task_record["exdates"] = list(t_item["exdates"])
+        if t_item.get("rdates"):
+            task_record["rdates"] = list(t_item["rdates"])
         if t_item.get("extra_ics_lines"):
             task_record["extra_ics_lines"] = list(t_item["extra_ics_lines"])
         if t_item.get("extra_ics_subcomponents"):

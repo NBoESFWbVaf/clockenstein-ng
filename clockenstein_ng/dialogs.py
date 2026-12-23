@@ -12,7 +12,12 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from .ics import export_ics, import_ics_components
+from .ics import (
+    export_ics,
+    format_task_recurrence_label,
+    import_ics_components,
+    is_custom_rrule,
+)
 from .storage import (
     CALENDAR_PALETTE,
     GERMAN_WEEKDAYS_SHORT,
@@ -1676,7 +1681,7 @@ def open_task_editor_dialog(
         transient_for=parent if isinstance(parent, Gtk.Window) else None,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(500, 480)
+    dialog.set_default_size(500, 520)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     body.set_border_width(18)
@@ -1816,6 +1821,26 @@ def open_task_editor_dialog(
     cal_combo.connect("changed", _populate_parents)
     add_row(7, "Übergeordnet", parent_combo)
 
+    rec_combo = Gtk.ComboBoxText()
+    rec_combo.append("none", "Keine")
+    rec_combo.append("daily", "Täglich")
+    rec_combo.append("weekdays", "Werktags (Mo–Fr)")
+    rec_combo.append("weekly", "Wöchentlich")
+    rec_combo.append("monthly", "Monatlich")
+    rec_combo.append("yearly", "Jährlich")
+    orig_rrule = str(task.get("rrule") or "").strip()
+    orig_rec = str(task.get("recurrence") or "none").strip().lower()
+    has_custom_rrule = is_custom_rrule(orig_rrule)
+    if has_custom_rrule:
+        custom_lbl = format_task_recurrence_label(task) or "Benutzerdefiniert"
+        rec_combo.append("custom", f"Benutzerdefiniert ({custom_lbl})")
+        rec_combo.set_active_id("custom")
+    else:
+        rec_combo.set_active_id(orig_rec if orig_rec in ("none", "daily", "weekdays", "weekly", "monthly", "yearly") else "none")
+        if rec_combo.get_active_id() is None:
+            rec_combo.set_active_id("none")
+    add_row(8, "Wiederholung", rec_combo)
+
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     notes_buf = notes_view.get_buffer()
@@ -1825,7 +1850,7 @@ def open_task_editor_dialog(
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
-    add_row(8, "Notizen", notes_scroll)
+    add_row(9, "Notizen", notes_scroll)
 
     body.pack_start(grid, True, True, 0)
 
@@ -1859,8 +1884,23 @@ def open_task_editor_dialog(
             new_notes = notes_buf.get_text(start_it, end_it, True).strip()
             chosen_status = status_combo.get_active_id() or "NEEDS-ACTION"
             chosen_parent = (parent_combo.get_active_id() or "").strip()
+            chosen_rec = rec_combo.get_active_id() or "none"
             new_start = start_picker.get_iso_date()
             new_due = due_picker.get_iso_date()
+
+            if chosen_rec == "custom":
+                final_rec = orig_rec if orig_rec else "weekly"
+                final_rrule = orig_rrule
+            elif chosen_rec == "none":
+                final_rec = "none"
+                final_rrule = ""
+            else:
+                final_rec = chosen_rec
+                final_rrule = ""
+
+            if (final_rec != "none" or final_rrule) and not new_start and not new_due:
+                new_due = date.today().isoformat()
+
             on_save(
                 {
                     "title": new_title,
@@ -1873,6 +1913,8 @@ def open_task_editor_dialog(
                     "completed": chosen_status == "COMPLETED",
                     "status": chosen_status,
                     "parent_uid": chosen_parent,
+                    "recurrence": final_rec,
+                    "rrule": final_rrule,
                 }
             )
     dialog.destroy()

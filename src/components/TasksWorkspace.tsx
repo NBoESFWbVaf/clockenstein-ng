@@ -6,20 +6,26 @@ import {
   CornerDownRight,
   Pencil,
   Plus,
+  Repeat,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   CalendarEvent,
   CalendarSource,
+  RecurrenceFrequency,
   TaskItem,
   TaskPriority,
   TaskStatus,
 } from '../types/clockenstein';
 import {
+  advanceRecurringTask,
   findNextFreeSlots,
   formatShortGermanDate,
+  formatTaskRecurrenceLabel,
   formatTime,
+  isCustomTaskRrule,
+  parseLocalDateTime,
   toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
@@ -85,6 +91,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [editCalendarId, setEditCalendarId] = useState('');
   const [editStatus, setEditStatus] = useState<TaskStatus>('NEEDS-ACTION');
   const [editParentUid, setEditParentUid] = useState('');
+  const [editRecurrence, setEditRecurrence] = useState<RecurrenceFrequency | 'custom'>('none');
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
@@ -185,6 +192,9 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           : 'NEEDS-ACTION'
     );
     setEditParentUid(task.parentUid || '');
+    setEditRecurrence(
+      isCustomTaskRrule(task.recurrence) ? 'custom' : task.recurrence?.frequency || 'none'
+    );
   };
 
   const finishCloseEdit = (after?: () => void) => {
@@ -221,6 +231,19 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           ? task.percentComplete
           : 50
         : 0;
+    let nextRecurrence = task.recurrence;
+    let nextExdates = task.exdates;
+    let nextRdates = task.rdates;
+    if (editRecurrence === 'none') {
+      nextRecurrence = undefined;
+      nextExdates = undefined;
+      nextRdates = undefined;
+    } else if (editRecurrence !== 'custom') {
+      nextRecurrence = { frequency: editRecurrence };
+    }
+    const nextStart = editStartDate || undefined;
+    const nextDue =
+      editDueDate || (nextRecurrence && !nextStart ? toDateKey(new Date()) : undefined);
     finishCloseEdit(() =>
       onUpdateTask({
         ...task,
@@ -228,14 +251,17 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         notes: editNotes.trim() || undefined,
         priority: editPriority,
         durationMinutes: editDurationMinutes,
-        startDate: editStartDate || undefined,
-        dueDate: editDueDate || undefined,
+        startDate: nextStart,
+        dueDate: nextDue,
         calendarId: editCalendarId || task.calendarId,
         completed: isCompleted,
         status: editStatus,
         percentComplete: nextPercent,
         completedAt: isCompleted ? task.completedAt || nowUtcStamp : undefined,
         parentUid: editParentUid.trim() || undefined,
+        recurrence: nextRecurrence,
+        exdates: nextExdates,
+        rdates: nextRdates,
       })
     );
   };
@@ -487,7 +513,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
                     />
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                       <select
                         aria-label="Status bearbeiten"
                         value={editStatus}
@@ -522,6 +548,27 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         <option value={60}>60 Min. Zeitblock</option>
                         <option value={90}>90 Min. Zeitblock</option>
                         <option value={120}>120 Min. Zeitblock</option>
+                      </select>
+
+                      <select
+                        aria-label="Wiederholung bearbeiten"
+                        value={editRecurrence}
+                        onChange={(e) =>
+                          setEditRecurrence(e.target.value as RecurrenceFrequency | 'custom')
+                        }
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="none">Wiederholung: Keine</option>
+                        <option value="daily">Täglich</option>
+                        <option value="weekdays">Werktags (Mo–Fr)</option>
+                        <option value="weekly">Wöchentlich</option>
+                        <option value="monthly">Monatlich</option>
+                        <option value="yearly">Jährlich</option>
+                        {isCustomTaskRrule(task.recurrence) && (
+                          <option value="custom">
+                            Benutzerdefiniert ({formatTaskRecurrenceLabel(task) || 'RRULE'})
+                          </option>
+                        )}
                       </select>
                     </div>
 
@@ -632,7 +679,20 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     <button
                       type="button"
                       aria-label={task.completed ? 'Als offen markieren' : 'Als erledigt markieren'}
-                      onClick={() => onToggleTask(task.id)}
+                      onClick={() => {
+                        if (!task.completed) {
+                          const preview = advanceRecurringTask(task);
+                          if (preview.advanced && preview.nextDate) {
+                            setFeedback(
+                              `„${task.title}“ erledigt — nächste Wiederholung am ${formatShortGermanDate(
+                                parseLocalDateTime(preview.nextDate)
+                              )}.`
+                            );
+                            window.setTimeout(() => setFeedback(null), 5000);
+                          }
+                        }
+                        onToggleTask(task.id);
+                      }}
                       className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                         task.completed
                           ? 'bg-emerald-700 border-emerald-700 dark:bg-emerald-600 dark:border-emerald-600 text-white'
@@ -692,6 +752,19 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             <span className="font-mono tabular-nums">Fällig {task.dueDate}</span>
                           </>
                         )}
+                        {(() => {
+                          const recLbl = formatTaskRecurrenceLabel(task);
+                          if (!recLbl) return null;
+                          return (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 font-medium">
+                                <Repeat className="w-3 h-3" />
+                                {recLbl}
+                              </span>
+                            </>
+                          );
+                        })()}
                         {parentTask && (
                           <>
                             <span aria-hidden="true">·</span>

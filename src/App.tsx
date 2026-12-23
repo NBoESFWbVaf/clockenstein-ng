@@ -40,6 +40,7 @@ import {
 import {
   addDays,
   addMonths,
+  advanceRecurringTask,
   endOfDay,
   expandEventsInRange,
   formatGermanDate,
@@ -759,6 +760,12 @@ export default function App() {
                   prev.map((t) => {
                     if (t.id !== taskId) return t;
                     const nextCompleted = !t.completed;
+                    if (nextCompleted) {
+                      const res = advanceRecurringTask(t);
+                      if (res.advanced) {
+                        return res.updatedTask;
+                      }
+                    }
                     const nowUtc = new Date()
                       .toISOString()
                       .replace(/[-:]/g, '')

@@ -1,3 +1,15 @@
+clockenstein-ng (1.13.0-1) unstable; urgency=medium
+
+  * Wiederkehrende VTODO-Aufgaben nach RFC 5545 fuer Nextcloud Tasks in GTK3
+    und Web-Vorschau: Natives Parsen und Exportieren von RRULE, EXDATE und
+    RDATE auf Aufgaben, automatische Fortschreibung auf das naechste Start-
+    und Faelligkeitsdatum beim Abhaken (inkl. Zeitspanne, EXDATE-Ausnahmen,
+    RDATE-Zusatzterminen, COUNT-Dekrement und UNTIL-Grenze) sowie
+    Wiederholungs-Auswahl im Aufgaben-Editor unter verlustfreiem Erhalt
+    komplexer Nextcloud-RRULEs.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 10:21:00 +0100
+
 clockenstein-ng (1.12.0-1) unstable; urgency=medium
 
   * Native VTODO-Kernfelder nach RFC 5545 fuer Nextcloud Tasks in GTK3 und

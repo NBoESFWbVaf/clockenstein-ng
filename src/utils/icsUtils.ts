@@ -227,6 +227,9 @@ const MANAGED_VTODO_PROPS = new Set([
   'DTSTART',
   'DUE',
   'DURATION',
+  'RRULE',
+  'EXDATE',
+  'RDATE',
 ]);
 
 const SIMPLE_VALARM_PROPS = new Set(['ACTION', 'TRIGGER', 'DESCRIPTION', 'SUMMARY']);
@@ -458,6 +461,33 @@ export function exportEventsToIcs(
     if (task.durationMinutes > 0) {
       lines.push(`DURATION:PT${task.durationMinutes}M`);
     }
+    const taskRrule = buildRrule(task.recurrence);
+    if (taskRrule) {
+      lines.push(foldIcsLine(`RRULE:${taskRrule}`));
+    }
+    const formatTaskDateList = (propName: 'EXDATE' | 'RDATE', rawList?: string[]) => {
+      if (!rawList || rawList.length === 0) return;
+      const dateOnly: string[] = [];
+      const dateTimes: string[] = [];
+      for (const rawItem of rawList) {
+        const clean = rawItem.trim();
+        if (!clean) continue;
+        const dt = parseLocalDateTime(clean);
+        if (clean.length === 10) {
+          dateOnly.push(formatIcsDateTime(dt, true));
+        } else {
+          dateTimes.push(formatIcsDateTime(dt, false));
+        }
+      }
+      if (dateOnly.length > 0) {
+        lines.push(foldIcsLine(`${propName};VALUE=DATE:${dateOnly.join(',')}`));
+      }
+      if (dateTimes.length > 0) {
+        lines.push(foldIcsLine(`${propName}:${dateTimes.join(',')}`));
+      }
+    };
+    formatTaskDateList('EXDATE', task.exdates);
+    formatTaskDateList('RDATE', task.rdates);
     const calLabel = sourceMap.get(task.calendarId);
     if (calLabel && !hasExtraProperty(task.extraIcsLines, 'CATEGORIES')) {
       lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
@@ -636,6 +666,9 @@ interface RawParsedVTodo {
   status: string;
   percentComplete?: number;
   parentUid?: string;
+  recurrence?: RecurrenceRule;
+  exdates: string[];
+  rdates: string[];
   extraIcsLines: string[];
   extraIcsSubcomponents: string[][];
 }
@@ -737,6 +770,8 @@ export function parseIcsComponents(
           durationMinutes: 30,
           completed: false,
           status: '',
+          exdates: [],
+          rdates: [],
           extraIcsLines: [],
           extraIcsSubcomponents: [],
         };
@@ -921,6 +956,30 @@ export function parseIcsComponents(
         if (durMs !== null && durMs > 0) {
           curTask.durationMinutes = Math.max(5, Math.round(durMs / 60000));
         }
+      } else if (name === 'RRULE') {
+        curTask.recurrence = mapRruleToSimpleFrequency(value);
+      } else if (name === 'EXDATE') {
+        for (const part of value.split(',')) {
+          const parsed = parseIcsDate(part, tzid, vtimezones);
+          if (parsed) {
+            const fmt =
+              parsed.allDay || valType === 'DATE'
+                ? toDateKey(parsed.date)
+                : toLocalDateTimeInput(parsed.date);
+            if (!curTask.exdates.includes(fmt)) curTask.exdates.push(fmt);
+          }
+        }
+      } else if (name === 'RDATE') {
+        for (const part of value.split(',')) {
+          const parsed = parseIcsDate(part, tzid, vtimezones);
+          if (parsed) {
+            const fmt =
+              parsed.allDay || valType === 'DATE'
+                ? toDateKey(parsed.date)
+                : toLocalDateTimeInput(parsed.date);
+            if (!curTask.rdates.includes(fmt)) curTask.rdates.push(fmt);
+          }
+        }
       } else if (!MANAGED_VTODO_PROPS.has(name)) {
         const clean = sanitizeRawIcsLine(line);
         if (clean) curTask.extraIcsLines.push(clean);
@@ -1028,6 +1087,9 @@ export function parseIcsComponents(
       remoteUid: t.uid,
       parentUid: t.parentUid,
       completedAt: t.completedAt,
+      recurrence: t.recurrence,
+      exdates: t.exdates.length > 0 ? [...t.exdates] : undefined,
+      rdates: t.rdates.length > 0 ? [...t.rdates] : undefined,
       extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         t.extraIcsSubcomponents.length > 0

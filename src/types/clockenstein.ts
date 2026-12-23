@@ -96,6 +96,9 @@ export interface TaskItem {
   remoteUid?: string;
   parentUid?: string; // RELATED-TO;RELTYPE=PARENT
   completedAt?: string;
+  recurrence?: RecurrenceRule;
+  exdates?: string[];
+  rdates?: string[];
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
 }

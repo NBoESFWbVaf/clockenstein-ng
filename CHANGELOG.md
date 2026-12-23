@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-23
+
+### Hinzugefügt
+- **Wiederkehrende `VTODO`-Aufgaben (`RRULE`, `EXDATE`, `RDATE`) in GTK3 & Web-Vorschau:**
+  - **RFC-5545-Import, Export & CalDAV-Sync:** `RRULE`, `EXDATE` und `RDATE` werden nun nativ für Aufgaben geparst, dedupliziert und im `.ics`-Export sowie per CalDAV-`PUT` ausgegeben.
+  - **Automatische Fortschreibung beim Abhaken:** Beim Abhaken einer wiederkehrenden Aufgabe wird anhand von `RRULE`, `EXDATE`, `RDATE`, `COUNT` und `UNTIL` automatisch die nächste Instanz berechnet; Start- und Fälligkeitsdatum werden passend verschoben, `COUNT` wird dekrementiert und die Aufgabe bleibt als `NEEDS-ACTION` für die nächste Runde offen. Nach Erreichen der letzten Instanz (`COUNT=1` oder `UNTIL`) wird die Aufgabe regulär als `COMPLETED` abgeschlossen.
+  - **Wiederholungs-Steuerung in der Oberfläche:** Neuer Auswahlpunkt „Wiederholung“ im Aufgaben-Editor (`Keine`, `Täglich`, `Werktags`, `Wöchentlich`, `Monatlich`, `Jährlich` sowie verlustfreier Erhalt komplexer Nextcloud-`RRULE`s als `Benutzerdefiniert`) und kompaktes Wiederholungs-Kennzeichen in der Aufgabenliste.
+
 ## [1.12.0] - 2026-12-23
 
 ### Hinzugefügt

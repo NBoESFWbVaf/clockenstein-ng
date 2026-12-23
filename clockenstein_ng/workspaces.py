@@ -15,7 +15,12 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 from .daemon import send_desktop_notification
 from .dialogs import open_task_editor_dialog
-from .ics import export_ics, import_ics_components
+from .ics import (
+    advance_recurring_task,
+    export_ics,
+    format_task_recurrence_label,
+    import_ics_components,
+)
 from .storage import (
     CALENDAR_PALETTE,
     GERMAN_WEEKDAYS_SHORT,
@@ -273,6 +278,9 @@ class TasksPage(Gtk.Box):
                     meta += f" · Start <tt>{GLib.markup_escape_text(str(task['start_date']))}</tt>"
                 if task.get("due_date"):
                     meta += f" · Fällig <tt>{GLib.markup_escape_text(str(task['due_date']))}</tt>"
+                rec_lbl = format_task_recurrence_label(task)
+                if rec_lbl:
+                    meta += f" · <span foreground='#0F766E'>↻ {GLib.markup_escape_text(rec_lbl)}</span>"
                 p_uid = str(task.get("parent_uid") or "").strip()
                 if p_uid and depth == 0 and p_uid in all_by_uid:
                     p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
@@ -307,12 +315,15 @@ class TasksPage(Gtk.Box):
         done = btn.get_active()
         for t in self.get_store()["tasks"]:
             if t["id"] == task_id:
-                t["completed"] = done
                 if done:
-                    t["status"] = "COMPLETED"
-                    t["percent_complete"] = 100
-                    t["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                    advanced, _next_iso = advance_recurring_task(t)
+                    if not advanced:
+                        t["completed"] = True
+                        t["status"] = "COMPLETED"
+                        t["percent_complete"] = 100
+                        t["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 else:
+                    t["completed"] = False
                     t["status"] = "NEEDS-ACTION"
                     t["percent_complete"] = 0
                     t.pop("completed_at", None)
@@ -360,6 +371,12 @@ class TasksPage(Gtk.Box):
                 task.pop("start_date", None)
             if not task.get("parent_uid"):
                 task.pop("parent_uid", None)
+            if not task.get("rrule"):
+                task.pop("rrule", None)
+            if str(task.get("recurrence") or "none").lower() == "none" and not task.get("rrule"):
+                task.pop("recurrence", None)
+                task.pop("exdates", None)
+                task.pop("rdates", None)
             st = str(task.get("status") or ("COMPLETED" if task.get("completed") else "NEEDS-ACTION")).upper()
             task["status"] = st
             task["completed"] = st == "COMPLETED"

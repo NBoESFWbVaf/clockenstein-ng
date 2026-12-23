@@ -1,4 +1,9 @@
-import { CalendarEvent, ExpandedEventInstance, RecurrenceRule } from '../types/clockenstein';
+import {
+  CalendarEvent,
+  ExpandedEventInstance,
+  RecurrenceRule,
+  TaskItem,
+} from '../types/clockenstein';
 
 export const GERMAN_MONTHS = [
   'Januar',
@@ -489,8 +494,8 @@ function weekStartForWkst(d: Date, wkst: number): Date {
   return addDays(day, -diff);
 }
 
-function buildEffectiveParsedRrule(ev: CalendarEvent): ParsedRrule | null {
-  const rec = ev.recurrence;
+function buildEffectiveParsedRrule(item: { recurrence?: RecurrenceRule }): ParsedRrule | null {
+  const rec = item.recurrence;
   if (!rec) return null;
   if (rec.rrule) {
     const parsed = parseRruleString(rec.rrule);
@@ -1035,4 +1040,185 @@ export function parseGermanQuickAdd(raw: string, baseDate = new Date()): ParsedQ
     allDay: false,
     location,
   };
+}
+
+export function isCustomTaskRrule(rec?: RecurrenceRule): boolean {
+  if (!rec) return false;
+  if (rec.interval && rec.interval > 1) return true;
+  if (rec.count !== undefined || rec.until) return true;
+  if (!rec.rrule) return false;
+  const parsed = parseRruleString(rec.rrule);
+  if (!parsed) return true;
+  if (parsed.interval !== 1) return true;
+  if (parsed.count !== undefined || parsed.until !== undefined) return true;
+  if (
+    parsed.bymonth?.length ||
+    parsed.bymonthday?.length ||
+    parsed.byyearday?.length ||
+    parsed.byweekno?.length ||
+    parsed.bysetpos?.length
+  ) {
+    return true;
+  }
+  if (parsed.freq === 'WEEKLY' && parsed.byday?.length) {
+    if (parsed.byday.some((b) => b.ordinal !== null)) return true;
+    const wds = new Set(parsed.byday.map((b) => b.weekday));
+    if (wds.size !== 5 || ![1, 2, 3, 4, 5].every((d) => wds.has(d))) return true;
+  } else if (parsed.byday?.length) {
+    return true;
+  }
+  return false;
+}
+
+export function formatTaskRecurrenceLabel(task: TaskItem): string {
+  const rec = task.recurrence;
+  const hasRrule = Boolean(rec?.rrule && rec.rrule.trim());
+  const simple = rec?.frequency || 'none';
+  if (!hasRrule && simple === 'none') {
+    return task.rdates && task.rdates.length > 0 ? 'Zusatztermine' : '';
+  }
+
+  const parsed = buildEffectiveParsedRrule(task);
+  if (parsed) {
+    let base = 'Wiederkehrend';
+    if (parsed.freq === 'DAILY') {
+      base = parsed.interval === 1 ? 'Täglich' : `Alle ${parsed.interval} Tage`;
+    } else if (parsed.freq === 'WEEKLY') {
+      const isWeekdays =
+        parsed.interval === 1 &&
+        Boolean(parsed.byday?.length) &&
+        parsed.byday!.every((b) => b.ordinal === null) &&
+        new Set(parsed.byday!.map((b) => b.weekday)).size === 5 &&
+        [1, 2, 3, 4, 5].every((d) => parsed.byday!.some((b) => b.weekday === d));
+      base = isWeekdays
+        ? 'Werktags'
+        : parsed.interval === 1
+          ? 'Wöchentlich'
+          : `Alle ${parsed.interval} Wochen`;
+    } else if (parsed.freq === 'MONTHLY') {
+      base = parsed.interval === 1 ? 'Monatlich' : `Alle ${parsed.interval} Monate`;
+    } else if (parsed.freq === 'YEARLY') {
+      base = parsed.interval === 1 ? 'Jährlich' : `Alle ${parsed.interval} Jahre`;
+    }
+    if (parsed.count !== undefined) {
+      base += ` (${parsed.count}×)`;
+    } else if (parsed.until) {
+      base += ` (bis ${pad2(parsed.until.getDate())}.${pad2(parsed.until.getMonth() + 1)}.${parsed.until.getFullYear()})`;
+    }
+    return base;
+  }
+
+  const labels: Record<string, string> = {
+    daily: 'Täglich',
+    weekdays: 'Werktags',
+    weekly: 'Wöchentlich',
+    monthly: 'Monatlich',
+    yearly: 'Jährlich',
+  };
+  return labels[simple] || '';
+}
+
+export function advanceRecurringTask(
+  task: TaskItem,
+  todayDate: Date = new Date()
+): { advanced: boolean; nextDate?: string; updatedTask: TaskItem } {
+  const parsedRule = buildEffectiveParsedRrule(task);
+  const rdatesRaw = (task.rdates || []).map((r) => r.trim()).filter(Boolean);
+  if (!parsedRule && rdatesRaw.length === 0) {
+    return { advanced: false, updatedTask: task };
+  }
+
+  const hasStart = Boolean(task.startDate && task.startDate.trim());
+  const hasDue = Boolean(task.dueDate && task.dueDate.trim());
+  let anchorDay: Date;
+  let dueDeltaDays: number | null = null;
+
+  if (hasStart) {
+    anchorDay = startOfDay(parseLocalDateTime(task.startDate!.trim()));
+    if (hasDue) {
+      const dueDay = startOfDay(parseLocalDateTime(task.dueDate!.trim()));
+      dueDeltaDays = Math.round((dueDay.getTime() - anchorDay.getTime()) / 86400000);
+    }
+  } else if (hasDue) {
+    anchorDay = startOfDay(parseLocalDateTime(task.dueDate!.trim()));
+  } else {
+    anchorDay = startOfDay(todayDate);
+  }
+
+  const exDays = new Set<string>();
+  for (const ex of task.exdates || []) {
+    const clean = ex.trim();
+    if (clean) exDays.add(clean.slice(0, 10));
+  }
+
+  const anchorMs = anchorDay.getTime();
+  let rruleDates: Date[] = [];
+  if (parsedRule && (parsedRule.count === undefined || parsedRule.count > 1)) {
+    const horizonYears = Math.max(5, Math.min(25, parsedRule.interval * 4));
+    const winStart = addDays(anchorDay, 1);
+    const winEnd = addDays(anchorDay, 366 * horizonYears);
+    rruleDates = generateRruleStartDates(anchorDay, parsedRule, winStart, winEnd).map((d) =>
+      startOfDay(d)
+    );
+  }
+
+  const candMap = new Map<string, Date>();
+  for (const d of rruleDates) {
+    const key = toDateKey(d);
+    if (d.getTime() > anchorMs && !exDays.has(key)) {
+      candMap.set(key, d);
+    }
+  }
+  for (const rRaw of rdatesRaw) {
+    const rDay = startOfDay(parseLocalDateTime(rRaw));
+    const key = toDateKey(rDay);
+    if (rDay.getTime() > anchorMs && !exDays.has(key)) {
+      candMap.set(key, rDay);
+    }
+  }
+
+  if (candMap.size === 0) {
+    return { advanced: false, updatedTask: task };
+  }
+
+  const nextDay = Array.from(candMap.values()).sort((a, b) => a.getTime() - b.getTime())[0];
+  const nextIso = toDateKey(nextDay);
+  const nextMs = nextDay.getTime();
+
+  let nextRecurrence = task.recurrence ? { ...task.recurrence } : undefined;
+  if (parsedRule && parsedRule.count !== undefined && nextRecurrence) {
+    const skippedBefore = rruleDates.filter((d) => d.getTime() < nextMs).length;
+    const newCount = Math.max(1, parsedRule.count - (1 + skippedBefore));
+    nextRecurrence.count = newCount;
+    if (nextRecurrence.rrule) {
+      nextRecurrence.rrule = nextRecurrence.rrule.replace(/\bCOUNT=\d+/i, `COUNT=${newCount}`);
+    }
+  }
+
+  const keptEx = (task.exdates || []).filter(
+    (ex) => startOfDay(parseLocalDateTime(ex.trim())).getTime() > anchorMs
+  );
+  const keptR = rdatesRaw.filter(
+    (rd) => startOfDay(parseLocalDateTime(rd)).getTime() > nextMs
+  );
+
+  const updatedTask: TaskItem = {
+    ...task,
+    startDate: hasStart ? nextIso : task.startDate,
+    dueDate: hasStart
+      ? dueDeltaDays !== null
+        ? toDateKey(addDays(nextDay, dueDeltaDays))
+        : task.dueDate
+      : nextIso,
+    recurrence: nextRecurrence,
+    exdates: keptEx.length > 0 ? keptEx : undefined,
+    rdates: keptR.length > 0 ? keptR : undefined,
+    completed: false,
+    status: 'NEEDS-ACTION',
+    percentComplete: 0,
+    completedAt: undefined,
+    scheduledEventId: undefined,
+  };
+
+  return { advanced: true, nextDate: nextIso, updatedTask };
 }
