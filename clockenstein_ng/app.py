@@ -17,7 +17,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import __app_id__, __app_name__, __version__
-from .calendar_views import CalendarViewsWidget
+from .calendar_views import CalendarViewsWidget, SidebarMiniCalendar
 from .daemon import send_desktop_notification
 from .dialogs import open_event_editor_dialog, open_quick_add_dialog, open_settings_dialog
 from .storage import (
@@ -268,16 +268,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         mini_hdr.pack_end(mini_nav, False, False, 0)
         cal_wrap.pack_start(mini_hdr, False, False, 0)
 
-        self.mini_calendars: list[tuple[int, Gtk.Calendar]] = []
+        self.mini_calendars: list[tuple[int, SidebarMiniCalendar]] = []
         for offset in (-1, 0, 1):
-            cal = Gtk.Calendar()
-            cal.set_display_options(
-                Gtk.CalendarDisplayOptions.SHOW_HEADING
-                | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
-                | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
-                | Gtk.CalendarDisplayOptions.NO_MONTH_CHANGE
-            )
-            cal.connect("day-selected", self._on_mini_calendar_day_selected)
+            cal = SidebarMiniCalendar(on_select_date=self._on_mini_calendar_date_selected)
             self.mini_calendars.append((offset, cal))
             cal_wrap.pack_start(cal, False, False, 0)
 
@@ -517,38 +510,33 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._render_mini_calendars()
 
     def _render_mini_calendars(self) -> None:
-        self._syncing_calendar = True
-        try:
-            for offset, cal in self.mini_calendars:
-                y, m = self._shift_year_month(
-                    self.mini_center_year, self.mini_center_month, offset
-                )
-                cal.select_month(m - 1, y)
-                if self.selected_date.year == y and self.selected_date.month == m:
-                    cal.select_day(self.selected_date.day)
-                else:
-                    cal.select_day(0)
-        finally:
-            self._syncing_calendar = False
         self._refresh_mini_calendar_marks()
 
     def _refresh_mini_calendar_marks(self) -> None:
-        for _offset, cal in self.mini_calendars:
-            year, month_zero, _day = cal.get_date()
-            month = month_zero + 1
-            cal.clear_marks()
-            days_in_month = calendar.monthrange(year, month)[1]
-            for day_num in range(1, days_in_month + 1):
-                if get_day_instances(self.store, date(year, month, day_num), only_visible=True):
-                    cal.mark_day(day_num)
+        show_kw = bool(self.store["settings"].get("show_week_numbers", True))
+        for offset, cal in self.mini_calendars:
+            y, m = self._shift_year_month(
+                self.mini_center_year, self.mini_center_month, offset
+            )
+            days_in_month = calendar.monthrange(y, m)[1]
+            marked_days = {
+                day_num
+                for day_num in range(1, days_in_month + 1)
+                if get_day_instances(self.store, date(y, m, day_num), only_visible=True)
+            }
+            cal.set_month(
+                year=y,
+                month=m,
+                selected_date=self.selected_date,
+                marked_days=marked_days,
+                show_week_numbers=show_kw,
+                is_center=(offset == 0),
+            )
 
-    def _on_mini_calendar_day_selected(self, cal: Gtk.Calendar) -> None:
+    def _on_mini_calendar_date_selected(self, chosen: date) -> None:
         if self._syncing_calendar:
             return
-        year, month_zero, day = cal.get_date()
-        if day <= 0:
-            return
-        self.selected_date = date(year, month_zero + 1, day)
+        self.selected_date = chosen
         self._sync_mini_calendar_date()
         if self.active_section != "calendar":
             self.switch_section("calendar")

@@ -34,6 +34,41 @@ TIME_AXIS_WIDTH = 64
 DND_EVENT_TARGETS = [Gtk.TargetEntry.new("text/plain", Gtk.TargetFlags.SAME_APP, 0)]
 
 
+_EVENT_CHIP_PROVIDERS: dict[tuple[str, bool], Gtk.CssProvider] = {}
+
+
+def _apply_event_surface_css(widget: Gtk.Widget, hex_color: str, is_agenda: bool = False) -> None:
+    """Gibt Termin-Chips/-Zeilen eine kraeftige, kaum transparente Flaeche mit Farbakzent."""
+    clean = (hex_color or "#1E8E5A").strip()
+    if not clean.startswith("#") or len(clean) != 7:
+        clean = "#1E8E5A"
+    key = (clean.lower(), is_agenda)
+    provider = _EVENT_CHIP_PROVIDERS.get(key)
+    if provider is None:
+        r, g, b = hex_to_rgba_tuple(clean)
+        ri, gi_c, bi = int(round(r * 255)), int(round(g * 255)), int(round(b * 255))
+        mix_factor = 0.18 if is_agenda else 0.30
+        border_alpha = 0.52 if is_agenda else 0.78
+        radius = 6 if is_agenda else 4
+        css = (
+            f"button {{"
+            f"  background-image: none;"
+            f"  background-color: mix(@theme_base_color, {clean}, {mix_factor:.2f});"
+            f"  border: 1px solid rgba({ri}, {gi_c}, {bi}, {border_alpha:.2f});"
+            f"  border-left: 3px solid {clean};"
+            f"  border-radius: {radius}px;"
+            f"}}"
+            f"button:hover {{"
+            f"  background-image: none;"
+            f"  background-color: mix(@theme_base_color, {clean}, {min(0.45, mix_factor + 0.08):.2f});"
+            f"}}"
+        ).encode("utf-8")
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        _EVENT_CHIP_PROVIDERS[key] = provider
+    widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
 def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
     r = min(r, w / 2.0, h / 2.0)
     cr.new_sub_path()
@@ -42,6 +77,235 @@ def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> 
     cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
     cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
     cr.close_path()
+
+
+class SidebarMiniCalendar(Gtk.DrawingArea):
+    """Kompakter GTK3+Cairo Mini-Kalender fuer die Seitenleiste mit klaren Termin-Markierungspunkten."""
+
+    def __init__(self, on_select_date: Callable[[date], None]) -> None:
+        super().__init__()
+        self.on_select_date = on_select_date
+        today = date.today()
+        self._year: int = today.year
+        self._month: int = today.month
+        self._selected_date: date = today
+        self._marked_days: set[int] = set()
+        self._show_week_numbers: bool = True
+        self._is_center: bool = False
+        self._hover_day: int | None = None
+        self._day_boxes: list[tuple[float, float, float, float, int]] = []
+
+        self.set_size_request(180, 188)
+        self.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+        )
+        self.connect("draw", self._on_draw)
+        self.connect("button-press-event", self._on_button_press)
+        self.connect("motion-notify-event", self._on_motion)
+        self.connect("leave-notify-event", self._on_leave)
+
+    def _compute_weeks(self) -> list[list[int]]:
+        first_wd, days_in_month = calendar.monthrange(self._year, self._month)
+        cells: list[int] = [0] * first_wd + list(range(1, days_in_month + 1))
+        while len(cells) % 7 != 0:
+            cells.append(0)
+        return [cells[i : i + 7] for i in range(0, len(cells), 7)]
+
+    def set_month(
+        self,
+        year: int,
+        month: int,
+        selected_date: date,
+        marked_days: set[int],
+        show_week_numbers: bool = True,
+        is_center: bool = False,
+    ) -> None:
+        self._year = year
+        self._month = month
+        self._selected_date = selected_date
+        self._marked_days = set(marked_days)
+        self._show_week_numbers = show_week_numbers
+        self._is_center = is_center
+        weeks = self._compute_weeks()
+        needed_h = 8 + 22 + 18 + len(weeks) * 24 + 8
+        self.set_size_request(180, needed_h)
+        self.queue_resize()
+        self.queue_draw()
+
+    def _hit_test_day(self, x: float, y: float) -> int | None:
+        for bx, by, bw, bh, day_num in self._day_boxes:
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                return day_num
+        return None
+
+    def _on_motion(self, _widget: Gtk.Widget, event: Gdk.EventMotion) -> bool:
+        hovered = self._hit_test_day(event.x, event.y)
+        if hovered != self._hover_day:
+            self._hover_day = hovered
+            self.queue_draw()
+        return False
+
+    def _on_leave(self, _widget: Gtk.Widget, _event: Gdk.EventCrossing) -> bool:
+        if self._hover_day is not None:
+            self._hover_day = None
+            self.queue_draw()
+        return False
+
+    def _on_button_press(self, _widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
+        if event.button != 1:
+            return False
+        day_num = self._hit_test_day(event.x, event.y)
+        if day_num is not None:
+            self.on_select_date(date(self._year, self._month, day_num))
+            return True
+        return False
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        w = float(alloc.width)
+        h = float(alloc.height)
+        if w < 40 or h < 40:
+            return False
+
+        style_ctx = widget.get_style_context()
+        fg = style_ctx.get_color(Gtk.StateFlags.NORMAL)
+        bg_found, bg = style_ctx.lookup_color("theme_bg_color")
+        if not bg_found:
+            bg = Gdk.RGBA(0.95, 0.96, 0.97, 1.0)
+        base_found, base = style_ctx.lookup_color("theme_base_color")
+        if not base_found:
+            base = Gdk.RGBA(1.0, 1.0, 1.0, 1.0)
+        border_found, border = style_ctx.lookup_color("borders")
+        if not border_found:
+            border = Gdk.RGBA(0.7, 0.72, 0.75, 1.0)
+        is_dark = (base.red + base.green + base.blue) / 3.0 < 0.45
+
+        # Einheitliche abgerundete Karte (gleicher Radius fuer alle Mini-Kalender)
+        _rounded_rect(cr, 0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0), 8.0)
+        cr.set_source_rgba(bg.red, bg.green, bg.blue, 0.65 if is_dark else 0.55)
+        cr.fill_preserve()
+        cr.set_source_rgba(border.red, border.green, border.blue, 0.85)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        pad_x = 8.0
+        pad_top = 7.0
+        inner_w = max(40.0, w - 2.0 * pad_x)
+
+        # Monatsname + Jahr (ohne extra Rahmen)
+        title_layout = PangoCairo.create_layout(cr)
+        title_layout.set_font_description(Pango.FontDescription("Sans Bold 8.5"))
+        title_layout.set_text(f"{GERMAN_MONTHS[self._month - 1]} {self._year}", -1)
+        if self._is_center:
+            if is_dark:
+                cr.set_source_rgba(0.43, 0.91, 0.72, 0.98)
+            else:
+                cr.set_source_rgba(0.08, 0.47, 0.30, 0.98)
+        else:
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.92)
+        cr.move_to(pad_x + 2.0, pad_top)
+        PangoCairo.show_layout(cr, title_layout)
+
+        cols = 8 if self._show_week_numbers else 7
+        col_w = inner_w / float(cols)
+        header_y = pad_top + 21.0
+
+        hdr_font = Pango.FontDescription("Sans 7.2")
+        kw_font = Pango.FontDescription("monospace 7.0")
+        day_font = Pango.FontDescription("monospace 7.8")
+        day_bold_font = Pango.FontDescription("monospace Bold 7.8")
+
+        # Kopfzeile: KW + Mo..So
+        headers = (["KW"] if self._show_week_numbers else []) + list(GERMAN_WEEKDAYS_SHORT)
+        for idx, text in enumerate(headers):
+            hl = PangoCairo.create_layout(cr)
+            hl.set_font_description(kw_font if (self._show_week_numbers and idx == 0) else hdr_font)
+            hl.set_text(text, -1)
+            tw, _th = hl.get_pixel_size()
+            cx = pad_x + idx * col_w + (col_w - tw) / 2.0
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.45 if (self._show_week_numbers and idx == 0) else 0.62)
+            cr.move_to(cx, header_y)
+            PangoCairo.show_layout(cr, hl)
+
+        weeks = self._compute_weeks()
+        grid_top = header_y + 18.0
+        row_h = 24.0
+        today = date.today()
+        self._day_boxes = []
+
+        for w_idx, row in enumerate(weeks):
+            ry = grid_top + w_idx * row_h
+
+            # KW-Spalte
+            if self._show_week_numbers:
+                first_day = next((d for d in row if d > 0), 1)
+                kw = date(self._year, self._month, first_day).isocalendar().week
+                kl = PangoCairo.create_layout(cr)
+                kl.set_font_description(kw_font)
+                kl.set_text(f"{kw:02d}", -1)
+                kw_w, kw_h = kl.get_pixel_size()
+                cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.45)
+                cr.move_to(pad_x + (col_w - kw_w) / 2.0, ry + (row_h - kw_h) / 2.0 - 1.0)
+                PangoCairo.show_layout(cr, kl)
+
+            for d_idx, day_num in enumerate(row):
+                if day_num <= 0:
+                    continue
+                col_idx = d_idx + (1 if self._show_week_numbers else 0)
+                cell_x = pad_x + col_idx * col_w
+                cell_y = ry
+                self._day_boxes.append((cell_x, cell_y, col_w, row_h, day_num))
+
+                cur_date = date(self._year, self._month, day_num)
+                is_selected = cur_date == self._selected_date
+                is_today = cur_date == today
+                is_hovered = self._hover_day == day_num
+                has_event = day_num in self._marked_days
+
+                pill_w = min(col_w - 2.0, 24.0)
+                pill_h = row_h - 2.0
+                pill_x = cell_x + (col_w - pill_w) / 2.0
+                pill_y = cell_y + 1.0
+
+                if is_selected:
+                    _rounded_rect(cr, pill_x, pill_y, pill_w, pill_h, 5.0)
+                    cr.set_source_rgba(0.118, 0.557, 0.353, 1.0)
+                    cr.fill()
+                elif is_today:
+                    _rounded_rect(cr, pill_x, pill_y, pill_w, pill_h, 5.0)
+                    cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.18 if is_dark else 0.12)
+                    cr.fill()
+                elif is_hovered:
+                    _rounded_rect(cr, pill_x, pill_y, pill_w, pill_h, 5.0)
+                    cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.10)
+                    cr.fill()
+
+                dl = PangoCairo.create_layout(cr)
+                dl.set_font_description(day_bold_font if (is_selected or is_today) else day_font)
+                dl.set_text(str(day_num), -1)
+                dw, dh = dl.get_pixel_size()
+                if is_selected:
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+                else:
+                    cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.94 if is_today else 0.88)
+                text_y = pill_y + (pill_h - dh) / 2.0 - (2.0 if has_event else 0.5)
+                cr.move_to(pill_x + (pill_w - dw) / 2.0, text_y)
+                PangoCairo.show_layout(cr, dl)
+
+                # Klar sichtbarer Termin-Markierungspunkt unter dem Datum
+                if has_event:
+                    if is_selected:
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+                    elif is_dark:
+                        cr.set_source_rgba(0.29, 0.87, 0.62, 0.98)
+                    else:
+                        cr.set_source_rgba(0.118, 0.557, 0.353, 0.98)
+                    cr.arc(pill_x + pill_w / 2.0, pill_y + pill_h - 3.6, 2.2, 0, 2 * math.pi)
+                    cr.fill()
+
+        return False
 
 
 class TimelineCanvas(Gtk.DrawingArea):
@@ -357,21 +621,38 @@ class TimelineCanvas(Gtk.DrawingArea):
                 )
                 fade = 0.35 if is_being_dragged else (max(0.0, 1.0 - p * 1.25) if strictly_off else 1.0)
 
-                _rounded_rect(
-                    cr,
-                    math.floor(box_x) + 0.5,
-                    math.floor(top_y) + 0.5,
-                    max(1.0, math.floor(box_w)),
-                    max(1.0, math.floor(box_h)),
-                    4.0,
-                )
-                cr.set_source_rgba(r, g, b, (0.22 if is_dark else 0.14) * fade)
-                cr.fill_preserve()
+                rx = math.floor(box_x) + 0.5
+                ry = math.floor(top_y) + 0.5
+                rw = max(1.0, math.floor(box_w))
+                rh = max(1.0, math.floor(box_h))
 
+                # Deckende, farbige Flaeche (mischt Kalenderfarbe mit Hintergrund, damit Rasterlinien nicht durchscheinen)
+                mix_ratio = 0.40 if is_dark else 0.28
+                fill_r = bg_rgba.red * (1.0 - mix_ratio) + r * mix_ratio
+                fill_g = bg_rgba.green * (1.0 - mix_ratio) + g * mix_ratio
+                fill_b = bg_rgba.blue * (1.0 - mix_ratio) + b * mix_ratio
+
+                _rounded_rect(cr, rx, ry, rw, rh, 4.0)
+                cr.set_source_rgba(fill_r, fill_g, fill_b, 0.97 * fade)
+                cr.fill()
+
+                # Kraeftiger 3px Farbakzent links (sauber in die abgerundete Karte geclippt)
+                cr.save()
+                _rounded_rect(cr, rx, ry, rw, rh, 4.0)
+                cr.clip()
                 if has_conflict:
-                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.9 * fade)
+                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.98 * fade)
                 else:
-                    cr.set_source_rgba(r, g, b, 0.65 * fade)
+                    cr.set_source_rgba(r, g, b, 0.98 * fade)
+                cr.rectangle(rx, ry, 3.0, rh)
+                cr.fill()
+                cr.restore()
+
+                _rounded_rect(cr, rx, ry, rw, rh, 4.0)
+                if has_conflict:
+                    cr.set_source_rgba(0.85, 0.47, 0.02, 0.95 * fade)
+                else:
+                    cr.set_source_rgba(r, g, b, 0.85 * fade)
                 cr.set_line_width(1.0)
                 cr.stroke()
 
@@ -395,23 +676,23 @@ class TimelineCanvas(Gtk.DrawingArea):
 
                 # Clip Text sauber in den Terminblock
                 cr.save()
-                cr.rectangle(box_x + 4.0, top_y + 1.0, max(1.0, box_w - 8.0), max(1.0, box_h - 2.0))
+                cr.rectangle(box_x + 5.0, top_y + 1.0, max(1.0, box_w - 9.0), max(1.0, box_h - 2.0))
                 cr.clip()
 
                 # Farbpunkt
                 cr.set_source_rgba(r, g, b, fade)
-                cr.arc(box_x + 9.0, top_y + 9.0, 2.8, 0, 2 * math.pi)
+                cr.arc(box_x + 10.0, top_y + 9.0, 2.8, 0, 2 * math.pi)
                 cr.fill()
 
                 # Titel
                 t_layout = PangoCairo.create_layout(cr)
                 t_layout.set_font_description(title_font)
                 t_layout.set_ellipsize(Pango.EllipsizeMode.END)
-                t_layout.set_width(int(max(10.0, box_w - 20.0) * Pango.SCALE))
+                t_layout.set_width(int(max(10.0, box_w - 21.0) * Pango.SCALE))
                 prefix = "⚠ " if has_conflict else ""
                 t_layout.set_text(f"{prefix}{ev.get('title', 'Termin')}", -1)
-                cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.96 * fade)
-                cr.move_to(box_x + 15.0, top_y + 2.0)
+                cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.98 * fade)
+                cr.move_to(box_x + 16.0, top_y + 2.0)
                 PangoCairo.show_layout(cr, t_layout)
 
                 # Uhrzeit + Ort + optionale Beschreibung
@@ -421,7 +702,7 @@ class TimelineCanvas(Gtk.DrawingArea):
                     m_layout = PangoCairo.create_layout(cr)
                     m_layout.set_font_description(meta_font)
                     m_layout.set_ellipsize(Pango.EllipsizeMode.END)
-                    m_layout.set_width(int(max(10.0, box_w - 12.0) * Pango.SCALE))
+                    m_layout.set_width(int(max(10.0, box_w - 13.0) * Pango.SCALE))
                     loc = f" · {ev['location']}" if ev.get("location") else ""
                     if want_desc and box_h < 44.0:
                         m_layout.set_text(
@@ -430,8 +711,8 @@ class TimelineCanvas(Gtk.DrawingArea):
                         )
                     else:
                         m_layout.set_text(f"{s_dt.strftime('%H:%M')}–{e_dt.strftime('%H:%M')}{loc}", -1)
-                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.72 * fade)
-                    cr.move_to(box_x + 6.0, top_y + 16.0)
+                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.84 * fade)
+                    cr.move_to(box_x + 7.0, top_y + 16.0)
                     PangoCairo.show_layout(cr, m_layout)
 
                 if want_desc and box_h >= 44.0:
@@ -439,11 +720,11 @@ class TimelineCanvas(Gtk.DrawingArea):
                     d_layout.set_font_description(desc_font)
                     d_layout.set_wrap(Pango.WrapMode.WORD_CHAR)
                     d_layout.set_ellipsize(Pango.EllipsizeMode.END)
-                    d_layout.set_width(int(max(10.0, box_w - 12.0) * Pango.SCALE))
+                    d_layout.set_width(int(max(10.0, box_w - 13.0) * Pango.SCALE))
                     d_layout.set_height(int(max(10.0, box_h - 32.0) * Pango.SCALE))
                     d_layout.set_text(desc_clean, -1)
-                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.80 * fade)
-                    cr.move_to(box_x + 6.0, top_y + 29.0)
+                    cr.set_source_rgba(fg_rgba.red, fg_rgba.green, fg_rgba.blue, 0.88 * fade)
+                    cr.move_to(box_x + 7.0, top_y + 29.0)
                     PangoCairo.show_layout(cr, d_layout)
 
                 cr.restore()
@@ -1063,6 +1344,7 @@ class CalendarViewsWidget(Gtk.Box):
                     chip = Gtk.Button()
                     chip.set_relief(Gtk.ReliefStyle.NONE)
                     chip.get_style_context().add_class("cn-event-chip")
+                    _apply_event_surface_css(chip, color, is_agenda=False)
                     lbl = Gtk.Label()
                     lbl.set_markup(
                         f"<span foreground='{color}'>●</span> <small>{GLib.markup_escape_text(time_prefix + ev['title'])}</small>"
@@ -1165,6 +1447,7 @@ class CalendarViewsWidget(Gtk.Box):
                 b = Gtk.Button()
                 b.set_relief(Gtk.ReliefStyle.NONE)
                 b.get_style_context().add_class("cn-event-chip")
+                _apply_event_surface_css(b, color, is_agenda=False)
                 l = Gtk.Label()
                 desc_snippet = " ".join((ev.get("description") or "").split())
                 desc_markup = (
@@ -1492,6 +1775,7 @@ class CalendarViewsWidget(Gtk.Box):
                 color = src.get("color", "#1E8E5A")
                 row_btn = Gtk.Button()
                 row_btn.set_relief(Gtk.ReliefStyle.NONE)
+                _apply_event_surface_css(row_btn, color, is_agenda=True)
                 row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
                 row_box.set_border_width(6)
 

@@ -1,3 +1,17 @@
+clockenstein-ng (1.8.1-1) unstable; urgency=medium
+
+  * Geringere Transparenz der Termineintraege: Terminbloecke im Zeitraster
+    sowie Termin-Chips in Monats-, Ganztaegig- und Agendaansicht nutzen nun
+    deckende, farbige Flaechen mit 3px Farbakzent links (ohne durchscheinende
+    Rasterlinien) in GTK3 und Web-Vorschau.
+  * Termin-Markierungen in der linken Spalte (GTK3): Die Mini-Kalender in der
+    Seitenleiste rendern nun per GTK3+Cairo klar sichtbare gruene
+    Markierungspunkte unter jedem Tag mit Terminen — identisch zur Web-Vorschau.
+  * Robustere Linux-Installation: install.sh bereinigt ueberlagernde Altkopien
+    unter ~/.local bzw. /usr/local und verwendet --reinstall fuer .deb-Updates.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Tue, 22 Dec 2026 21:00:00 +0100
+
 clockenstein-ng (1.8.0-1) unstable; urgency=medium
 
   * 500ms Slide-Animationen: Randzeiten in der Tages- und Wochenansicht gleiten

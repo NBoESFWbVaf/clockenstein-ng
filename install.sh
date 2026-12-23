@@ -3,17 +3,28 @@
 # clockenstein-ng — Nativer Linux GTK3 Installer (Linux Mint / Debian / Ubuntu)
 #
 # Nutzung:
-#   ./install.sh            -> Benutzer-Installation nach ~/.local (kein sudo)
+#   ./install.sh               -> Benutzer-Installation nach ~/.local (kein sudo)
 #   sudo ./install.sh --system -> Systemweite Installation nach /usr/local
-#   ./install.sh --deb      -> Baut und installiert das Debian-Paket (.deb)
+#   ./install.sh --deb         -> Baut und installiert das Debian-Paket (.deb)
 # ==============================================================================
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:-user}"
+APP_VER="$(cat "${REPO_DIR}/VERSION" 2>/dev/null || echo "unbekannt")"
+PYTHON_BIN="$(command -v /usr/bin/python3 || command -v python3)"
+
+# Ermittelt das Benutzer-Home auch bei Aufruf ueber sudo
+TARGET_USER_HOME="${HOME}"
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+  SUDO_HOME="$(getent passwd "${SUDO_USER}" | cut -d: -f6 || true)"
+  if [ -n "${SUDO_HOME}" ]; then
+    TARGET_USER_HOME="${SUDO_HOME}"
+  fi
+fi
 
 check_python_gtk3() {
-  if ! python3 -c "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('PangoCairo', '1.0'); from gi.repository import Gtk, PangoCairo; import cairo" >/dev/null 2>&1; then
+  if ! "${PYTHON_BIN}" -c "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('PangoCairo', '1.0'); from gi.repository import Gtk, PangoCairo; import cairo" >/dev/null 2>&1; then
     echo "Fehlende Systempakete: python3-gi / python3-gi-cairo / gir1.2-gtk-3.0."
     echo "Bitte installieren Sie diese zuerst mit:"
     echo "  sudo apt update && sudo apt install -y python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin"
@@ -21,18 +32,72 @@ check_python_gtk3() {
   fi
 }
 
+cleanup_user_shadow_install() {
+  local uhome="$1"
+  local found=0
+  for d in "${uhome}"/.local/lib/python*/site-packages/clockenstein_ng; do
+    if [ -d "${d}" ]; then
+      rm -rf "${d}"
+      found=1
+    fi
+  done
+  for f in \
+    "${uhome}/.local/bin/clockenstein-ng" \
+    "${uhome}/.local/bin/clockenstein-ng-agent" \
+    "${uhome}/.local/share/applications/clockenstein-ng.desktop" \
+    "${uhome}/.config/systemd/user/clockenstein-ng-agent.service"; do
+    if [ -e "${f}" ]; then
+      rm -f "${f}"
+      found=1
+    fi
+  done
+  if [ "${found}" -eq 1 ]; then
+    echo "==> Aeltere Benutzer-Installation unter ${uhome}/.local entfernt (verhindert Versions-Ueberlagerung)."
+  fi
+}
+
+cleanup_usr_local_shadow_install() {
+  local found=0
+  for d in /usr/local/lib/python*/dist-packages/clockenstein_ng /usr/local/lib/python*/site-packages/clockenstein_ng; do
+    if [ -d "${d}" ]; then
+      sudo rm -rf "${d}"
+      found=1
+    fi
+  done
+  for f in \
+    /usr/local/bin/clockenstein-ng \
+    /usr/local/bin/clockenstein-ng-agent \
+    /usr/local/share/applications/clockenstein-ng.desktop \
+    /usr/local/lib/systemd/user/clockenstein-ng-agent.service; do
+    if [ -e "${f}" ]; then
+      sudo rm -f "${f}"
+      found=1
+    fi
+  done
+  if [ "${found}" -eq 1 ]; then
+    echo "==> Aeltere /usr/local-Installation entfernt (verhindert Versions-Ueberlagerung)."
+  fi
+}
+
 if [ "${MODE}" = "--deb" ]; then
-  echo "==> Baue natives Debian-Paket (.deb) fuer clockenstein-ng..."
+  echo "==> Baue natives Debian-Paket (.deb) fuer clockenstein-ng v${APP_VER}..."
   sudo apt-get update
   sudo apt-get install -y debhelper dpkg-dev meson ninja-build python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin
   cd "${REPO_DIR}"
   dpkg-buildpackage -us -uc -b
   DEB_FILE="$(ls -t ../clockenstein-ng_*.deb | head -n 1)"
   echo "==> Installiere ${DEB_FILE}..."
-  sudo apt-get install -y "${DEB_FILE}"
-  systemctl --user daemon-reload || true
-  systemctl --user enable --now clockenstein-ng-agent.service || true
-  echo "Fertig! Starten Sie 'clockenstein-ng' ueber das Anwendungsmenue oder im Terminal."
+  sudo apt-get install -y --reinstall "${DEB_FILE}"
+  cleanup_user_shadow_install "${TARGET_USER_HOME}"
+  cleanup_usr_local_shadow_install
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload || true
+    systemctl --user enable clockenstein-ng-agent.service || true
+    systemctl --user restart clockenstein-ng-agent.service || true
+  fi
+  echo "==> Pruefe aktive Python-Installation:"
+  "${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)"
+  echo "Fertig! Bitte eine eventuell laufende clockenstein-ng Instanz beenden und neu starten."
   exit 0
 fi
 
@@ -40,21 +105,23 @@ check_python_gtk3
 
 if [ "${MODE}" = "--system" ]; then
   PREFIX="/usr/local"
-  PY_SITE="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+  PY_SITE="$("${PYTHON_BIN}" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
   BIN_DIR="${PREFIX}/bin"
   APP_DIR="${PREFIX}/share/applications"
   UNIT_DIR="${PREFIX}/lib/systemd/user"
+  cleanup_user_shadow_install "${TARGET_USER_HOME}"
 else
   PREFIX="${HOME}/.local"
-  PY_SITE="$(python3 -m site --user-site)"
+  PY_SITE="$("${PYTHON_BIN}" -m site --user-site)"
   BIN_DIR="${PREFIX}/bin"
   APP_DIR="${PREFIX}/share/applications"
   UNIT_DIR="${HOME}/.config/systemd/user"
 fi
 
-echo "==> Installiere clockenstein-ng nach ${PREFIX}..."
+echo "==> Installiere clockenstein-ng v${APP_VER} nach ${PREFIX}..."
 mkdir -p "${PY_SITE}/clockenstein_ng" "${BIN_DIR}" "${APP_DIR}" "${UNIT_DIR}"
 
+rm -rf "${PY_SITE}/clockenstein_ng/__pycache__"
 cp "${REPO_DIR}"/clockenstein_ng/*.py "${PY_SITE}/clockenstein_ng/"
 install -m 755 "${REPO_DIR}/bin/clockenstein-ng" "${BIN_DIR}/clockenstein-ng"
 install -m 755 "${REPO_DIR}/bin/clockenstein-ng-agent" "${BIN_DIR}/clockenstein-ng-agent"
@@ -64,6 +131,10 @@ install -m 644 "${REPO_DIR}/data/clockenstein-ng-agent.service" "${UNIT_DIR}/clo
 if [ "${MODE}" != "--system" ]; then
   sed -i "s|^Exec=clockenstein-ng|Exec=${BIN_DIR}/clockenstein-ng|" "${APP_DIR}/clockenstein-ng.desktop"
   sed -i "s|^ExecStart=.*|ExecStart=${BIN_DIR}/clockenstein-ng-agent|" "${UNIT_DIR}/clockenstein-ng-agent.service"
+  if [ -x "/usr/bin/clockenstein-ng" ] || [ -x "/usr/local/bin/clockenstein-ng" ]; then
+    echo "Hinweis: Es existiert zusaetzlich eine systemweite Installation (/usr/bin oder /usr/local/bin)."
+    echo "         Falls ueber das Menue noch eine aeltere Version startet, nutzen Sie './install.sh --deb' oder 'sudo ./install.sh --system'."
+  fi
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -72,9 +143,12 @@ fi
 
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload || true
-  systemctl --user enable --now clockenstein-ng-agent.service || true
+  systemctl --user enable clockenstein-ng-agent.service || true
+  systemctl --user restart clockenstein-ng-agent.service || true
 fi
 
+echo "==> Pruefe aktive Python-Installation:"
+"${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)"
 echo ""
-echo "Fertig! clockenstein-ng (GTK3) wurde erfolgreich installiert."
-echo "Starten ueber das Startmenue ('Clockenstein NG') oder im Terminal: ${BIN_DIR}/clockenstein-ng"
+echo "Fertig! clockenstein-ng v${APP_VER} (GTK3) wurde erfolgreich installiert."
+echo "Bitte eine laufende Instanz vorher komplett schliessen und neu starten: ${BIN_DIR}/clockenstein-ng"

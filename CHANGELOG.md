@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-22
+
+### Verbessert
+- **Geringere Transparenz der Termineinträge:** Terminblöcke in der Tages- und Wochenansicht sowie Termin-Chips in der Monats-, Ganztägig- und Agendaansicht besitzen nun eine deutlich deckendere, farbige Oberfläche mit 3px-Farbakzent links, sodass Rasterlinien nicht mehr durchscheinen (GTK3 & Web-Vorschau, Hell- & Dunkelmodus).
+- **Termin-Markierungen in den Mini-Kalendern der linken Spalte (GTK3):** Die 1- bzw. 3-Monats-Kalender in der linken Seitenleiste nutzen nun eine eigene GTK3+Cairo-Darstellung mit deutlich sichtbaren Markierungspunkten unter jedem Tag mit Terminen (weiß auf dem ausgewählten Tag, smaragdgrün auf allen übrigen Tagen) — 1:1 wie in der Web-Vorschau.
+- **Robustere Installation (`install.sh`):** Entfernt überlagernde Altkopien unter `~/.local` bzw. `/usr/local`, nutzt `--reinstall` bei `.deb`-Updates und gibt die aktiv geladene Version aus.
+
 ## [1.8.0] - 2026-12-22
 
 ### Hinzugefügt & Verbessert

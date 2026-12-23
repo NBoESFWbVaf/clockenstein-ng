@@ -820,12 +820,14 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                                 e.stopPropagation();
                                 onClickEvent(inst.eventId);
                               }}
-                              className={`w-full text-left px-1.5 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border transition-opacity hover:opacity-90 ${
+                              className={`w-full text-left px-1.5 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border transition-all hover:brightness-95 dark:hover:brightness-110 ${
                                 locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                               }`}
                               style={{
-                                backgroundColor: `${color}16`,
-                                borderColor: `${color}3D`,
+                                backgroundColor: `color-mix(in srgb, ${color} var(--cn-event-mix), var(--cn-surface))`,
+                                borderColor: `color-mix(in srgb, ${color} var(--cn-event-border-mix), var(--cn-surface))`,
+                                borderLeftWidth: '3px',
+                                borderLeftColor: color,
                               }}
                             >
                               <span
@@ -1117,12 +1119,14 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       }}
                       onDragEnd={() => setDragOverAllDayKey(null)}
                       onClick={() => onClickEvent(inst.eventId)}
-                      className={`w-full text-left px-2 py-0.5 rounded text-xs font-medium truncate border ${
+                      className={`w-full text-left px-2 py-0.5 rounded text-xs font-medium truncate border transition-all hover:brightness-95 dark:hover:brightness-110 ${
                         locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                       }`}
                       style={{
-                        backgroundColor: `${color}1C`,
-                        borderColor: `${color}45`,
+                        backgroundColor: `color-mix(in srgb, ${color} var(--cn-event-mix), var(--cn-surface))`,
+                        borderColor: `color-mix(in srgb, ${color} var(--cn-event-border-mix), var(--cn-surface))`,
+                        borderLeftWidth: '3px',
+                        borderLeftColor: color,
                       }}
                     >
                       <span className="text-slate-900 dark:text-slate-100">{inst.title}</span>
@@ -1381,8 +1385,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             height: `${heightPx}px`,
                             left: `calc(${leftPct}% + 3px)`,
                             width: `calc(${widthPct}% - 6px)`,
-                            backgroundColor: `${color}1C`,
-                            borderColor: hasConflict ? '#D97706' : `${color}55`,
+                            backgroundColor: `color-mix(in srgb, ${color} var(--cn-event-mix), var(--cn-surface))`,
+                            borderColor: hasConflict
+                              ? '#D97706'
+                              : `color-mix(in srgb, ${color} var(--cn-event-border-mix), var(--cn-surface))`,
+                            borderLeftWidth: '3px',
+                            borderLeftColor: hasConflict ? '#D97706' : color,
                             opacity: blockOpacity,
                           }}
                           className={`absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm touch-none focus-visible:outline-2 focus-visible:outline-emerald-600 ${
@@ -1689,7 +1697,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="space-y-1.5">
                     {dayList.map((inst) => {
                       const src = sourceMap.get(inst.calendarId);
                       const color = src?.color || '#1E8E5A';
@@ -1698,7 +1706,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           key={inst.instanceId}
                           type="button"
                           onClick={() => onClickEvent(inst.eventId)}
-                          className="w-full py-3 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 text-left transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${color} 16%, var(--cn-surface))`,
+                            borderColor: `color-mix(in srgb, ${color} 48%, var(--cn-surface))`,
+                            borderLeftWidth: '3px',
+                            borderLeftColor: color,
+                          }}
+                          className="w-full py-2.5 px-3 rounded-lg border flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 text-left transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer"
                         >
                           <div className="w-32 shrink-0 flex items-center gap-2 sm:pt-0.5">
                             <span

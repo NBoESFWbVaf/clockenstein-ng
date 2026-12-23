@@ -291,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               {hasEvent && (
                                 <span
                                   aria-hidden="true"
-                                  className={`w-1 h-1 rounded-full mt-0.5 ${
+                                  className={`w-1.5 h-1.5 rounded-full mt-0.5 ${
                                     isSelected
                                       ? 'bg-white'
                                       : 'bg-emerald-600 dark:bg-emerald-400'
