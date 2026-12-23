@@ -42,3 +42,9 @@ Combat the natural entropy of over-engineering.
 
 # 8. Goal-Driven Execution
 *   **Testable State:** Translate vague imperatives into deterministic outcomes. Map every task to a verifiable checkpoint (e.g., writing a failing unit test that reproduces a defect) before generating production code.
+
+# 9. Mandatory Semantic Versioning
+Every completed code change (feature, bugfix, or breaking change) MUST increment the project version according to Semantic Versioning 2.0.0 (`MAJOR.MINOR.PATCH`). This requirement is explicitly exempt from the scope restriction in `# 5. Surgical Changes`.
+*   **Bump Rules:** `PATCH` for bugfixes/internal hardening, `MINOR` for backward-compatible features, `MAJOR` for breaking changes. Skip bumps only for read-only tasks, pure documentation edits, or when explicitly instructed otherwise.
+*   **Single-Commit Sync:** Update all version declarations and changelogs synchronously in the same task (`VERSION`, `package.json`, `meson.build`, `clockenstein_ng/__init__.py`, `debian/changelog`, `CHANGELOG.md`, `README.md`). Never hardcode version strings elsewhere—import them dynamically from the package metadata.
+*   **Verification:** Confirm all version files match before finishing the task.

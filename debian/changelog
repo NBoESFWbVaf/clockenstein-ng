@@ -1,3 +1,16 @@
+clockenstein-ng (1.9.0-1) unstable; urgency=medium
+
+  * Echte Zwei-Wege-Synchronisation (CalDAV/Nextcloud, WebCal, GNOME Online
+    Accounts fuer Linux Mint 22.3/aelter sowie Linux-Mint-27-Clockenstein-Bridge)
+    ausschliesslich mit vorhandenen Systemmitteln und Linux-Schluesselbund.
+  * Volle iCalendar-Kompatibilitaet nach RFC 5545 in GTK3 und Web-Vorschau:
+    vollstaendige RRULE-Auswertung (UNTIL, COUNT, INTERVAL, BYDAY inkl.
+    Ordinalzahlen, BYMONTHDAY, BYMONTH, BYYEARDAY, BYWEEKNO, BYSETPOS, WKST),
+    EXDATE, RDATE, RECURRENCE-ID, STATUS:CANCELLED, DURATION, VTIMEZONE/TZID,
+    VALARM sowie 75-Oktett-UTF-8-Zeilenfaltung beim Export.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 08:24:00 +0100
+
 clockenstein-ng (1.8.1-1) unstable; urgency=medium
 
   * Geringere Transparenz der Termineintraege: Terminbloecke im Zeitraster

@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-23
+
+### Hinzugefügt
+- **Echte Zwei-Wege-Synchronisation (Nextcloud CalDAV, GOA & Linux Mint 27 Clockenstein):** Vollständiger CalDAV-Abruf, Auto-Discovery, ETag-geschütztes Hochladen/Löschen, WebCal-Abonnements, Integration in GNOME Online Accounts (`org.gnome.OnlineAccounts` für Linux Mint 22.3 und ältere Versionen), Linux-Mint-27-Clockenstein-Schnittstelle sowie Passwort-Speicherung über den Linux-Schlüsselbund (`libsecret`/`secret-tool`) — ohne zusätzliche externe Abhängigkeiten.
+- **Volle iCalendar-Kompatibilität nach RFC 5545 (GTK3 & Web-Vorschau):** Vollständige Auswertung von `RRULE` (`FREQ`, `INTERVAL`, `UNTIL`, `COUNT`, `BYDAY` inkl. Ordinalzahlen, `BYMONTHDAY`, `BYMONTH`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS`, `WKST`), `EXDATE`, `RDATE`, `RECURRENCE-ID`, `STATUS:CANCELLED`, `DURATION`, `VTIMEZONE`/Windows-TZID, `VALARM` sowie verlustfreier Export mit 75-Oktett-UTF-8-Zeilenfaltung.
+
 ## [1.8.1] - 2026-12-22
 
 ### Verbessert

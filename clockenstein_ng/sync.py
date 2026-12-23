@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .ics import export_single_event_ics, import_ics
 
 DAV_NS = "DAV:"
@@ -700,7 +701,7 @@ def _dav_request(
 ) -> tuple[int, dict[str, str], bytes]:
     target_url = _http_url(url)
     req_headers: dict[str, str] = {
-        "User-Agent": "clockenstein-ng/1.8.1 (Linux GTK3 CalDAV)",
+        "User-Agent": f"clockenstein-ng/{__version__} (Linux GTK3 CalDAV)",
     }
     if headers:
         req_headers.update(headers)
