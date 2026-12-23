@@ -16,8 +16,9 @@ export type RecurrenceFrequency = 'none' | 'daily' | 'weekdays' | 'weekly' | 'mo
 export interface RecurrenceRule {
   frequency: RecurrenceFrequency;
   interval?: number;
-  until?: string; // YYYY-MM-DD
+  until?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
   count?: number;
+  rrule?: string; // Raw RFC 5545 RRULE string
 }
 
 export interface CalendarSource {
@@ -47,6 +48,11 @@ export interface CalendarEvent {
   allDay: boolean;
   reminderMinutes?: number; // 0, 5, 10, 15, 30, 60, 1440, or undefined = none
   recurrence?: RecurrenceRule;
+  exdates?: string[];
+  rdates?: string[];
+  remoteUid?: string;
+  recurrenceId?: string;
+  status?: string;
   linkedTaskId?: string;
 }
 

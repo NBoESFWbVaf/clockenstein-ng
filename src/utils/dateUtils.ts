@@ -183,8 +183,528 @@ export function formatReminderLabel(minutes?: number): string {
   return `${Math.round(minutes / 60)} Std. vorher`;
 }
 
+const WEEKDAY_MAP: Record<string, number> = {
+  MO: 1,
+  TU: 2,
+  WE: 3,
+  TH: 4,
+  FR: 5,
+  SA: 6,
+  SU: 7,
+};
+
+const BYDAY_TOKEN_RE = /^([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)$/;
+
+export interface ParsedRrule {
+  freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+  interval: number;
+  wkst: number; // 1=MO .. 7=SU
+  count?: number;
+  until?: Date;
+  byday?: { ordinal: number | null; weekday: number }[];
+  bymonth?: number[];
+  bymonthday?: number[];
+  byyearday?: number[];
+  byweekno?: number[];
+  bysetpos?: number[];
+}
+
+function parseRruleUntil(raw: string): Date | null {
+  const val = raw.trim();
+  if (/^\d{8}$/.test(val)) {
+    return new Date(
+      Number(val.slice(0, 4)),
+      Number(val.slice(4, 6)) - 1,
+      Number(val.slice(6, 8)),
+      23,
+      59,
+      59,
+      999
+    );
+  }
+  const m = val.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]) - 1;
+    const d = Number(m[3]);
+    const hh = Number(m[4]);
+    const mm = Number(m[5]);
+    const ss = Number(m[6] || 0);
+    return m[7] === 'Z'
+      ? new Date(Date.UTC(y, mo, d, hh, mm, ss))
+      : new Date(y, mo, d, hh, mm, ss);
+  }
+  return null;
+}
+
+export function parseRruleString(rruleRaw: string): ParsedRrule | null {
+  let clean = rruleRaw.trim();
+  if (clean.toUpperCase().startsWith('RRULE:')) {
+    clean = clean.slice(6).trim();
+  }
+  if (!clean) return null;
+
+  const parts: Record<string, string> = {};
+  for (const seg of clean.split(';')) {
+    const eq = seg.indexOf('=');
+    if (eq === -1) continue;
+    parts[seg.slice(0, eq).trim().toUpperCase()] = seg.slice(eq + 1).trim().toUpperCase();
+  }
+
+  const freq = parts.FREQ;
+  if (freq !== 'DAILY' && freq !== 'WEEKLY' && freq !== 'MONTHLY' && freq !== 'YEARLY') {
+    return null;
+  }
+
+  const rule: ParsedRrule = {
+    freq,
+    interval: Math.max(1, Number.parseInt(parts.INTERVAL || '1', 10) || 1),
+    wkst: WEEKDAY_MAP[parts.WKST || 'MO'] || 1,
+  };
+
+  if (parts.COUNT !== undefined) {
+    const c = Number.parseInt(parts.COUNT, 10);
+    if (!Number.isNaN(c) && c >= 0) rule.count = c;
+  }
+
+  if (parts.UNTIL) {
+    const u = parseRruleUntil(parts.UNTIL);
+    if (u) rule.until = u;
+  }
+
+  if (parts.BYDAY) {
+    const byday: { ordinal: number | null; weekday: number }[] = [];
+    for (const tok of parts.BYDAY.split(',')) {
+      const m = tok.trim().match(BYDAY_TOKEN_RE);
+      if (m) {
+        byday.push({
+          ordinal: m[1] ? Number.parseInt(m[1], 10) : null,
+          weekday: WEEKDAY_MAP[m[2]],
+        });
+      }
+    }
+    if (byday.length > 0) rule.byday = byday;
+  }
+
+  const parseIntList = (raw?: string): number[] | undefined => {
+    if (!raw) return undefined;
+    const nums = raw
+      .split(',')
+      .map((t) => Number.parseInt(t.trim(), 10))
+      .filter((n) => !Number.isNaN(n));
+    return nums.length > 0 ? nums : undefined;
+  };
+
+  rule.bymonth = parseIntList(parts.BYMONTH);
+  rule.bymonthday = parseIntList(parts.BYMONTHDAY);
+  rule.byyearday = parseIntList(parts.BYYEARDAY);
+  rule.byweekno = parseIntList(parts.BYWEEKNO);
+  rule.bysetpos = parseIntList(parts.BYSETPOS);
+
+  return rule;
+}
+
+function dedupeSortDates(dates: Date[]): Date[] {
+  const seen = new Set<string>();
+  const out: Date[] = [];
+  for (const d of dates) {
+    const k = toDateKey(d);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(d);
+    }
+  }
+  return out.sort((a, b) => a.getTime() - b.getTime());
+}
+
+function applyBySetPos(dates: Date[], bysetpos?: number[]): Date[] {
+  const ordered = dedupeSortDates(dates);
+  if (!bysetpos || bysetpos.length === 0 || ordered.length === 0) return ordered;
+  const total = ordered.length;
+  const picked: Date[] = [];
+  for (const pos of bysetpos) {
+    if (pos > 0 && pos <= total) picked.push(ordered[pos - 1]);
+    else if (pos < 0 && Math.abs(pos) <= total) picked.push(ordered[total + pos]);
+  }
+  return dedupeSortDates(picked);
+}
+
+function daysInMonth(year: number, month1: number): number {
+  return new Date(year, month1, 0).getDate();
+}
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function getMonthCandidates(
+  year: number,
+  month1: number,
+  startDay: number,
+  byday?: { ordinal: number | null; weekday: number }[],
+  bymonthday?: number[],
+  bysetpos?: number[]
+): Date[] {
+  const dim = daysInMonth(year, month1);
+  const allDays: Date[] = [];
+  for (let d = 1; d <= dim; d++) {
+    allDays.push(new Date(year, month1 - 1, d, 0, 0, 0, 0));
+  }
+
+  let candidates: Date[] = [];
+  if (bymonthday && bymonthday.length > 0) {
+    const mdDates: Date[] = [];
+    for (const md of bymonthday) {
+      const actual = md > 0 ? md : dim + 1 + md;
+      if (actual >= 1 && actual <= dim) {
+        mdDates.push(new Date(year, month1 - 1, actual, 0, 0, 0, 0));
+      }
+    }
+    candidates = dedupeSortDates(mdDates);
+    if (byday && byday.length > 0) {
+      const validWds = new Set(byday.map((b) => b.weekday));
+      candidates = candidates.filter((d) => validWds.has(getIsoWeekday(d)));
+    }
+  } else if (byday && byday.length > 0) {
+    const matched: Date[] = [];
+    for (const { ordinal, weekday } of byday) {
+      const wdDays = allDays.filter((d) => getIsoWeekday(d) === weekday);
+      if (ordinal === null) {
+        matched.push(...wdDays);
+      } else if (ordinal > 0 && ordinal <= wdDays.length) {
+        matched.push(wdDays[ordinal - 1]);
+      } else if (ordinal < 0 && Math.abs(ordinal) <= wdDays.length) {
+        matched.push(wdDays[wdDays.length + ordinal]);
+      }
+    }
+    candidates = dedupeSortDates(matched);
+  } else if (startDay <= dim) {
+    candidates = [new Date(year, month1 - 1, startDay, 0, 0, 0, 0)];
+  }
+
+  return applyBySetPos(candidates, bysetpos);
+}
+
+function getYearCandidates(
+  year: number,
+  startDate: Date,
+  rule: ParsedRrule
+): Date[] {
+  const totalDays = isLeapYear(year) ? 366 : 365;
+  const jan1 = new Date(year, 0, 1, 0, 0, 0, 0);
+
+  if (rule.byyearday && rule.byyearday.length > 0) {
+    let days: Date[] = [];
+    for (const yd of rule.byyearday) {
+      const actual = yd > 0 ? yd : totalDays + 1 + yd;
+      if (actual >= 1 && actual <= totalDays) {
+        days.push(addDays(jan1, actual - 1));
+      }
+    }
+    days = dedupeSortDates(days);
+    if (rule.bymonth) {
+      const mset = new Set(rule.bymonth);
+      days = days.filter((d) => mset.has(d.getMonth() + 1));
+    }
+    if (rule.byday) {
+      const wset = new Set(rule.byday.map((b) => b.weekday));
+      days = days.filter((d) => wset.has(getIsoWeekday(d)));
+    }
+    return applyBySetPos(days, rule.bysetpos);
+  }
+
+  if (rule.byweekno && rule.byweekno.length > 0) {
+    const lastIsoWeek = getIsoWeekNumber(new Date(year, 11, 28));
+    const targetWds = rule.byday
+      ? new Set(rule.byday.map((b) => b.weekday))
+      : new Set([getIsoWeekday(startDate)]);
+    const days: Date[] = [];
+    const jan4 = new Date(year, 0, 4, 0, 0, 0, 0);
+    const week1Monday = addDays(jan4, -(getIsoWeekday(jan4) - 1));
+    for (const wn of rule.byweekno) {
+      const actualW = wn > 0 ? wn : lastIsoWeek + 1 + wn;
+      if (actualW >= 1 && actualW <= lastIsoWeek) {
+        const wMon = addDays(week1Monday, (actualW - 1) * 7);
+        for (let off = 0; off < 7; off++) {
+          const d = addDays(wMon, off);
+          if (targetWds.has(getIsoWeekday(d))) {
+            days.push(d);
+          }
+        }
+      }
+    }
+    let filtered = dedupeSortDates(days);
+    if (rule.bymonth) {
+      const mset = new Set(rule.bymonth);
+      filtered = filtered.filter((d) => mset.has(d.getMonth() + 1));
+    }
+    return applyBySetPos(filtered, rule.bysetpos);
+  }
+
+  if (rule.bymonth && rule.bymonth.length > 0) {
+    const collected: Date[] = [];
+    const months = Array.from(new Set(rule.bymonth.filter((m) => m >= 1 && m <= 12))).sort(
+      (a, b) => a - b
+    );
+    for (const m of months) {
+      collected.push(
+        ...getMonthCandidates(year, m, startDate.getDate(), rule.byday, rule.bymonthday)
+      );
+    }
+    return applyBySetPos(collected, rule.bysetpos);
+  }
+
+  if (rule.byday && rule.byday.length > 0 && !rule.bymonthday) {
+    const allYear: Date[] = [];
+    for (let i = 0; i < totalDays; i++) allYear.push(addDays(jan1, i));
+    const matched: Date[] = [];
+    for (const { ordinal, weekday } of rule.byday) {
+      const wdDays = allYear.filter((d) => getIsoWeekday(d) === weekday);
+      if (ordinal === null) matched.push(...wdDays);
+      else if (ordinal > 0 && ordinal <= wdDays.length) matched.push(wdDays[ordinal - 1]);
+      else if (ordinal < 0 && Math.abs(ordinal) <= wdDays.length) {
+        matched.push(wdDays[wdDays.length + ordinal]);
+      }
+    }
+    return applyBySetPos(matched, rule.bysetpos);
+  }
+
+  if (rule.bymonthday && rule.bymonthday.length > 0) {
+    return applyBySetPos(
+      getMonthCandidates(year, startDate.getMonth() + 1, startDate.getDate(), rule.byday, rule.bymonthday),
+      rule.bysetpos
+    );
+  }
+
+  const dim = daysInMonth(year, startDate.getMonth() + 1);
+  if (startDate.getDate() <= dim) {
+    return [new Date(year, startDate.getMonth(), startDate.getDate(), 0, 0, 0, 0)];
+  }
+  return [];
+}
+
+function weekStartForWkst(d: Date, wkst: number): Date {
+  const day = startOfDay(d);
+  const diff = (getIsoWeekday(day) - wkst + 7) % 7;
+  return addDays(day, -diff);
+}
+
+function buildEffectiveParsedRrule(ev: CalendarEvent): ParsedRrule | null {
+  const rec = ev.recurrence;
+  if (!rec) return null;
+  if (rec.rrule) {
+    const parsed = parseRruleString(rec.rrule);
+    if (parsed) return parsed;
+  }
+  if (!rec.frequency || rec.frequency === 'none') return null;
+
+  const freqMap: Record<string, 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'> = {
+    daily: 'DAILY',
+    weekdays: 'WEEKLY',
+    weekly: 'WEEKLY',
+    monthly: 'MONTHLY',
+    yearly: 'YEARLY',
+  };
+  const freq = freqMap[rec.frequency];
+  if (!freq) return null;
+
+  const parsed: ParsedRrule = {
+    freq,
+    interval: Math.max(1, rec.interval ?? 1),
+    wkst: 1,
+  };
+  if (rec.frequency === 'weekdays') {
+    parsed.byday = [1, 2, 3, 4, 5].map((wd) => ({ ordinal: null, weekday: wd }));
+  }
+  if (rec.count !== undefined) {
+    parsed.count = Math.max(0, rec.count);
+  }
+  if (rec.until) {
+    parsed.until =
+      rec.until.length === 10 ? endOfDay(parseLocalDateTime(rec.until)) : parseLocalDateTime(rec.until);
+  }
+  return parsed;
+}
+
+function generateRruleStartDates(
+  baseStart: Date,
+  rule: ParsedRrule,
+  windowStartDay: Date,
+  windowEndDay: Date
+): Date[] {
+  const startDay = startOfDay(baseStart);
+  const untilMs = rule.until ? rule.until.getTime() : null;
+  const effectiveEndDay = rule.until
+    ? new Date(Math.min(windowEndDay.getTime(), startOfDay(rule.until).getTime()))
+    : windowEndDay;
+
+  if (effectiveEndDay.getTime() < startDay.getTime()) return [];
+  if (rule.count !== undefined && rule.count === 0) return [];
+
+  const hasCount = rule.count !== undefined;
+  const maxCount = rule.count ?? Infinity;
+  const results: Date[] = [];
+  let emittedCount = 0;
+
+  const acceptDay = (candDay: Date): boolean => {
+    if (candDay.getTime() < startDay.getTime()) return true;
+    const candDt = new Date(
+      candDay.getFullYear(),
+      candDay.getMonth(),
+      candDay.getDate(),
+      baseStart.getHours(),
+      baseStart.getMinutes(),
+      baseStart.getSeconds(),
+      0
+    );
+    if (untilMs !== null && candDt.getTime() > untilMs) return false;
+    if (candDay.getTime() > effectiveEndDay.getTime()) return false;
+    emittedCount++;
+    if (candDay.getTime() >= windowStartDay.getTime() && candDay.getTime() <= effectiveEndDay.getTime()) {
+      results.push(candDt);
+    }
+    if (hasCount && emittedCount >= maxCount) return false;
+    return true;
+  };
+
+  const dayDiff = (a: Date, b: Date): number =>
+    Math.round(
+      (Date.UTC(a.getFullYear(), a.getMonth(), a.getDate()) -
+        Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())) /
+        86400000
+    );
+
+  if (rule.freq === 'DAILY') {
+    let cur = new Date(startDay);
+    if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
+      const skip = Math.floor(dayDiff(windowStartDay, startDay) / rule.interval) * rule.interval;
+      cur = addDays(startDay, Math.max(0, skip));
+    }
+    const bymonthSet = rule.bymonth ? new Set(rule.bymonth) : null;
+    const bydaySet = rule.byday ? new Set(rule.byday.map((b) => b.weekday)) : null;
+
+    while (cur.getTime() <= effectiveEndDay.getTime()) {
+      let ok = true;
+      if (bymonthSet && !bymonthSet.has(cur.getMonth() + 1)) ok = false;
+      if (ok && bydaySet && !bydaySet.has(getIsoWeekday(cur))) ok = false;
+      if (ok && rule.bymonthday) {
+        const dim = daysInMonth(cur.getFullYear(), cur.getMonth() + 1);
+        const validDays = new Set(rule.bymonthday.map((md) => (md > 0 ? md : dim + 1 + md)));
+        if (!validDays.has(cur.getDate())) ok = false;
+      }
+      if (ok && !acceptDay(cur)) break;
+      cur = addDays(cur, rule.interval);
+    }
+    return results;
+  }
+
+  if (rule.freq === 'WEEKLY') {
+    const baseWs = weekStartForWkst(startDay, rule.wkst);
+    const targetWds = new Set(
+      rule.byday && rule.byday.length > 0
+        ? rule.byday.map((b) => b.weekday)
+        : [getIsoWeekday(startDay)]
+    );
+    const bymonthSet = rule.bymonth ? new Set(rule.bymonth) : null;
+
+    let curWs = baseWs;
+    if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
+      const winWs = weekStartForWkst(windowStartDay, rule.wkst);
+      const weeksDiff = Math.max(0, Math.floor(dayDiff(winWs, baseWs) / 7));
+      const skipWeeks = Math.floor(weeksDiff / rule.interval) * rule.interval;
+      curWs = addDays(baseWs, skipWeeks * 7);
+    }
+
+    while (curWs.getTime() <= effectiveEndDay.getTime()) {
+      let weekCands: Date[] = [];
+      for (let off = 0; off < 7; off++) {
+        const d = addDays(curWs, off);
+        if (!targetWds.has(getIsoWeekday(d))) continue;
+        if (bymonthSet && !bymonthSet.has(d.getMonth() + 1)) continue;
+        weekCands.push(d);
+      }
+      weekCands = applyBySetPos(weekCands, rule.bysetpos);
+      let stop = false;
+      for (const d of weekCands) {
+        if (!acceptDay(d)) {
+          stop = true;
+          break;
+        }
+      }
+      if (stop) break;
+      curWs = addDays(curWs, 7 * rule.interval);
+    }
+    return results;
+  }
+
+  if (rule.freq === 'MONTHLY') {
+    const startYm = startDay.getFullYear() * 12 + startDay.getMonth();
+    const endYm = effectiveEndDay.getFullYear() * 12 + effectiveEndDay.getMonth();
+    let curYm = startYm;
+    if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
+      const winYm = windowStartDay.getFullYear() * 12 + windowStartDay.getMonth();
+      const skipM = Math.floor((winYm - startYm) / rule.interval) * rule.interval;
+      curYm = startYm + Math.max(0, skipM);
+    }
+    const bymonthSet = rule.bymonth ? new Set(rule.bymonth) : null;
+
+    while (curYm <= endYm) {
+      const y = Math.floor(curYm / 12);
+      const m1 = (curYm % 12) + 1;
+      if (!bymonthSet || bymonthSet.has(m1)) {
+        const cands = getMonthCandidates(
+          y,
+          m1,
+          startDay.getDate(),
+          rule.byday,
+          rule.bymonthday,
+          rule.bysetpos
+        );
+        let stop = false;
+        for (const d of cands) {
+          if (!acceptDay(d)) {
+            stop = true;
+            break;
+          }
+        }
+        if (stop) break;
+      }
+      curYm += rule.interval;
+    }
+    return results;
+  }
+
+  if (rule.freq === 'YEARLY') {
+    const startY = startDay.getFullYear();
+    const hasByWeekNo = Boolean(rule.byweekno && rule.byweekno.length > 0);
+    const endY = effectiveEndDay.getFullYear() + (hasByWeekNo ? 1 : 0);
+    let curY = startY;
+    if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
+      const refY = windowStartDay.getFullYear() - (hasByWeekNo ? 1 : 0);
+      const skipY = Math.max(0, Math.floor((refY - startY) / rule.interval) * rule.interval);
+      curY = startY + skipY;
+    }
+
+    while (curY <= endY) {
+      const cands = getYearCandidates(curY, startDay, rule);
+      let stop = false;
+      for (const d of cands) {
+        if (!acceptDay(d)) {
+          stop = true;
+          break;
+        }
+      }
+      if (stop) break;
+      curY += rule.interval;
+    }
+    return results;
+  }
+
+  return results;
+}
+
 /**
- * Expands base events + recurring events into concrete instances intersecting [rangeStart, rangeEnd].
+ * Expands base events + RFC 5545 recurring events (RRULE, EXDATE, RDATE, STATUS) into concrete instances intersecting [rangeStart, rangeEnd].
  */
 export function expandEventsInRange(
   events: CalendarEvent[],
@@ -198,13 +718,37 @@ export function expandEventsInRange(
 
   for (const ev of events) {
     if (!visibleCalendarIds.has(ev.calendarId)) continue;
+    if (ev.status && ev.status.toUpperCase() === 'CANCELLED') continue;
+
     const baseStart = parseLocalDateTime(ev.start);
     const baseEnd = parseLocalDateTime(ev.end);
     const durationMs = Math.max(15 * 60000, baseEnd.getTime() - baseStart.getTime());
-    const freq = ev.recurrence?.frequency || 'none';
+    const spanDays = Math.max(
+      0,
+      Math.round(
+        (startOfDay(baseEnd).getTime() - startOfDay(baseStart).getTime()) / 86400000
+      )
+    );
 
-    if (freq === 'none') {
-      if (baseEnd.getTime() >= rStartMs && baseStart.getTime() <= rEndMs) {
+    const exDays = new Set<string>();
+    const exDateTimes = new Set<string>();
+    for (const rawEx of ev.exdates || []) {
+      const val = rawEx.trim();
+      if (!val) continue;
+      if (val.length === 10) exDays.add(val);
+      else {
+        exDateTimes.add(val.slice(0, 16));
+        exDays.add(val.slice(0, 10));
+      }
+    }
+    const isExcluded = (dt: Date): boolean =>
+      exDateTimes.has(toLocalDateTimeInput(dt)) || exDays.has(toDateKey(dt));
+
+    const parsedRule = buildEffectiveParsedRrule(ev);
+    const hasRdates = Boolean(ev.rdates && ev.rdates.length > 0);
+
+    if (!parsedRule && !hasRdates) {
+      if (baseEnd.getTime() >= rStartMs && baseStart.getTime() <= rEndMs && !isExcluded(baseStart)) {
         instances.push({
           instanceId: ev.id,
           eventId: ev.id,
@@ -224,56 +768,64 @@ export function expandEventsInRange(
       continue;
     }
 
-    const untilDate = ev.recurrence?.until
-      ? endOfDay(parseLocalDateTime(ev.recurrence.until))
-      : null;
-    const maxCount = ev.recurrence?.count ?? 180;
-    const interval = Math.max(1, ev.recurrence?.interval ?? 1);
+    const windowStartDay = addDays(startOfDay(rangeStart), -spanDays);
+    const windowEndDay = startOfDay(rangeEnd);
 
-    let cursor = new Date(baseStart);
-    let generated = 0;
-    let safety = 0;
+    const occStarts: Date[] = [];
+    if (parsedRule) {
+      occStarts.push(...generateRruleStartDates(baseStart, parsedRule, windowStartDay, windowEndDay));
+    } else if (
+      startOfDay(baseStart).getTime() >= windowStartDay.getTime() &&
+      startOfDay(baseStart).getTime() <= windowEndDay.getTime()
+    ) {
+      occStarts.push(baseStart);
+    }
 
-    while (generated < maxCount && safety < 400) {
-      safety++;
-      if (untilDate && cursor.getTime() > untilDate.getTime()) break;
-      if (cursor.getTime() > rEndMs) break;
-
-      const instEnd = new Date(cursor.getTime() + durationMs);
-      const isWeekdayValid =
-        freq !== 'weekdays' || (getIsoWeekday(cursor) >= 1 && getIsoWeekday(cursor) <= 5);
-
-      if (isWeekdayValid) {
-        generated++;
-        if (instEnd.getTime() >= rStartMs && cursor.getTime() <= rEndMs) {
-          instances.push({
-            instanceId: `${ev.id}_${toDateKey(cursor)}`,
-            eventId: ev.id,
-            calendarId: ev.calendarId,
-            title: ev.title,
-            description: ev.description,
-            location: ev.location,
-            start: new Date(cursor),
-            end: instEnd,
-            allDay: ev.allDay,
-            reminderMinutes: ev.reminderMinutes,
-            isRecurring: true,
-            recurrence: ev.recurrence,
-            linkedTaskId: ev.linkedTaskId,
-          });
-        }
+    for (const rawR of ev.rdates || []) {
+      const val = rawR.trim();
+      if (!val) continue;
+      let rDt = parseLocalDateTime(val);
+      if (val.length === 10) {
+        rDt = new Date(
+          rDt.getFullYear(),
+          rDt.getMonth(),
+          rDt.getDate(),
+          baseStart.getHours(),
+          baseStart.getMinutes(),
+          0,
+          0
+        );
       }
+      if (
+        startOfDay(rDt).getTime() >= windowStartDay.getTime() &&
+        startOfDay(rDt).getTime() <= windowEndDay.getTime()
+      ) {
+        occStarts.push(rDt);
+      }
+    }
 
-      if (freq === 'daily') {
-        cursor = addDays(cursor, interval);
-      } else if (freq === 'weekdays') {
-        cursor = addDays(cursor, 1);
-      } else if (freq === 'weekly') {
-        cursor = addDays(cursor, 7 * interval);
-      } else if (freq === 'monthly') {
-        cursor = addMonths(cursor, interval);
-      } else if (freq === 'yearly') {
-        cursor = addMonths(cursor, 12 * interval);
+    const seenStarts = new Set<string>();
+    for (const occStart of occStarts.sort((a, b) => a.getTime() - b.getTime())) {
+      const startKey = toLocalDateTimeInput(occStart);
+      if (seenStarts.has(startKey) || isExcluded(occStart)) continue;
+      seenStarts.add(startKey);
+      const instEnd = new Date(occStart.getTime() + durationMs);
+      if (instEnd.getTime() >= rStartMs && occStart.getTime() <= rEndMs) {
+        instances.push({
+          instanceId: `${ev.id}_${toDateKey(occStart)}`,
+          eventId: ev.id,
+          calendarId: ev.calendarId,
+          title: ev.title,
+          description: ev.description,
+          location: ev.location,
+          start: occStart,
+          end: instEnd,
+          allDay: ev.allDay,
+          reminderMinutes: ev.reminderMinutes,
+          isRecurring: true,
+          recurrence: ev.recurrence,
+          linkedTaskId: ev.linkedTaskId,
+        });
       }
     }
   }

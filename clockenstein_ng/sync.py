@@ -1186,25 +1186,27 @@ def _merge_synced_events(
     existing_events: list[dict[str, Any]],
     pulled_events: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Fuehrt abgerufene Remote-Termine stabil mit lokalen IDs zusammen."""
+    """Fuehrt abgerufene Remote-Termine stabil mit lokalen IDs zusammen (inkl. RECURRENCE-ID-Instanzen)."""
     other_events = [e for e in existing_events if e.get("calendar_id") != source_id]
     prev_for_cal = [e for e in existing_events if e.get("calendar_id") == source_id]
 
-    by_uid: dict[str, dict[str, Any]] = {}
-    by_href: dict[str, dict[str, Any]] = {}
+    by_uid_rec: dict[tuple[str, str], dict[str, Any]] = {}
+    by_href_rec: dict[tuple[str, str], dict[str, Any]] = {}
     for old in prev_for_cal:
+        rec_key = str(old.get("recurrence_id") or "")
         if old.get("remote_uid"):
-            by_uid[str(old["remote_uid"])] = old
+            by_uid_rec[(str(old["remote_uid"]), rec_key)] = old
         if old.get("remote_href"):
-            by_href[str(old["remote_href"])] = old
+            by_href_rec[(str(old["remote_href"]), rec_key)] = old
 
     merged_for_cal: list[dict[str, Any]] = []
     for item in pulled_events:
+        rec_key = str(item.get("recurrence_id") or "")
         match = None
-        if item.get("remote_uid") and str(item["remote_uid"]) in by_uid:
-            match = by_uid[str(item["remote_uid"])]
-        elif item.get("remote_href") and str(item["remote_href"]) in by_href:
-            match = by_href[str(item["remote_href"])]
+        if item.get("remote_uid") and (str(item["remote_uid"]), rec_key) in by_uid_rec:
+            match = by_uid_rec[(str(item["remote_uid"]), rec_key)]
+        elif item.get("remote_href") and (str(item["remote_href"]), rec_key) in by_href_rec:
+            match = by_href_rec[(str(item["remote_href"]), rec_key)]
         if match is not None:
             item["id"] = match["id"]
             if "reminder_minutes" in match:

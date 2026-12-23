@@ -815,15 +815,19 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         if old_ev is not None:
             if old_ev.get("calendar_id") == payload.get("calendar_id"):
-                for meta_key in ("remote_uid", "remote_href", "remote_etag"):
+                for meta_key in ("remote_uid", "remote_href", "remote_etag", "recurrence_id"):
                     if meta_key in old_ev and meta_key not in payload:
                         payload[meta_key] = old_ev[meta_key]
             else:
                 old_src = self._find_source(old_ev.get("calendar_id"))
                 if old_src is not None:
                     self._delete_event_remote_async(copy.deepcopy(old_src), old_ev)
-                for meta_key in ("remote_uid", "remote_href", "remote_etag"):
+                for meta_key in ("remote_uid", "remote_href", "remote_etag", "recurrence_id"):
                     payload.pop(meta_key, None)
+            if old_ev.get("recurrence") == payload.get("recurrence"):
+                for rec_key in ("rrule", "exdates", "rdates"):
+                    if rec_key in old_ev and rec_key not in payload:
+                        payload[rec_key] = old_ev[rec_key]
             events[idx] = payload
         else:
             events.append(payload)

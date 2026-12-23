@@ -639,37 +639,10 @@ def parse_dt(value: str) -> datetime:
 
 
 def event_occurs_on_date(event: dict[str, Any], target_day: date) -> tuple[datetime, datetime] | None:
-    """Prueft, ob ein Termin (inkl. Serientermin) am target_day stattfindet."""
-    start = parse_dt(event["start"])
-    end = parse_dt(event["end"])
-    duration = max(timedelta(minutes=15), end - start)
-    freq = event.get("recurrence", "none")
+    """Prueft RFC-5545-konform, ob ein Termin (inkl. RRULE, UNTIL, COUNT, EXDATE, RDATE) am target_day stattfindet."""
+    from .ics import event_occurs_on_date_rfc5545
 
-    if target_day < start.date():
-        return None
-
-    if freq == "none":
-        if start.date() <= target_day <= end.date():
-            return start, end
-        return None
-
-    matches = False
-    if freq == "daily":
-        matches = True
-    elif freq == "weekdays":
-        matches = target_day.isoweekday() <= 5
-    elif freq == "weekly":
-        matches = target_day.isoweekday() == start.isoweekday()
-    elif freq == "monthly":
-        matches = target_day.day == start.day
-    elif freq == "yearly":
-        matches = target_day.month == start.month and target_day.day == start.day
-
-    if not matches:
-        return None
-
-    inst_start = datetime.combine(target_day, start.time())
-    return inst_start, inst_start + duration
+    return event_occurs_on_date_rfc5545(event, target_day)
 
 
 def get_day_instances(
