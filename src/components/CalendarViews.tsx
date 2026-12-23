@@ -103,6 +103,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [yearCols, setYearCols] = useState<number>(4);
   const [timelineViewportHeight, setTimelineViewportHeight] = useState<number>(0);
   const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
+  const [collapseProgress, setCollapseProgress] = useState<number>(collapseOffHours ? 1 : 0);
+  const collapseProgressRef = useRef<number>(collapseOffHours ? 1 : 0);
   const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null);
   const [dragOverAllDayKey, setDragOverAllDayKey] = useState<string | null>(null);
   const [timelineDrag, setTimelineDrag] = useState<TimelineDragState | null>(null);
@@ -115,17 +117,71 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     gridDays: Date[];
     visibleStartMin: number;
     visibleEndMin: number;
-    effectiveHourHeight: number;
+    yToMinute: (y: number) => number;
   }>({
     gridDays: [],
     visibleStartMin: 0,
     visibleEndMin: 24 * 60,
-    effectiveHourHeight: HOUR_HEIGHT,
+    yToMinute: (y: number) => (y / HOUR_HEIGHT) * 60,
   });
 
   useEffect(() => {
     setOffHoursCollapsed(collapseOffHours);
   }, [collapseOffHours]);
+
+  // Smooth 500ms slide animation when collapsing or expanding off-hours
+  useEffect(() => {
+    const target = offHoursCollapsed ? 1 : 0;
+    const from = collapseProgressRef.current;
+    if (Math.abs(target - from) < 0.001) {
+      collapseProgressRef.current = target;
+      setCollapseProgress(target);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      collapseProgressRef.current = target;
+      setCollapseProgress(target);
+      return;
+    }
+
+    const durationMs = 500;
+    const startTs = performance.now();
+    const scrollEl = scrollContainerRef.current;
+    const startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+    const targetScrollTop = offHoursCollapsed
+      ? 0
+      : Math.max(0, (Math.max(0, Math.min(22, workdayStartHour)) - 1) * HOUR_HEIGHT);
+    let rafId = 0;
+
+    const easeInOutCubic = (t: number) =>
+      t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+    const step = (nowTs: number) => {
+      const elapsed = nowTs - startTs;
+      const rawT = Math.min(1, elapsed / durationMs);
+      const eased = easeInOutCubic(rawT);
+      const nextProgress = from + (target - from) * eased;
+      collapseProgressRef.current = nextProgress;
+      setCollapseProgress(nextProgress);
+      if (scrollEl && (viewMode === 'week' || viewMode === 'day')) {
+        scrollEl.scrollTop = startScrollTop + (targetScrollTop - startScrollTop) * eased;
+      }
+      if (rawT < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        collapseProgressRef.current = target;
+        setCollapseProgress(target);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [offHoursCollapsed, workdayStartHour, viewMode]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 60000);
@@ -138,7 +194,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
         ? 0
         : Math.max(0, (workdayStartHour - 1) * HOUR_HEIGHT);
     }
-  }, [viewMode, workdayStartHour, offHoursCollapsed]);
+  }, [viewMode, workdayStartHour]);
 
   useEffect(() => {
     if (viewMode !== 'week' && viewMode !== 'day') return;
@@ -323,7 +379,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       }
 
       const rect = gridEl.getBoundingClientRect();
-      const { gridDays: daysList, visibleStartMin, visibleEndMin, effectiveHourHeight } =
+      const { gridDays: daysList, visibleStartMin, visibleEndMin, yToMinute } =
         timelineMetricsRef.current;
       if (daysList.length === 0) return;
 
@@ -333,7 +389,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       const targetDayIdx = Math.max(0, Math.min(daysList.length - 1, rawCol));
 
       const rawY = e.clientY - rect.top - d.pointerOffsetY;
-      const rawMin = visibleStartMin + (rawY / effectiveHourHeight) * 60;
+      const rawMin = yToMinute(rawY);
       const snapped = Math.round(rawMin / 15) * 15;
       const maxStart = Math.max(visibleStartMin, visibleEndMin - 15);
       const targetStartMin = Math.max(visibleStartMin, Math.min(maxStart, snapped));
@@ -802,26 +858,57 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   if (viewMode === 'week' || viewMode === 'day') {
     const safeStart = Math.max(0, Math.min(22, workdayStartHour));
     const safeEnd = Math.max(safeStart + 1, Math.min(24, workdayEndHour));
-    const visibleStartHour = offHoursCollapsed ? safeStart : 0;
-    const visibleEndHour = offHoursCollapsed ? safeEnd : 24;
-    const visibleStartMin = visibleStartHour * 60;
-    const visibleEndMin = visibleEndHour * 60;
-    const hours = Array.from(
-      { length: visibleEndHour - visibleStartHour },
-      (_, i) => visibleStartHour + i
-    );
+    const p = collapseProgress; // 0 = expanded, 1 = collapsed
+    const isFullyCollapsed = p >= 0.999;
+    const visibleStartMin = isFullyCollapsed ? safeStart * 60 : 0;
+    const visibleEndMin = isFullyCollapsed ? safeEnd * 60 : 24 * 60;
+    const allHours = Array.from({ length: 24 }, (_, i) => i);
     const COLLAPSED_BAR_HEIGHT = 28;
-    const collapsedBarsHeight = offHoursCollapsed
-      ? (safeStart > 0 ? COLLAPSED_BAR_HEIGHT : 0) +
-        (safeEnd < 24 ? COLLAPSED_BAR_HEIGHT : 0)
-      : 0;
-    const minGridHeightPx = hours.length * HOUR_HEIGHT;
-    const availGridHeightPx =
-      offHoursCollapsed && timelineViewportHeight > 0
-        ? Math.max(minGridHeightPx, timelineViewportHeight - collapsedBarsHeight)
-        : minGridHeightPx;
-    const effectiveHourHeight = availGridHeightPx / Math.max(1, hours.length);
-    const gridHeightPx = availGridHeightPx;
+    const collapsedBarsFullHeight =
+      (safeStart > 0 ? COLLAPSED_BAR_HEIGHT : 0) +
+      (safeEnd < 24 ? COLLAPSED_BAR_HEIGHT : 0);
+    const topBarHeight = safeStart > 0 ? COLLAPSED_BAR_HEIGHT * p : 0;
+    const bottomBarHeight = safeEnd < 24 ? COLLAPSED_BAR_HEIGHT * p : 0;
+    const coreHoursCount = Math.max(1, safeEnd - safeStart);
+    const expandedCoreHourHeight =
+      timelineViewportHeight > 0
+        ? Math.max(HOUR_HEIGHT, (timelineViewportHeight - collapsedBarsFullHeight) / coreHoursCount)
+        : HOUR_HEIGHT;
+
+    const offHourHeight = HOUR_HEIGHT * (1 - p);
+    const coreHourHeight = HOUR_HEIGHT + (expandedCoreHourHeight - HOUR_HEIGHT) * p;
+    const earlyBandHeight = safeStart * offHourHeight;
+    const coreBandHeight = coreHoursCount * coreHourHeight;
+    const lateBandHeight = (24 - safeEnd) * offHourHeight;
+    const gridHeightPx = earlyBandHeight + coreBandHeight + lateBandHeight;
+
+    const minuteToY = (min: number): number => {
+      const m = Math.max(0, Math.min(24 * 60, min));
+      if (m <= safeStart * 60) {
+        return (m / 60) * offHourHeight;
+      }
+      if (m <= safeEnd * 60) {
+        return earlyBandHeight + ((m - safeStart * 60) / 60) * coreHourHeight;
+      }
+      return earlyBandHeight + coreBandHeight + ((m - safeEnd * 60) / 60) * offHourHeight;
+    };
+
+    const yToMinute = (y: number): number => {
+      if (offHourHeight > 0.5 && y < earlyBandHeight) {
+        return Math.max(0, (y / offHourHeight) * 60);
+      }
+      if (y <= earlyBandHeight + coreBandHeight) {
+        return safeStart * 60 + ((y - earlyBandHeight) / Math.max(1, coreHourHeight)) * 60;
+      }
+      if (offHourHeight > 0.5) {
+        return Math.min(
+          24 * 60,
+          safeEnd * 60 + ((y - earlyBandHeight - coreBandHeight) / offHourHeight) * 60
+        );
+      }
+      return safeEnd * 60;
+    };
+
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
     const showDescriptionInTimeline =
       viewMode === 'day' ? showDescriptionDay : showDescriptionWeek;
@@ -829,7 +916,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       gridDays,
       visibleStartMin,
       visibleEndMin,
-      effectiveHourHeight,
+      yToMinute,
     };
 
     const dayAllDayEvents = (day: Date) =>
@@ -838,33 +925,39 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       );
 
     const dayTimedEvents = (day: Date) =>
-      instances.filter((inst) => !inst.allDay && isSameDay(inst.start, day));
+      instances.filter(
+        (inst) => !inst.allDay && inst.start <= endOfDay(day) && inst.end > startOfDay(day)
+      );
 
-    const earlyHiddenCount = offHoursCollapsed
-      ? gridDays.reduce((acc, day) => {
-          return (
-            acc +
-            dayTimedEvents(day).filter((inst) => {
-              const eMin = isSameDay(inst.start, inst.end)
-                ? inst.end.getHours() * 60 + inst.end.getMinutes()
-                : 24 * 60;
-              return eMin <= safeStart * 60;
-            }).length
-          );
-        }, 0)
-      : 0;
+    const earlyHiddenCount =
+      p > 0.01
+        ? gridDays.reduce((acc, day) => {
+            return (
+              acc +
+              dayTimedEvents(day).filter((inst) => {
+                const eMin = isSameDay(inst.end, day)
+                  ? inst.end.getHours() * 60 + inst.end.getMinutes()
+                  : 24 * 60;
+                return eMin <= safeStart * 60;
+              }).length
+            );
+          }, 0)
+        : 0;
 
-    const lateHiddenCount = offHoursCollapsed
-      ? gridDays.reduce((acc, day) => {
-          return (
-            acc +
-            dayTimedEvents(day).filter((inst) => {
-              const sMin = inst.start.getHours() * 60 + inst.start.getMinutes();
-              return sMin >= safeEnd * 60;
-            }).length
-          );
-        }, 0)
-      : 0;
+    const lateHiddenCount =
+      p > 0.01
+        ? gridDays.reduce((acc, day) => {
+            return (
+              acc +
+              dayTimedEvents(day).filter((inst) => {
+                const sMin = isSameDay(inst.start, day)
+                  ? inst.start.getHours() * 60 + inst.start.getMinutes()
+                  : 0;
+                return sMin >= safeEnd * 60;
+              }).length
+            );
+          }, 0)
+        : 0;
 
     const computePositionedEvents = (dayEvents: ExpandedEventInstance[]) => {
       const sorted = [...dayEvents].sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -1031,18 +1124,27 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           })}
         </div>
 
-        {/* Optional strip to re-collapse off-hours when expanded */}
-        {!offHoursCollapsed && collapseOffHours && (
-          <button
-            type="button"
-            onClick={() => setOffHoursCollapsed(true)}
-            className="w-full px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111821] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer shrink-0"
+        {/* Smooth 500ms sliding strip to re-collapse off-hours when expanded */}
+        {collapseOffHours && (
+          <div
+            className="overflow-hidden shrink-0 transition-[max-height,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              maxHeight: !offHoursCollapsed ? '32px' : '0px',
+              opacity: !offHoursCollapsed ? 1 : 0,
+            }}
           >
-            <ChevronDown className="w-3.5 h-3.5" />
-            <span>
-              Randzeiten (00:00–{pad2(safeStart)}:00 &amp; {pad2(safeEnd)}:00–24:00) wieder einklappen
-            </span>
-          </button>
+            <button
+              type="button"
+              tabIndex={!offHoursCollapsed ? 0 : -1}
+              onClick={() => setOffHoursCollapsed(true)}
+              className="w-full px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111821] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>
+                Randzeiten (00:00–{pad2(safeStart)}:00 &amp; {pad2(safeEnd)}:00–24:00) wieder einklappen
+              </span>
+            </button>
+          </div>
         )}
 
         {/* Scrollable hourly grid */}
@@ -1052,12 +1154,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           style={{ scrollbarGutter: 'stable' }}
         >
           <div className="flex flex-col min-h-full">
-            {/* Top collapsed bar (00:00 - workdayStartHour) */}
-            {offHoursCollapsed && safeStart > 0 && (
+            {/* Top collapsed bar (00:00 - workdayStartHour) with 500ms slide */}
+            {safeStart > 0 && topBarHeight > 0.5 && (
               <button
                 type="button"
                 onClick={() => setOffHoursCollapsed(false)}
-                className="w-full h-7 shrink-0 px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+                style={{ height: `${topBarHeight}px`, opacity: p }}
+                className="w-full shrink-0 overflow-hidden px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono tabular-nums">
@@ -1080,26 +1183,38 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                 height: `${gridHeightPx}px`,
               }}
             >
-              {/* Hour labels column — positioned at exact pixel coordinates */}
+              {/* Hour labels column — positioned at exact animated coordinates */}
               <div
-                className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none"
+                className="border-r border-slate-200 dark:border-slate-800 relative bg-slate-50/30 dark:bg-[#111821]/30 select-none overflow-hidden"
                 style={{ height: `${gridHeightPx}px` }}
               >
-                {hours.map((h, idx) => (
-                  <div
-                    key={h}
-                    style={{ top: `${idx * effectiveHourHeight}px`, height: `${effectiveHourHeight}px` }}
-                    className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent"
-                  >
-                    <span
-                      className={`inline-block leading-none ${
-                        idx === 0 ? 'translate-y-1' : '-translate-y-1.5'
-                      }`}
+                {allHours.map((h) => {
+                  const isCore = h >= safeStart && h < safeEnd;
+                  const slotH = isCore ? coreHourHeight : offHourHeight;
+                  if (slotH < 0.5) return null;
+                  const topY = minuteToY(h * 60);
+                  const isFirstVisible = isFullyCollapsed ? h === safeStart : h === 0;
+                  const labelOpacity = isCore ? 1 : Math.max(0, 1 - p * 1.35);
+                  return (
+                    <div
+                      key={h}
+                      style={{
+                        top: `${topY}px`,
+                        height: `${slotH}px`,
+                        opacity: labelOpacity,
+                      }}
+                      className="absolute inset-x-0 pr-2.5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-t border-transparent overflow-hidden"
                     >
-                      {pad2(h)}:00
-                    </span>
-                  </div>
-                ))}
+                      <span
+                        className={`inline-block leading-none ${
+                          isFirstVisible ? 'translate-y-1' : '-translate-y-1.5'
+                        }`}
+                      >
+                        {pad2(h)}:00
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Day columns */}
@@ -1113,11 +1228,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   <div
                     key={`col_${toDateKey(day)}`}
                     style={{ height: `${gridHeightPx}px` }}
-                    className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0"
+                    className="relative border-r border-slate-200 dark:border-slate-800 last:border-r-0 overflow-hidden"
                   >
                     {/* Hour slots */}
-                    {hours.map((h) => {
+                    {allHours.map((h) => {
                       const isWorkHour = h >= safeStart && h < safeEnd;
+                      const slotH = isWorkHour ? coreHourHeight : offHourHeight;
+                      if (slotH < 0.5) return null;
                       return (
                         <div
                           key={h}
@@ -1127,7 +1244,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             const e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1, 0);
                             onCreateAtSlot(s, e, false);
                           }}
-                          style={{ height: `${effectiveHourHeight}px` }}
+                          style={{
+                            height: `${slotH}px`,
+                            opacity: isWorkHour ? 1 : Math.max(0, 1 - p * 1.15),
+                          }}
                           className={`box-border border-b border-slate-100 dark:border-slate-800/70 transition-colors hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer ${
                             isWorkHour ? '' : 'bg-slate-50/50 dark:bg-[#0B1117]/40'
                           }`}
@@ -1142,7 +1262,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         <div
                           aria-hidden="true"
                           style={{
-                            top: `${((currentMinutesOfDay - visibleStartMin) / 60) * effectiveHourHeight}px`,
+                            top: `${minuteToY(currentMinutesOfDay)}px`,
                           }}
                           className="absolute left-0 right-0 z-20 pointer-events-none flex items-center"
                         >
@@ -1153,21 +1273,32 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
                     {/* Timed event blocks */}
                     {timed.map(({ inst, col, totalCols, hasConflict }) => {
-                      const startMin = inst.start.getHours() * 60 + inst.start.getMinutes();
-                      const rawEndMin = isSameDay(inst.start, inst.end)
+                      const startMin = isSameDay(inst.start, day)
+                        ? inst.start.getHours() * 60 + inst.start.getMinutes()
+                        : 0;
+                      const rawEndMin = isSameDay(inst.end, day)
                         ? inst.end.getHours() * 60 + inst.end.getMinutes()
                         : 24 * 60;
                       const endMin = Math.min(24 * 60, Math.max(startMin + 25, rawEndMin));
-                      if (endMin <= visibleStartMin || startMin >= visibleEndMin) {
+                      const strictlyOffHours =
+                        endMin <= safeStart * 60 || startMin >= safeEnd * 60;
+                      if (isFullyCollapsed && strictlyOffHours) {
                         return null;
                       }
-                      const drawStart = Math.max(visibleStartMin, startMin);
-                      const drawEnd = Math.min(visibleEndMin, endMin);
-                      const topPx = ((drawStart - visibleStartMin) / 60) * effectiveHourHeight;
-                      const heightPx = Math.max(
-                        20,
-                        ((drawEnd - drawStart) / 60) * effectiveHourHeight - 2
-                      );
+                      const drawStart = isFullyCollapsed
+                        ? Math.max(visibleStartMin, startMin)
+                        : startMin;
+                      const drawEnd = isFullyCollapsed
+                        ? Math.min(visibleEndMin, endMin)
+                        : endMin;
+                      const topPx = minuteToY(drawStart);
+                      const bottomPx = minuteToY(drawEnd);
+                      const rawHeightPx = bottomPx - topPx;
+                      const heightPx = strictlyOffHours
+                        ? Math.max(0, rawHeightPx - 2)
+                        : Math.max(20, rawHeightPx - 2);
+                      if (heightPx < 1) return null;
+
                       const widthPct = 100 / totalCols;
                       const leftPct = col * widthPct;
                       const color = getColor(inst.calendarId);
@@ -1179,10 +1310,15 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       const showDescBlock = showDescriptionInTimeline && descText.length > 0;
                       const showSeparateDesc = showDescBlock && heightPx >= 44;
                       const showInlineDesc = showDescBlock && !showSeparateDesc && heightPx >= 28;
+                      const blockOpacity = isDraggingThis
+                        ? 0.35
+                        : strictlyOffHours
+                        ? Math.max(0, 1 - p * 1.25)
+                        : 1;
 
                       return (
                         <button
-                          key={inst.instanceId}
+                          key={`${inst.instanceId}_${toDateKey(day)}`}
                           type="button"
                           title={
                             descText
@@ -1226,13 +1362,12 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             width: `calc(${widthPct}% - 6px)`,
                             backgroundColor: `${color}1C`,
                             borderColor: hasConflict ? '#D97706' : `${color}55`,
+                            opacity: blockOpacity,
                           }}
                           className={`absolute z-10 rounded border px-1.5 py-0.5 text-left overflow-hidden flex flex-col transition-shadow hover:shadow-sm touch-none focus-visible:outline-2 focus-visible:outline-emerald-600 ${
                             showSeparateDesc ? 'justify-start pt-1' : 'justify-center'
                           } ${
-                            isDraggingThis
-                              ? 'opacity-35'
-                              : locked
+                            locked
                               ? 'cursor-pointer'
                               : 'cursor-grab active:cursor-grabbing'
                           }`}
@@ -1275,10 +1410,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       const ghostStart = Math.max(visibleStartMin, timelineDrag.targetStartMin);
                       const ghostRawEnd = Math.min(24 * 60, timelineDrag.targetStartMin + timelineDrag.durationMin);
                       const ghostEnd = Math.min(visibleEndMin, Math.max(ghostStart + 15, ghostRawEnd));
-                      const ghostTop = ((ghostStart - visibleStartMin) / 60) * effectiveHourHeight;
+                      const ghostTop = minuteToY(ghostStart);
                       const ghostHeight = Math.max(
                         24,
-                        ((ghostEnd - ghostStart) / 60) * effectiveHourHeight - 2
+                        minuteToY(ghostEnd) - ghostTop - 2
                       );
                       const sh = Math.floor(timelineDrag.targetStartMin / 60);
                       const sm = timelineDrag.targetStartMin % 60;
@@ -1315,12 +1450,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               })}
             </div>
 
-            {/* Bottom collapsed bar (workdayEndHour - 24:00) */}
-            {offHoursCollapsed && safeEnd < 24 && (
+            {/* Bottom collapsed bar (workdayEndHour - 24:00) with 500ms slide */}
+            {safeEnd < 24 && bottomBarHeight > 0.5 && (
               <button
                 type="button"
                 onClick={() => setOffHoursCollapsed(false)}
-                className="w-full h-7 shrink-0 mt-auto px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+                style={{ height: `${bottomBarHeight}px`, opacity: p }}
+                className="w-full shrink-0 mt-auto overflow-hidden px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono tabular-nums">

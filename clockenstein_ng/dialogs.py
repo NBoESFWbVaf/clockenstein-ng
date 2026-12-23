@@ -14,12 +14,161 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from .ics import export_ics, import_ics
 from .storage import (
     CALENDAR_PALETTE,
+    GERMAN_WEEKDAYS_SHORT,
     find_conflicts,
     format_german_date,
     generate_random_test_events,
     parse_dt,
     parse_german_quick_add,
 )
+
+GERMAN_MONTHS_SHORT = [
+    "Jan.",
+    "Feb.",
+    "März",
+    "Apr.",
+    "Mai",
+    "Juni",
+    "Juli",
+    "Aug.",
+    "Sep.",
+    "Okt.",
+    "Nov.",
+    "Dez.",
+]
+
+
+class DatePickerButton(Gtk.MenuButton):
+    """Moderner GTK3-Datumsauswaehler mit Popover-Kalender und Schnellwahl-Buttons."""
+
+    def __init__(
+        self,
+        initial_iso: str = "",
+        allow_clear: bool = False,
+        placeholder: str = "Datum wählen…",
+        on_changed: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self._allow_clear = allow_clear
+        self._placeholder = placeholder
+        self._on_changed = on_changed
+        self._syncing = False
+        self._value: date | None = self._parse_iso(initial_iso)
+
+        self._label = Gtk.Label()
+        self._label.set_xalign(0.0)
+        self._label.get_style_context().add_class("cn-mono")
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        cal_icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.MENU)
+        btn_box.pack_start(cal_icon, False, False, 0)
+        btn_box.pack_start(self._label, True, True, 0)
+        arrow = Gtk.Label(label="▾")
+        arrow.get_style_context().add_class("dim-label")
+        btn_box.pack_end(arrow, False, False, 0)
+        self.add(btn_box)
+
+        self._popover = Gtk.Popover()
+        self._popover.set_relative_to(self)
+        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        pop_box.set_border_width(10)
+
+        self._calendar = Gtk.Calendar()
+        self._calendar.set_display_options(
+            Gtk.CalendarDisplayOptions.SHOW_HEADING
+            | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
+            | Gtk.CalendarDisplayOptions.SHOW_WEEK_NUMBERS
+        )
+        self._calendar.connect("day-selected", self._on_cal_selected)
+        self._calendar.connect("day-selected-double-click", lambda *_: self._popover.popdown())
+        pop_box.pack_start(self._calendar, False, False, 0)
+
+        quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for lbl, delta in [("Heute", 0), ("Morgen", 1), ("+7 Tage", 7)]:
+            qbtn = Gtk.Button.new_with_label(lbl)
+            qbtn.connect("clicked", self._on_quick_pick, delta)
+            quick_row.pack_start(qbtn, False, False, 0)
+        if allow_clear:
+            clr_btn = Gtk.Button.new_with_label("Leeren")
+            clr_btn.connect("clicked", self._on_clear_clicked)
+            quick_row.pack_end(clr_btn, False, False, 0)
+        pop_box.pack_start(quick_row, False, False, 0)
+        pop_box.show_all()
+
+        self._popover.add(pop_box)
+        self.set_popover(self._popover)
+        self._sync_ui()
+
+    @staticmethod
+    def _parse_iso(val: str) -> date | None:
+        clean = (val or "").strip()[:10]
+        if not clean:
+            return None
+        try:
+            return date.fromisoformat(clean)
+        except ValueError:
+            return None
+
+    def _sync_ui(self) -> None:
+        self._syncing = True
+        try:
+            if self._value is not None:
+                wd = GERMAN_WEEKDAYS_SHORT[self._value.isoweekday() - 1]
+                self._label.set_text(
+                    f"{wd}., {self._value.day:02d}. {GERMAN_MONTHS_SHORT[self._value.month - 1]} {self._value.year}"
+                )
+                self._calendar.select_month(self._value.month - 1, self._value.year)
+                self._calendar.select_day(self._value.day)
+            else:
+                self._label.set_text(self._placeholder)
+                today = date.today()
+                self._calendar.select_month(today.month - 1, today.year)
+                self._calendar.select_day(today.day)
+        finally:
+            self._syncing = False
+
+    def _on_cal_selected(self, cal: Gtk.Calendar) -> None:
+        if self._syncing:
+            return
+        y, m, d = cal.get_date()
+        self._value = date(y, m + 1, d)
+        self._sync_ui()
+        if self._on_changed:
+            self._on_changed(self.get_iso_date())
+
+    def _on_quick_pick(self, _btn: Gtk.Button, delta_days: int) -> None:
+        base = self._value if (delta_days == 7 and self._value is not None) else date.today()
+        self.set_iso_date((base + timedelta(days=delta_days)).isoformat(), notify=True)
+        self._popover.popdown()
+
+    def _on_clear_clicked(self, _btn: Gtk.Button) -> None:
+        self._value = None
+        self._sync_ui()
+        if self._on_changed:
+            self._on_changed("")
+        self._popover.popdown()
+
+    def get_iso_date(self) -> str:
+        return self._value.isoformat() if self._value is not None else ""
+
+    def set_iso_date(self, iso_str: str, notify: bool = False) -> None:
+        self._value = self._parse_iso(iso_str)
+        self._sync_ui()
+        if notify and self._on_changed:
+            self._on_changed(self.get_iso_date())
+
+
+def _mount_slide_revealer(dialog: Gtk.Dialog, inner_box: Gtk.Widget, duration_ms: int = 500) -> Gtk.Revealer:
+    """Wrappt den Dialoginhalt in einen 500ms-Slide-Revealer beim Oeffnen."""
+    content = dialog.get_content_area()
+    content.set_border_width(0)
+    revealer = Gtk.Revealer()
+    revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    revealer.set_transition_duration(duration_ms)
+    revealer.set_reveal_child(False)
+    revealer.add(inner_box)
+    content.pack_start(revealer, True, True, 0)
+    GLib.idle_add(lambda: revealer.set_reveal_child(True) or False)
+    return revealer
 
 
 def open_event_editor_dialog(
@@ -55,11 +204,10 @@ def open_event_editor_dialog(
         transient_for=parent,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(520, 480)
+    dialog.set_default_size(560, 520)
 
-    content = dialog.get_content_area()
-    content.set_border_width(16)
-    content.set_spacing(10)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    body.set_border_width(16)
 
     warn_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     warn_box.get_style_context().add_class("cn-warn-banner")
@@ -67,7 +215,7 @@ def open_event_editor_dialog(
     warn_lbl.set_xalign(0.0)
     warn_lbl.set_line_wrap(True)
     warn_box.pack_start(warn_lbl, False, False, 0)
-    content.pack_start(warn_box, False, False, 0)
+    body.pack_start(warn_box, False, False, 0)
 
     grid = Gtk.Grid(column_spacing=12, row_spacing=10)
 
@@ -83,9 +231,45 @@ def open_event_editor_dialog(
     all_day_check = Gtk.CheckButton.new_with_label("Ganztägiger Termin")
     all_day_check.set_active(bool(event.get("all_day")) if event else False)
 
-    date_entry = Gtk.Entry(text=s_dt.strftime("%Y-%m-%d"))
-    start_entry = Gtk.Entry(text=s_dt.strftime("%H:%M"))
-    end_entry = Gtk.Entry(text=e_dt.strftime("%H:%M"))
+    start_date_iso = s_dt.strftime("%Y-%m-%d")
+    end_date_iso = e_dt.strftime("%Y-%m-%d")
+    if end_date_iso < start_date_iso:
+        end_date_iso = start_date_iso
+
+    span_lbl = Gtk.Label()
+    span_lbl.set_xalign(0.0)
+
+    start_time_entry = Gtk.Entry(text=s_dt.strftime("%H:%M"))
+    start_time_entry.set_width_chars(6)
+    start_time_entry.set_placeholder_text("HH:MM")
+    end_time_entry = Gtk.Entry(text=e_dt.strftime("%H:%M"))
+    end_time_entry.set_width_chars(6)
+    end_time_entry.set_placeholder_text("HH:MM")
+
+    start_picker: DatePickerButton
+    end_picker: DatePickerButton
+
+    def _on_start_date_changed(new_iso: str) -> None:
+        if new_iso and end_picker.get_iso_date() < new_iso:
+            end_picker.set_iso_date(new_iso, notify=False)
+        refresh_warnings()
+
+    def _on_end_date_changed(new_iso: str) -> None:
+        s_iso = start_picker.get_iso_date()
+        if new_iso and s_iso and new_iso < s_iso:
+            end_picker.set_iso_date(s_iso, notify=False)
+        refresh_warnings()
+
+    start_picker = DatePickerButton(initial_iso=start_date_iso, on_changed=_on_start_date_changed)
+    end_picker = DatePickerButton(initial_iso=end_date_iso, on_changed=_on_end_date_changed)
+
+    start_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    start_row.pack_start(start_picker, True, True, 0)
+    start_row.pack_start(start_time_entry, False, False, 0)
+
+    end_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    end_row.pack_start(end_picker, True, True, 0)
+    end_row.pack_start(end_time_entry, False, False, 0)
 
     rec_combo = Gtk.ComboBoxText()
     for key, lbl in [
@@ -131,9 +315,9 @@ def open_event_editor_dialog(
         ("Titel:", title_entry),
         ("Kalenderquelle:", cal_combo),
         ("", all_day_check),
-        ("Datum (JJJJ-MM-TT):", date_entry),
-        ("Beginn (HH:MM):", start_entry),
-        ("Ende (HH:MM):", end_entry),
+        ("Beginn:", start_row),
+        ("Ende:", end_row),
+        ("", span_lbl),
         ("Wiederholung:", rec_combo),
         ("Erinnerung:", rem_combo),
         ("Ort:", loc_entry),
@@ -147,7 +331,7 @@ def open_event_editor_dialog(
         widget.set_hexpand(True)
         grid.attach(widget, 1, idx, 1, 1)
 
-    content.pack_start(grid, True, True, 0)
+    body.pack_start(grid, True, True, 0)
 
     # Aktionsleiste (Loeschen, Duplizieren, Abbrechen, Speichern)
     action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -164,7 +348,9 @@ def open_event_editor_dialog(
     save_btn.get_style_context().add_class("cn-primary-btn")
     action_row.pack_end(save_btn, False, False, 0)
     action_row.pack_end(cancel_btn, False, False, 0)
-    content.pack_start(action_row, False, False, 0)
+    body.pack_start(action_row, False, False, 0)
+
+    _mount_slide_revealer(dialog, body, duration_ms=500)
 
     source_map = {s["id"]: s for s in sources}
 
@@ -172,11 +358,30 @@ def open_event_editor_dialog(
         cal_id = cal_combo.get_active_id() or default_cal
         src = source_map.get(cal_id, {})
         locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
-        save_btn.set_sensitive(not locked)
-        del_btn.set_sensitive(not locked)
-        dup_btn.set_sensitive(not locked)
+        is_all_day = all_day_check.get_active()
+        start_time_entry.set_visible(not is_all_day)
+        end_time_entry.set_visible(not is_all_day)
+        start_picker.set_sensitive(not locked)
+        end_picker.set_sensitive(not locked)
+        start_time_entry.set_sensitive(not locked)
+        end_time_entry.set_sensitive(not locked)
+
+        s_iso = start_picker.get_iso_date() or start_date_iso
+        e_iso = end_picker.get_iso_date() or s_iso
+        try:
+            d_span = (date.fromisoformat(e_iso) - date.fromisoformat(s_iso)).days + 1
+        except ValueError:
+            d_span = 1
+        if d_span > 1:
+            span_lbl.set_markup(
+                f"<span foreground='#1E8E5A'><small><b>Mehrtägiger Termin · {d_span} Tage</b></small></span>"
+            )
+            span_lbl.show()
+        else:
+            span_lbl.hide()
 
         messages: list[str] = []
+        time_valid = True
         if locked:
             if src.get("sync_status") == "offline_readonly":
                 messages.append(
@@ -185,11 +390,17 @@ def open_event_editor_dialog(
             else:
                 messages.append(f"Schreibgeschützter Kalender ({src.get('name')}).")
 
-        if not all_day_check.get_active():
+        if e_iso < s_iso:
+            time_valid = False
+            messages.append("Das Enddatum darf nicht vor dem Startdatum liegen.")
+        elif not is_all_day:
             try:
-                cur_s = parse_dt(f"{date_entry.get_text().strip()}T{start_entry.get_text().strip()}")
-                cur_e = parse_dt(f"{date_entry.get_text().strip()}T{end_entry.get_text().strip()}")
-                if cur_e > cur_s:
+                cur_s = parse_dt(f"{s_iso}T{start_time_entry.get_text().strip()}")
+                cur_e = parse_dt(f"{e_iso}T{end_time_entry.get_text().strip()}")
+                if cur_e <= cur_s:
+                    time_valid = False
+                    messages.append("Das Ende muss nach dem Beginn liegen.")
+                else:
                     confs = find_conflicts(store, cur_s, cur_e, exclude_event_id=event["id"] if event else None)
                     if confs:
                         summary = " · ".join(
@@ -200,6 +411,10 @@ def open_event_editor_dialog(
             except ValueError:
                 pass
 
+        save_btn.set_sensitive(not locked and time_valid)
+        del_btn.set_sensitive(not locked)
+        dup_btn.set_sensitive(not locked)
+
         if messages:
             warn_lbl.set_text("\n".join(messages))
             warn_box.show_all()
@@ -208,9 +423,8 @@ def open_event_editor_dialog(
 
     cal_combo.connect("changed", refresh_warnings)
     all_day_check.connect("toggled", refresh_warnings)
-    date_entry.connect("changed", refresh_warnings)
-    start_entry.connect("changed", refresh_warnings)
-    end_entry.connect("changed", refresh_warnings)
+    start_time_entry.connect("changed", refresh_warnings)
+    end_time_entry.connect("changed", refresh_warnings)
 
     cancel_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.CANCEL))
     save_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.OK))
@@ -224,10 +438,21 @@ def open_event_editor_dialog(
     if resp == Gtk.ResponseType.OK:
         title = title_entry.get_text().strip()
         if title:
-            day_str = date_entry.get_text().strip() or s_dt.strftime("%Y-%m-%d")
+            s_day_str = start_picker.get_iso_date() or start_date_iso
+            e_day_str = end_picker.get_iso_date() or s_day_str
+            if e_day_str < s_day_str:
+                e_day_str = s_day_str
             is_all_day = all_day_check.get_active()
-            start_str = f"{day_str}T00:00" if is_all_day else f"{day_str}T{start_entry.get_text().strip() or '10:00'}"
-            end_str = f"{day_str}T23:59" if is_all_day else f"{day_str}T{end_entry.get_text().strip() or '11:00'}"
+            start_str = (
+                f"{s_day_str}T00:00"
+                if is_all_day
+                else f"{s_day_str}T{start_time_entry.get_text().strip() or '10:00'}"
+            )
+            end_str = (
+                f"{e_day_str}T23:59"
+                if is_all_day
+                else f"{e_day_str}T{end_time_entry.get_text().strip() or '11:00'}"
+            )
             buf = desc_view.get_buffer()
             desc_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True).strip()
             rem_id = rem_combo.get_active_id()
@@ -272,12 +497,11 @@ def open_quick_add_dialog(
         flags=Gtk.DialogFlags.MODAL,
     )
     dialog.set_default_size(500, 210)
-    content = dialog.get_content_area()
-    content.set_border_width(16)
-    content.set_spacing(10)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    body.set_border_width(16)
 
     entry = Gtk.Entry(placeholder_text='z. B. "Team-Sync morgen 10:00 1h @Büro" oder "Zahnarzt 24.12. 14:30"')
-    content.pack_start(entry, False, False, 0)
+    body.pack_start(entry, False, False, 0)
 
     preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     preview_box.get_style_context().add_class("cn-panel")
@@ -287,7 +511,7 @@ def open_quick_add_dialog(
     preview_lbl.set_xalign(0.0)
     preview_lbl.set_line_wrap(True)
     preview_box.pack_start(preview_lbl, False, False, 0)
-    content.pack_start(preview_box, True, True, 0)
+    body.pack_start(preview_box, True, True, 0)
 
     footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     cal_combo = Gtk.ComboBoxText()
@@ -302,7 +526,9 @@ def open_quick_add_dialog(
     cancel_btn = Gtk.Button.new_with_label("Abbrechen")
     footer.pack_end(create_btn, False, False, 0)
     footer.pack_end(cancel_btn, False, False, 0)
-    content.pack_start(footer, False, False, 0)
+    body.pack_start(footer, False, False, 0)
+
+    _mount_slide_revealer(dialog, body, duration_ms=500)
 
     parsed_holder: dict[str, Any] = {"data": None}
 
@@ -934,11 +1160,10 @@ def open_task_editor_dialog(
         transient_for=parent if isinstance(parent, Gtk.Window) else None,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(480, 390)
+    dialog.set_default_size(480, 410)
 
-    content = dialog.get_content_area()
-    content.set_border_width(18)
-    content.set_spacing(12)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    body.set_border_width(18)
 
     grid = Gtk.Grid(column_spacing=12, row_spacing=10)
 
@@ -974,9 +1199,12 @@ def open_task_editor_dialog(
     dur_combo.set_active_id(str(current_dur))
     add_row(2, "Dauer", dur_combo)
 
-    due_entry = Gtk.Entry(text=str(task.get("due_date") or ""))
-    due_entry.set_placeholder_text("JJJJ-MM-TT (optional)")
-    add_row(3, "Fällig am", due_entry)
+    due_picker = DatePickerButton(
+        initial_iso=str(task.get("due_date") or ""),
+        allow_clear=True,
+        placeholder="Kein Fälligkeitsdatum",
+    )
+    add_row(3, "Fällig am", due_picker)
 
     cal_combo = Gtk.ComboBoxText()
     sources = store.get("sources", [])
@@ -1016,7 +1244,7 @@ def open_task_editor_dialog(
     notes_scroll.add(notes_view)
     add_row(6, "Notizen", notes_scroll)
 
-    content.pack_start(grid, True, True, 0)
+    body.pack_start(grid, True, True, 0)
 
     action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     cancel_btn = Gtk.Button.new_with_label("Abbrechen")
@@ -1034,7 +1262,9 @@ def open_task_editor_dialog(
 
     action_bar.pack_end(save_btn, False, False, 0)
     action_bar.pack_end(cancel_btn, False, False, 0)
-    content.pack_end(action_bar, False, False, 0)
+    body.pack_end(action_bar, False, False, 0)
+
+    _mount_slide_revealer(dialog, body, duration_ms=500)
 
     dialog.set_default(save_btn)
     dialog.show_all()
@@ -1050,7 +1280,7 @@ def open_task_editor_dialog(
                     "notes": new_notes,
                     "priority": prio_combo.get_active_id() or "medium",
                     "duration_minutes": int(dur_combo.get_active_id() or str(current_dur)),
-                    "due_date": due_entry.get_text().strip(),
+                    "due_date": due_picker.get_iso_date(),
                     "calendar_id": cal_combo.get_active_id() or current_cal_id,
                     "completed": completed_cb.get_active(),
                 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Clock, MapPin, X, Zap } from 'lucide-react';
 import { CalendarEvent, CalendarSource } from '../types/clockenstein';
 import {
@@ -15,6 +15,8 @@ interface QuickAddModalProps {
   onClose: () => void;
 }
 
+const SLIDE_DURATION_MS = 500;
+
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   sources,
   selectedDate,
@@ -27,12 +29,52 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [input, setInput] = useState('');
   const [calendarId, setCalendarId] = useState(writableSources[0]?.id || sources[0]?.id || '');
 
+  const [visible, setVisible] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setVisible(true));
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const animateClose = useCallback(
+    (afterClose?: () => void) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      setVisible(false);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const delay = reduced ? 0 : SLIDE_DURATION_MS;
+      closeTimerRef.current = window.setTimeout(() => {
+        if (afterClose) afterClose();
+        onClose();
+      }, delay);
+    },
+    [onClose]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') animateClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [animateClose]);
+
   const parsed = useMemo(() => parseGermanQuickAdd(input, selectedDate), [input, selectedDate]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!parsed || !calendarId) return;
-    onCreate({
+    const newEv: CalendarEvent = {
       id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       calendarId,
       title: parsed.title,
@@ -41,18 +83,27 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       end: toLocalDateTimeInput(parsed.end),
       allDay: parsed.allDay,
       reminderMinutes: 15,
-    });
-    onClose();
+    };
+    animateClose(() => onCreate(newEv));
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-slate-950/50 backdrop-blur-[1px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) animateClose();
+      }}
+      className={`fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-slate-950/50 backdrop-blur-[1px] transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Schnelleingabe"
     >
-      <div className="w-full max-w-lg bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
+      <div
+        className={`w-full max-w-lg bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-12 scale-[0.98] opacity-0'
+        }`}
+      >
         <form onSubmit={handleSubmit}>
           <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
             <Zap className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
@@ -66,7 +117,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             />
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => animateClose()}
               aria-label="Schließen"
               className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
@@ -103,8 +154,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 Tippen Sie Titel, Datum (<span className="font-mono">heute</span>,{' '}
                 <span className="font-mono">morgen</span>, <span className="font-mono">24.12.</span>),
-                Uhrzeit (<span className="font-mono">14:30</span>), Dauer (<span className="font-mono">45m</span>,{' '}
-                <span className="font-mono">1.5h</span>) und optional <span className="font-mono">@Ort</span>.
+                Uhrzeit (<span className="font-mono">14:30</span>), Dauer (
+                <span className="font-mono">45m</span>, <span className="font-mono">1.5h</span>) und
+                optional <span className="font-mono">@Ort</span>.
               </p>
             )}
 

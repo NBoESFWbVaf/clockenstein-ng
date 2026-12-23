@@ -1,19 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Copy, Lock, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Clock, Copy, Lock, Trash2, X } from 'lucide-react';
 import {
   CalendarEvent,
   CalendarSource,
   RecurrenceFrequency,
 } from '../types/clockenstein';
 import {
+  addDays,
   endOfDay,
   expandEventsInRange,
   findConflictingEvents,
   formatTime,
+  pad2,
   parseLocalDateTime,
   startOfDay,
+  toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
+import { ModernDatePicker } from './ModernDatePicker';
 
 interface EventModalProps {
   event: CalendarEvent | null;
@@ -24,6 +28,17 @@ interface EventModalProps {
   onDelete: (eventId: string) => void;
   onDuplicate: (event: CalendarEvent) => void;
   onClose: () => void;
+}
+
+const SLIDE_DURATION_MS = 500;
+
+function splitDateAndTime(isoLocal: string, fallbackTime: string): { date: string; time: string } {
+  const clean = isoLocal.slice(0, 16);
+  const [d, t] = clean.split('T');
+  return {
+    date: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : toDateKey(new Date()),
+    time: t && /^\d{2}:\d{2}$/.test(t) ? t : fallbackTime,
+  };
 }
 
 export const EventModal: React.FC<EventModalProps> = ({
@@ -37,23 +52,29 @@ export const EventModal: React.FC<EventModalProps> = ({
   onClose,
 }) => {
   const defaultWritable =
-    sources.find((s) => !s.readOnly && s.syncStatus !== 'offline_readonly' && s.syncStatus !== 'error') ||
-    sources[0];
+    sources.find(
+      (s) => !s.readOnly && s.syncStatus !== 'offline_readonly' && s.syncStatus !== 'error'
+    ) || sources[0];
 
   const initialStart = event
     ? event.start
     : toLocalDateTimeInput(initialSlot?.start || new Date());
   const initialEnd = event
     ? event.end
-    : toLocalDateTimeInput(
-        initialSlot?.end || new Date(Date.now() + 60 * 60000)
-      );
+    : toLocalDateTimeInput(initialSlot?.end || new Date(Date.now() + 60 * 60000));
+
+  const startParts = splitDateAndTime(initialStart, '10:00');
+  const endParts = splitDateAndTime(initialEnd, '11:00');
 
   const [title, setTitle] = useState(event?.title || '');
   const [calendarId, setCalendarId] = useState(event?.calendarId || defaultWritable?.id || '');
   const [allDay, setAllDay] = useState(event?.allDay ?? initialSlot?.allDay ?? false);
-  const [start, setStart] = useState(initialStart.slice(0, 16));
-  const [end, setEnd] = useState(initialEnd.slice(0, 16));
+  const [startDate, setStartDate] = useState(startParts.date);
+  const [startTime, setStartTime] = useState(startParts.time);
+  const [endDate, setEndDate] = useState(
+    endParts.date >= startParts.date ? endParts.date : startParts.date
+  );
+  const [endTime, setEndTime] = useState(endParts.time);
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
   const [reminderMinutes, setReminderMinutes] = useState<string>(
@@ -65,22 +86,107 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [until, setUntil] = useState(event?.recurrence?.until || '');
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  // 500ms smooth slide-in & slide-out state
+  const [visible, setVisible] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setVisible(true));
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const animateClose = useCallback(
+    (afterClose?: () => void) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      setVisible(false);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const delay = reduced ? 0 : SLIDE_DURATION_MS;
+      closeTimerRef.current = window.setTimeout(() => {
+        if (afterClose) {
+          afterClose();
+        } else {
+          onClose();
+        }
+      }, delay);
+    },
+    [onClose]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        animateClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [animateClose]);
+
+  const startIso = `${startDate}T${allDay ? '00:00' : startTime || '00:00'}`;
+  const endIso = `${endDate}T${allDay ? '23:59' : endTime || '23:59'}`;
+
   const selectedSource = sources.find((s) => s.id === calendarId);
   const isSourceLocked =
     Boolean(selectedSource?.readOnly) ||
     selectedSource?.syncStatus === 'offline_readonly' ||
     selectedSource?.syncStatus === 'error';
 
+  const daySpanCount = useMemo(() => {
+    const s = startOfDay(parseLocalDateTime(`${startDate}T00:00`));
+    const e = startOfDay(parseLocalDateTime(`${endDate}T00:00`));
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) return 1;
+    return Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+  }, [startDate, endDate]);
+
   // Live conflict check
   const conflicts = useMemo(() => {
-    if (allDay || !start || !end) return [];
-    const s = parseLocalDateTime(start);
-    const e = parseLocalDateTime(end);
+    if (allDay || !startIso || !endIso) return [];
+    const s = parseLocalDateTime(startIso);
+    const e = parseLocalDateTime(endIso);
     if (isNaN(s.getTime()) || isNaN(e.getTime()) || e <= s) return [];
     const allIds = new Set(sources.map((src) => src.id));
     const expanded = expandEventsInRange(allEvents, allIds, startOfDay(s), endOfDay(e));
     return findConflictingEvents(expanded, s, e, event?.id);
-  }, [allDay, start, end, allEvents, sources, event?.id]);
+  }, [allDay, startIso, endIso, allEvents, sources, event?.id]);
+
+  const handleStartDateChange = (nextStartDate: string) => {
+    if (!nextStartDate) return;
+    const prevS = startOfDay(parseLocalDateTime(`${startDate}T00:00`));
+    const prevE = startOfDay(parseLocalDateTime(`${endDate}T00:00`));
+    const spanDays = Math.max(0, Math.round((prevE.getTime() - prevS.getTime()) / 86400000));
+    setStartDate(nextStartDate);
+    setValidationError(null);
+    if (nextStartDate > endDate) {
+      const nextE = addDays(parseLocalDateTime(`${nextStartDate}T00:00`), spanDays);
+      setEndDate(toDateKey(nextE));
+    }
+  };
+
+  const handleEndDateChange = (nextEndDate: string) => {
+    if (!nextEndDate) return;
+    setEndDate(nextEndDate < startDate ? startDate : nextEndDate);
+    setValidationError(null);
+  };
+
+  const handleStartTimeChange = (nextStartTime: string) => {
+    setStartTime(nextStartTime);
+    setValidationError(null);
+    if (!allDay && startDate === endDate && nextStartTime && endTime && nextStartTime >= endTime) {
+      const [hStr, mStr] = nextStartTime.split(':');
+      const totalMin = Math.min(23 * 60 + 45, Number(hStr) * 60 + Number(mStr) + 60);
+      setEndTime(`${pad2(Math.floor(totalMin / 60))}:${pad2(totalMin % 60)}`);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,8 +200,12 @@ export const EventModal: React.FC<EventModalProps> = ({
       setValidationError('Bitte geben Sie einen Titel für den Termin ein.');
       return;
     }
-    const sDate = parseLocalDateTime(start);
-    const eDate = parseLocalDateTime(end);
+    if (endDate < startDate) {
+      setValidationError('Das Enddatum darf nicht vor dem Startdatum liegen.');
+      return;
+    }
+    const sDate = parseLocalDateTime(startIso);
+    const eDate = parseLocalDateTime(endIso);
     if (!allDay && eDate.getTime() <= sDate.getTime()) {
       setValidationError('Die Endzeit muss nach der Startzeit liegen.');
       return;
@@ -107,8 +217,8 @@ export const EventModal: React.FC<EventModalProps> = ({
       title: title.trim(),
       description: description.trim() || undefined,
       location: location.trim() || undefined,
-      start: allDay ? `${start.slice(0, 10)}T00:00` : start,
-      end: allDay ? `${end.slice(0, 10)}T23:59` : end,
+      start: startIso,
+      end: endIso,
       allDay,
       reminderMinutes: reminderMinutes === 'none' ? undefined : Number(reminderMinutes),
       recurrence:
@@ -117,25 +227,37 @@ export const EventModal: React.FC<EventModalProps> = ({
           : undefined,
       linkedTaskId: event?.linkedTaskId,
     };
-    onSave(payload);
+    animateClose(() => onSave(payload));
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) animateClose();
+      }}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px] transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="event-modal-title"
     >
-      <div className="w-full max-w-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div
+        className={`w-full max-w-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-12 scale-[0.98] opacity-0'
+        }`}
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-          <h2 id="event-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <h2
+            id="event-modal-title"
+            className="text-base font-semibold text-slate-900 dark:text-slate-100"
+          >
             {event ? 'Termin bearbeiten' : 'Neuer Termin'}
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => animateClose()}
             aria-label="Schließen"
             className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
@@ -149,7 +271,9 @@ export const EventModal: React.FC<EventModalProps> = ({
             <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
               <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
               <div>
-                <p className="font-semibold">Schreibgeschützter Kalender ({selectedSource?.name})</p>
+                <p className="font-semibold">
+                  Schreibgeschützter Kalender ({selectedSource?.name})
+                </p>
                 <p className="mt-0.5 text-amber-800 dark:text-amber-300">
                   {selectedSource?.syncStatus === 'offline_readonly'
                     ? 'Diese Quelle befindet sich im Offline-Cache-Modus. Zwischengespeicherte Termine bleiben lesbar, Änderungen sind vorübergehend gesperrt.'
@@ -184,13 +308,17 @@ export const EventModal: React.FC<EventModalProps> = ({
           )}
 
           <div>
-            <label htmlFor="ev-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label
+              htmlFor="ev-title"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+            >
               Titel
             </label>
             <input
               id="ev-title"
               type="text"
               required
+              autoFocus
               disabled={isSourceLocked}
               value={title}
               onChange={(e) => {
@@ -204,7 +332,10 @@ export const EventModal: React.FC<EventModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="ev-cal" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+              <label
+                htmlFor="ev-cal"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
                 Kalenderquelle
               </label>
               <select
@@ -239,46 +370,107 @@ export const EventModal: React.FC<EventModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="ev-start" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Beginn
-              </label>
-              <input
-                id="ev-start"
-                type={allDay ? 'date' : 'datetime-local'}
-                disabled={isSourceLocked}
-                value={allDay ? start.slice(0, 10) : start}
-                onChange={(e) => {
-                  const val = allDay ? `${e.target.value}T00:00` : e.target.value;
-                  setStart(val);
-                  if (!allDay && val > end) {
-                    const nextEnd = new Date(parseLocalDateTime(val).getTime() + 60 * 60000);
-                    setEnd(toLocalDateTimeInput(nextEnd));
-                  }
-                }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              />
+          {/* Modern Start & End Date + Time Section */}
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="ev-start-date"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  Startdatum
+                </label>
+                <ModernDatePicker
+                  id="ev-start-date"
+                  value={startDate}
+                  onChange={handleStartDateChange}
+                  disabled={isSourceLocked}
+                  rangeStartDate={startDate}
+                  rangeEndDate={endDate}
+                  ariaLabel="Startdatum auswählen"
+                />
+              </div>
+
+              {!allDay && (
+                <div>
+                  <label
+                    htmlFor="ev-start-time"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                  >
+                    Startzeit
+                  </label>
+                  <div className="relative">
+                    <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="ev-start-time"
+                      type="time"
+                      disabled={isSourceLocked}
+                      value={startTime}
+                      onChange={(e) => handleStartTimeChange(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="ev-end-date"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  Enddatum
+                </label>
+                <ModernDatePicker
+                  id="ev-end-date"
+                  value={endDate}
+                  onChange={handleEndDateChange}
+                  disabled={isSourceLocked}
+                  minDate={startDate}
+                  rangeStartDate={startDate}
+                  rangeEndDate={endDate}
+                  ariaLabel="Enddatum auswählen"
+                />
+              </div>
+
+              {!allDay && (
+                <div>
+                  <label
+                    htmlFor="ev-end-time"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                  >
+                    Endzeit
+                  </label>
+                  <div className="relative">
+                    <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="ev-end-time"
+                      type="time"
+                      disabled={isSourceLocked}
+                      value={endTime}
+                      onChange={(e) => {
+                        setEndTime(e.target.value);
+                        setValidationError(null);
+                      }}
+                      className="w-full pl-9 pr-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div>
-              <label htmlFor="ev-end" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Ende
-              </label>
-              <input
-                id="ev-end"
-                type={allDay ? 'date' : 'datetime-local'}
-                disabled={isSourceLocked}
-                value={allDay ? end.slice(0, 10) : end}
-                onChange={(e) => setEnd(allDay ? `${e.target.value}T23:59` : e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              />
-            </div>
+            {daySpanCount > 1 && (
+              <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium font-mono tabular-nums">
+                Mehrtägiger Termin · {daySpanCount} Tage
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="ev-recurrence" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+              <label
+                htmlFor="ev-recurrence"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
                 Wiederholung (Serientermin)
               </label>
               <select
@@ -298,7 +490,10 @@ export const EventModal: React.FC<EventModalProps> = ({
             </div>
 
             <div>
-              <label htmlFor="ev-reminder" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+              <label
+                htmlFor="ev-reminder"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
                 Erinnerung (Benachrichtigungs-Agent)
               </label>
               <select
@@ -321,23 +516,31 @@ export const EventModal: React.FC<EventModalProps> = ({
           </div>
 
           {frequency !== 'none' && (
-            <div>
-              <label htmlFor="ev-until" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <div className="sm:w-64">
+              <label
+                htmlFor="ev-until"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
                 Serie endet am (optional)
               </label>
-              <input
+              <ModernDatePicker
                 id="ev-until"
-                type="date"
-                disabled={isSourceLocked}
                 value={until}
-                onChange={(e) => setUntil(e.target.value)}
-                className="w-full sm:w-56 px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                onChange={setUntil}
+                disabled={isSourceLocked}
+                minDate={startDate}
+                allowClear
+                placeholder="Ohne Enddatum"
+                ariaLabel="Serienende auswählen"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="ev-location" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label
+              htmlFor="ev-location"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+            >
               Ort oder Videolink
             </label>
             <input
@@ -352,7 +555,10 @@ export const EventModal: React.FC<EventModalProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ev-desc" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label
+              htmlFor="ev-desc"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+            >
               Beschreibung & Notizen
             </label>
             <textarea
@@ -373,7 +579,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => onDelete(event.id)}
+                    onClick={() => animateClose(() => onDelete(event.id))}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -381,7 +587,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDuplicate(event)}
+                    onClick={() => animateClose(() => onDuplicate(event))}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Copy className="w-3.5 h-3.5" />
@@ -394,7 +600,7 @@ export const EventModal: React.FC<EventModalProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => animateClose()}
                 className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
               >
                 Abbrechen

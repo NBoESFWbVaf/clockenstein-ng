@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-22
+
+### Hinzugefügt & Verbessert
+- **500ms Slide-Animationen für Randzeiten & Bearbeitungsfenster:** Das Ein- und Ausklappen der Stunden außerhalb der Kernzeiten gleitet nun geschmeidig über 500ms (inkl. fließender Ausdehnung der Kernzeiten auf den freiwerdenden Raum). Ebenso fahren Fenster und Editoren zum Erstellen und Bearbeiten von Terminen, Aufgaben sowie der Schnelleingabe weich über 500ms ein und aus (GTK3 & Web-Vorschau, unter Berücksichtigung reduzierter Bewegung).
+- **Moderner deutscher Datumsauswähler & Enddatum:** Termine unterstützen beim Erstellen und Bearbeiten nun ein separates **Startdatum** und **Enddatum** (inkl. automatischer Bereichssynchronisation, Live-Anzeige für mehrtägige Termine und spaltenübergreifender Darstellung im Zeitraster). Der neue Datumsauswähler bietet Kalenderwochen, Monats-/Jahresnavigation, visuelle Bereichsmarkierung sowie Schnellauswahl (*Heute*, *Morgen*, *+7 Tage*) — auch für Serien-Enddaten und Aufgaben-Fälligkeiten (GTK3 & Web-Vorschau).
+- **Zufällige Testtermine:** Erweiterte Demo-Termindaten sowie ein Generator (`+ 12 Testtermine`) in den Einstellungen unter *Kalenderauswahl*.
+
 ## [1.7.0] - 2026-12-22
 
 ### Hinzugefügt

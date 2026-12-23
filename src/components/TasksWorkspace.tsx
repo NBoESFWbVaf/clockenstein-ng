@@ -341,7 +341,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         cancelEdit();
                       }
                     }}
-                    className="my-2.5 p-3.5 rounded-xl border border-emerald-600/50 dark:border-emerald-500/50 bg-slate-50/90 dark:bg-[#111821] space-y-2.5"
+                    className="cn-inline-slide my-2.5 p-3.5 rounded-xl border border-emerald-600/50 dark:border-emerald-500/50 bg-slate-50/90 dark:bg-[#111821] space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">

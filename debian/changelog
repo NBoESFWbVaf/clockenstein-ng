@@ -1,3 +1,18 @@
+clockenstein-ng (1.8.0-1) unstable; urgency=medium
+
+  * 500ms Slide-Animationen: Randzeiten in der Tages- und Wochenansicht gleiten
+    beim Ein- und Ausklappen weich ueber 500ms (inkl. fliessender Hoehenanpassung
+    der Kernzeiten); ebenso gleiten Dialoge zum Erstellen und Bearbeiten von
+    Terminen, Aufgaben und der Schnelleingabe weich ueber 500ms ein und aus.
+  * Moderner Datumsauswaehler & Enddatum: Neuer deutscher Kalender-Popover mit
+    Kalenderwochen, Schnellauswahl (Heute, Morgen, +7 Tage) und Bereichsmarkierung
+    sowie separates Start- und Enddatum fuer ein- und mehrtaegige Termine
+    inkl. mehrtaegiger Darstellung im Zeitraster (GTK3 & Web-Vorschau).
+  * Zufaellige Testtermine: Zusaetzliche realistische Testtermine sowie eine
+    Schaltflaeche "+ 12 Testtermine" in den Einstellungen.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Tue, 22 Dec 2026 20:15:00 +0100
+
 clockenstein-ng (1.7.0-1) unstable; urgency=medium
 
   * Drag & Drop fuer Termine: Termine lassen sich in der Tages-, Wochen-
