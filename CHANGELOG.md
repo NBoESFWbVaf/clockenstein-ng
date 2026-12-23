@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-23
+
+### Hinzugefügt
+- **Erweiterte `VALARM`-Engine für `VEVENT` & `VTODO` (GTK3, Hintergrund-Daemon & Web-Vorschau):**
+  - **Mehrfach-Erinnerungen & Aufgaben-Alarme:** Termine und Aufgaben unterstützen nun beliebig viele strukturierte `VALARM`-Blöcke (`alarms[]`) inklusive nahtloser Migration bestehender `reminder_minutes`- und Roh-`VALARM`-Einträge ohne Duplikate.
+  - **Vollständige RFC-5545-Trigger & Aktionen:** Unterstützt `ACTION:DISPLAY`, `ACTION:EMAIL` (mit `SUMMARY` und `ATTENDEE`) sowie `ACTION:AUDIO`, relative Trigger mit `RELATED=START` oder `RELATED=END` (vor oder nach Beginn/Ende bzw. Fälligkeit), absolute `TRIGGER;VALUE=DATE-TIME`-Zeitpunkte (UTC-Export), `REPEAT` + `DURATION`-Wiederholungen sowie verlustfreien Erhalt zusätzlicher `VALARM`-Properties (`X-WR-ALARMUID`, `ACKNOWLEDGED`, `ATTACH` u. a.).
+  - **Auslöse-Engine in `clockenstein-ng-agent` & Web-Vorschau:** Der Hintergrund-Daemon und der Web-Benachrichtigungs-Agent werten nun alle `DISPLAY`/`AUDIO`-Erinnerungen auf Terminen (inkl. `RELATED=END`, absoluter Zeitpunkte und `REPEAT`/`DURATION`) sowie auf offenen Aufgaben aus; `ACTION:EMAIL`-Erinnerungen werden bewusst nicht doppelt als lokales Popup ausgelöst, sondern sauber für Nextcloud synchronisiert.
+  - **Gezielter Mehrfach-Erinnerungs-Editor:** Termin- und Aufgaben-Editoren in GTK3 und Web-Vorschau bieten nun das Hinzufügen und Entfernen mehrerer Erinnerungen (Typ, Bezug/Zeitpunkt, optionale Wiederholung, optionale E-Mail-Empfänger) sowie eine kompakte Erinnerungsanzeige in der Aufgabenliste.
+
 ## [1.13.0] - 2026-12-23
 
 ### Hinzugefügt

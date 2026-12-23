@@ -1,4 +1,5 @@
 import {
+  CalendarAlarm,
   CalendarEvent,
   ExpandedEventInstance,
   RecurrenceRule,
@@ -186,6 +187,94 @@ export function formatReminderLabel(minutes?: number): string {
   if (minutes === 60) return '1 Stunde vorher';
   if (minutes === 1440) return '1 Tag vorher';
   return `${Math.round(minutes / 60)} Std. vorher`;
+}
+
+export function formatAlarmSummary(alarm: CalendarAlarm, isTask = false): string {
+  const prefix =
+    alarm.action === 'EMAIL' ? 'E-Mail · ' : alarm.action === 'AUDIO' ? 'Ton · ' : '';
+  let base = '';
+  if (alarm.triggerType === 'absolute') {
+    const raw = (alarm.absoluteAt || '').trim();
+    if (raw) {
+      const dt = parseLocalDateTime(raw);
+      base = Number.isNaN(dt.getTime())
+        ? `Fest: ${raw}`
+        : `Am ${pad2(dt.getDate())}.${pad2(dt.getMonth() + 1)}.${dt.getFullYear()} um ${formatTime(dt)}`;
+    } else {
+      base = 'Fester Zeitpunkt';
+    }
+  } else {
+    const off = typeof alarm.offsetMinutes === 'number' ? Math.round(alarm.offsetMinutes) : -15;
+    const rel = alarm.related === 'END' ? 'END' : 'START';
+    const anchor = rel === 'END' ? (isTask ? 'Fälligkeit' : 'Ende') : 'Beginn';
+    if (off === 0) {
+      base = isTask && rel === 'END' ? `Zur ${anchor}` : `Zum ${anchor}`;
+    } else {
+      const dir = off < 0 ? 'vor' : 'nach';
+      const mins = Math.abs(off);
+      let amt = `${mins} Min.`;
+      if (mins % 1440 === 0) {
+        const dCnt = mins / 1440;
+        amt = dCnt === 1 ? '1 Tag' : `${dCnt} Tagen`;
+      } else if (mins % 60 === 0) {
+        amt = `${mins / 60} Std.`;
+      }
+      base = `${amt} ${dir} ${anchor}`;
+    }
+  }
+  if (
+    typeof alarm.repeat === 'number' &&
+    alarm.repeat >= 1 &&
+    typeof alarm.repeatDurationMinutes === 'number' &&
+    alarm.repeatDurationMinutes >= 1
+  ) {
+    base += ` · ${alarm.repeat + 1}× alle ${alarm.repeatDurationMinutes} Min.`;
+  }
+  return `${prefix}${base}`;
+}
+
+export function computeAlarmFireTimes(
+  alarm: CalendarAlarm,
+  startDt: Date | null,
+  endDt: Date | null
+): Array<{ fireAt: Date; repeatIndex: number }> {
+  if (alarm.action === 'EMAIL') {
+    return [];
+  }
+
+  let baseDt: Date | null = null;
+  if (alarm.triggerType === 'absolute') {
+    const raw = (alarm.absoluteAt || '').trim();
+    if (raw) {
+      const parsed = parseLocalDateTime(raw);
+      if (!Number.isNaN(parsed.getTime())) baseDt = parsed;
+    }
+  } else {
+    const anchor = alarm.related === 'END' ? endDt || startDt : startDt || endDt;
+    if (anchor) {
+      const off = typeof alarm.offsetMinutes === 'number' ? Math.round(alarm.offsetMinutes) : -15;
+      baseDt = new Date(anchor.getTime() + off * 60000);
+    }
+  }
+
+  if (!baseDt) return [];
+
+  const results: Array<{ fireAt: Date; repeatIndex: number }> = [
+    { fireAt: baseDt, repeatIndex: 0 },
+  ];
+  if (
+    typeof alarm.repeat === 'number' &&
+    alarm.repeat >= 1 &&
+    typeof alarm.repeatDurationMinutes === 'number' &&
+    alarm.repeatDurationMinutes >= 1
+  ) {
+    const count = Math.min(Math.round(alarm.repeat), 20);
+    const stepMs = Math.round(alarm.repeatDurationMinutes) * 60000;
+    for (let idx = 1; idx <= count; idx++) {
+      results.push({ fireAt: new Date(baseDt.getTime() + stepMs * idx), repeatIndex: idx });
+    }
+  }
+  return results;
 }
 
 const WEEKDAY_MAP: Record<string, number> = {
@@ -765,6 +854,7 @@ export function expandEventsInRange(
           end: baseEnd,
           allDay: ev.allDay,
           reminderMinutes: ev.reminderMinutes,
+          alarms: ev.alarms,
           isRecurring: false,
           recurrence: ev.recurrence,
           linkedTaskId: ev.linkedTaskId,
@@ -827,6 +917,7 @@ export function expandEventsInRange(
           end: instEnd,
           allDay: ev.allDay,
           reminderMinutes: ev.reminderMinutes,
+          alarms: ev.alarms,
           isRecurring: true,
           recurrence: ev.recurrence,
           linkedTaskId: ev.linkedTaskId,

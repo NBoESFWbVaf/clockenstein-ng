@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Clock, Copy, Lock, Trash2, X } from 'lucide-react';
 import {
+  CalendarAlarm,
   CalendarEvent,
   CalendarSource,
   RecurrenceFrequency,
@@ -17,6 +18,12 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
+import {
+  deriveLegacyReminderMinutes,
+  getEffectiveAlarms,
+  stripValarmSubcomponents,
+} from '../utils/icsUtils';
+import { AlarmListEditor } from './AlarmListEditor';
 import { ModernDatePicker } from './ModernDatePicker';
 
 interface EventModalProps {
@@ -77,8 +84,18 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [endTime, setEndTime] = useState(endParts.time);
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
-  const [reminderMinutes, setReminderMinutes] = useState<string>(
-    event ? (event.reminderMinutes !== undefined ? String(event.reminderMinutes) : 'none') : '15'
+  const [alarms, setAlarms] = useState<CalendarAlarm[]>(() =>
+    event
+      ? getEffectiveAlarms(event, false)
+      : [
+          {
+            id: `al_${Date.now()}_def`,
+            action: 'DISPLAY',
+            triggerType: 'relative',
+            offsetMinutes: -15,
+            related: 'START',
+          },
+        ]
   );
   const [frequency, setFrequency] = useState<RecurrenceFrequency>(
     event?.recurrence?.frequency || 'none'
@@ -223,7 +240,8 @@ export const EventModal: React.FC<EventModalProps> = ({
       start: startIso,
       end: endIso,
       allDay,
-      reminderMinutes: reminderMinutes === 'none' ? undefined : Number(reminderMinutes),
+      alarms,
+      reminderMinutes: deriveLegacyReminderMinutes(alarms),
       recurrence:
         frequency !== 'none'
           ? sameRecurrence && event?.recurrence
@@ -237,7 +255,7 @@ export const EventModal: React.FC<EventModalProps> = ({
       status: sameCalendar ? event?.status : undefined,
       linkedTaskId: event?.linkedTaskId,
       extraIcsLines: event?.extraIcsLines,
-      extraIcsSubcomponents: event?.extraIcsSubcomponents,
+      extraIcsSubcomponents: stripValarmSubcomponents(event?.extraIcsSubcomponents),
       extraIcsSiblings: sameCalendar ? event?.extraIcsSiblings : undefined,
     };
     animateClose(() => onSave(payload));
@@ -502,55 +520,35 @@ export const EventModal: React.FC<EventModalProps> = ({
               </select>
             </div>
 
-            <div>
-              <label
-                htmlFor="ev-reminder"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Erinnerung (Benachrichtigungs-Agent)
-              </label>
-              <select
-                id="ev-reminder"
-                disabled={isSourceLocked}
-                value={reminderMinutes}
-                onChange={(e) => setReminderMinutes(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              >
-                <option value="none">Keine Erinnerung</option>
-                <option value="0">Zum Startzeitpunkt</option>
-                <option value="5">5 Minuten vorher</option>
-                <option value="10">10 Minuten vorher</option>
-                <option value="15">15 Minuten vorher</option>
-                <option value="30">30 Minuten vorher</option>
-                <option value="60">1 Stunde vorher</option>
-                <option value="1440">1 Tag vorher</option>
-                {!['none', '0', '5', '10', '15', '30', '60', '1440'].includes(reminderMinutes) && (
-                  <option value={reminderMinutes}>{reminderMinutes} Minuten vorher</option>
-                )}
-              </select>
-            </div>
+            {frequency !== 'none' && (
+              <div>
+                <label
+                  htmlFor="ev-until"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  Serie endet am (optional)
+                </label>
+                <ModernDatePicker
+                  id="ev-until"
+                  value={until}
+                  onChange={setUntil}
+                  disabled={isSourceLocked}
+                  minDate={startDate}
+                  allowClear
+                  placeholder="Ohne Enddatum"
+                  ariaLabel="Serienende auswählen"
+                />
+              </div>
+            )}
           </div>
 
-          {frequency !== 'none' && (
-            <div className="sm:w-64">
-              <label
-                htmlFor="ev-until"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Serie endet am (optional)
-              </label>
-              <ModernDatePicker
-                id="ev-until"
-                value={until}
-                onChange={setUntil}
-                disabled={isSourceLocked}
-                minDate={startDate}
-                allowClear
-                placeholder="Ohne Enddatum"
-                ariaLabel="Serienende auswählen"
-              />
-            </div>
-          )}
+          <AlarmListEditor
+            alarms={alarms}
+            onChange={setAlarms}
+            disabled={isSourceLocked}
+            defaultDate={startDate}
+            defaultTime={allDay ? '09:00' : startTime}
+          />
 
           <div>
             <label

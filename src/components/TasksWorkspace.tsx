@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bell,
   CalendarPlus,
   Check,
   Clock,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CalendarAlarm,
   CalendarEvent,
   CalendarSource,
   RecurrenceFrequency,
@@ -29,6 +31,8 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
+import { getEffectiveAlarms, stripValarmSubcomponents } from '../utils/icsUtils';
+import { AlarmListEditor } from './AlarmListEditor';
 import { ModernDatePicker } from './ModernDatePicker';
 
 interface TasksWorkspaceProps {
@@ -92,6 +96,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [editStatus, setEditStatus] = useState<TaskStatus>('NEEDS-ACTION');
   const [editParentUid, setEditParentUid] = useState('');
   const [editRecurrence, setEditRecurrence] = useState<RecurrenceFrequency | 'custom'>('none');
+  const [editAlarms, setEditAlarms] = useState<CalendarAlarm[]>([]);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
@@ -195,6 +200,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     setEditRecurrence(
       isCustomTaskRrule(task.recurrence) ? 'custom' : task.recurrence?.frequency || 'none'
     );
+    setEditAlarms(getEffectiveAlarms(task, true));
   };
 
   const finishCloseEdit = (after?: () => void) => {
@@ -262,6 +268,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         recurrence: nextRecurrence,
         exdates: nextExdates,
         rdates: nextRdates,
+        alarms: editAlarms,
+        extraIcsSubcomponents: stripValarmSubcomponents(task.extraIcsSubcomponents),
       })
     );
   };
@@ -630,6 +638,14 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       </select>
                     </div>
 
+                    <AlarmListEditor
+                      compact
+                      isTask
+                      alarms={editAlarms}
+                      onChange={setEditAlarms}
+                      defaultDate={editDueDate || editStartDate}
+                    />
+
                     <input
                       type="text"
                       value={editNotes}
@@ -761,6 +777,19 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                               <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 font-medium">
                                 <Repeat className="w-3 h-3" />
                                 {recLbl}
+                              </span>
+                            </>
+                          );
+                        })()}
+                        {(() => {
+                          const alarmCount = getEffectiveAlarms(task, true).length;
+                          if (alarmCount === 0) return null;
+                          return (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
+                                <Bell className="w-3 h-3" />
+                                {alarmCount === 1 ? '1 Erinnerung' : `${alarmCount} Erinnerungen`}
                               </span>
                             </>
                           );

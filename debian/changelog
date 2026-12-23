@@ -1,3 +1,16 @@
+clockenstein-ng (1.14.0-1) unstable; urgency=medium
+
+  * Erweiterte RFC-5545-VALARM-Engine fuer Termine (VEVENT) und Aufgaben
+    (VTODO) in GTK3, Hintergrund-Daemon und Web-Vorschau: Beliebig viele
+    Erinnerungen pro Termin/Aufgabe, Aufgaben-Erinnerungen, relative Trigger
+    auf Beginn oder Ende/Faelligkeit (RELATED=START/END), absolute
+    VALUE=DATE-TIME-Trigger (UTC), ACTION:EMAIL inkl. SUMMARY/ATTENDEE,
+    REPEAT/DURATION-Wiederholungen sowie verlustfreier Erhalt zusaetzlicher
+    VALARM-Properties (z. B. X-WR-ALARMUID, ACKNOWLEDGED) und neuer
+    Mehrfach-Erinnerungs-Editor in Termin- und Aufgaben-Dialogen.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 10:40:00 +0100
+
 clockenstein-ng (1.13.0-1) unstable; urgency=medium
 
   * Wiederkehrende VTODO-Aufgaben nach RFC 5545 fuer Nextcloud Tasks in GTK3

@@ -1,4 +1,6 @@
 import {
+  AlarmAction,
+  CalendarAlarm,
   CalendarEvent,
   CalendarSource,
   RecurrenceFrequency,
@@ -232,7 +234,15 @@ const MANAGED_VTODO_PROPS = new Set([
   'RDATE',
 ]);
 
-const SIMPLE_VALARM_PROPS = new Set(['ACTION', 'TRIGGER', 'DESCRIPTION', 'SUMMARY']);
+const MANAGED_VALARM_PROPS = new Set([
+  'ACTION',
+  'TRIGGER',
+  'DESCRIPTION',
+  'SUMMARY',
+  'ATTENDEE',
+  'REPEAT',
+  'DURATION',
+]);
 
 function sanitizeRawIcsLine(rawLine: string): string | null {
   if (typeof rawLine !== 'string') return null;
@@ -278,7 +288,11 @@ function appendExtraIcsLines(
   }
 }
 
-function appendExtraIcsBlocks(lines: string[], blocks: string[][] | undefined): void {
+function appendExtraIcsBlocks(
+  lines: string[],
+  blocks: string[][] | undefined,
+  skipValarm = false
+): void {
   if (!blocks || blocks.length === 0) return;
   for (const block of blocks) {
     if (!Array.isArray(block) || block.length < 2) continue;
@@ -292,6 +306,9 @@ function appendExtraIcsBlocks(lines: string[], blocks: string[][] | undefined): 
       cleaned[0].toUpperCase().startsWith('BEGIN:') &&
       cleaned[cleaned.length - 1].toUpperCase().startsWith('END:')
     ) {
+      if (skipValarm && cleaned[0].toUpperCase() === 'BEGIN:VALARM') {
+        continue;
+      }
       for (const cl of cleaned) {
         lines.push(foldIcsLine(cl));
       }
@@ -299,36 +316,232 @@ function appendExtraIcsBlocks(lines: string[], blocks: string[][] | undefined): 
   }
 }
 
-function tryExtractSimpleValarmMinutes(block: string[]): number | undefined {
-  if (block.length < 3) return undefined;
+export function formatIcsDurationMinutes(offsetMinutes: number): string {
+  if (offsetMinutes === 0) return 'PT0S';
+  const sign = offsetMinutes < 0 ? '-' : '';
+  const total = Math.abs(Math.round(offsetMinutes));
+  if (total % 1440 === 0) return `${sign}P${total / 1440}D`;
+  if (total % 60 === 0) return `${sign}PT${total / 60}H`;
+  return `${sign}PT${total}M`;
+}
+
+export function parseValarmBlock(
+  block: string[],
+  vtimezones: Map<string, number> = new Map()
+): CalendarAlarm | null {
+  if (block.length < 3) return null;
   if (block[0].toUpperCase() !== 'BEGIN:VALARM' || block[block.length - 1].toUpperCase() !== 'END:VALARM') {
-    return undefined;
+    return null;
   }
-  let action = '';
-  let triggerMinutes: number | undefined;
+
+  let action: AlarmAction = 'DISPLAY';
+  let triggerType: 'relative' | 'absolute' = 'relative';
+  let offsetMinutes = 0;
+  let related: 'START' | 'END' = 'START';
+  let absoluteAt = '';
+  let hasTrigger = false;
+  let description = '';
+  let summary = '';
+  const attendees: string[] = [];
+  let repeatVal: number | undefined;
+  let repeatDurMins: number | undefined;
+  const extraLines: string[] = [];
+
   for (let i = 1; i < block.length - 1; i++) {
-    const parsed = splitContentLine(block[i]);
-    if (!parsed) return undefined;
-    if (parsed.name === 'BEGIN' || parsed.name === 'END' || !SIMPLE_VALARM_PROPS.has(parsed.name)) {
-      return undefined;
-    }
-    if (parsed.name === 'ACTION') {
-      action = parsed.value.trim().toUpperCase();
-      if (action !== 'DISPLAY') return undefined;
-    } else if (parsed.name === 'TRIGGER') {
-      if (triggerMinutes !== undefined) return undefined;
-      const valType = (parsed.params.VALUE || '').toUpperCase();
-      const related = (parsed.params.RELATED || '').toUpperCase();
-      if ((valType !== '' && valType !== 'DURATION') || (related !== '' && related !== 'START')) {
-        return undefined;
+    const raw = block[i];
+    const parsed = splitContentLine(raw);
+    if (!parsed) continue;
+    const { name, params, value } = parsed;
+    if (name === 'BEGIN' || name === 'END') continue;
+
+    if (name === 'ACTION') {
+      const act = value.trim().toUpperCase();
+      if (act === 'DISPLAY' || act === 'EMAIL' || act === 'AUDIO') {
+        action = act;
       }
-      const durMs = parseIcsDurationMs(parsed.value);
-      if (durMs === null || durMs > 0) return undefined;
-      triggerMinutes = Math.floor(Math.abs(durMs) / 60000);
+    } else if (name === 'TRIGGER') {
+      const valType = (params.VALUE || '').toUpperCase();
+      const relParam = (params.RELATED || '').toUpperCase();
+      const trimmedVal = value.trim();
+      if (
+        valType === 'DATE-TIME' ||
+        (!trimmedVal.toUpperCase().startsWith('-') &&
+          !trimmedVal.toUpperCase().startsWith('+') &&
+          !trimmedVal.toUpperCase().startsWith('P') &&
+          /^\d{8}T\d{6}/.test(trimmedVal))
+      ) {
+        const dtParsed = parseIcsDate(trimmedVal, params.TZID, vtimezones);
+        if (dtParsed) {
+          triggerType = 'absolute';
+          absoluteAt = toLocalDateTimeInput(dtParsed.date);
+          hasTrigger = true;
+        }
+      } else {
+        const durMs = parseIcsDurationMs(trimmedVal);
+        if (durMs !== null) {
+          triggerType = 'relative';
+          offsetMinutes = Math.round(durMs / 60000);
+          related = relParam === 'END' ? 'END' : 'START';
+          hasTrigger = true;
+        }
+      }
+    } else if (name === 'DESCRIPTION') {
+      description = unescapeIcsText(value);
+    } else if (name === 'SUMMARY') {
+      summary = unescapeIcsText(value);
+    } else if (name === 'ATTENDEE') {
+      if (Object.keys(params).length > 0) {
+        const cleanAtt = sanitizeRawIcsLine(raw);
+        if (cleanAtt) attendees.push(cleanAtt);
+      } else if (value.trim()) {
+        attendees.push(value.trim());
+      }
+    } else if (name === 'REPEAT') {
+      const rv = Number.parseInt(value.trim(), 10);
+      if (!Number.isNaN(rv) && rv >= 1) repeatVal = rv;
+    } else if (name === 'DURATION') {
+      const durMs = parseIcsDurationMs(value);
+      if (durMs !== null && durMs > 0) {
+        repeatDurMins = Math.max(1, Math.round(durMs / 60000));
+      }
+    } else {
+      const clean = sanitizeRawIcsLine(raw);
+      if (clean) extraLines.push(clean);
     }
   }
-  if (action !== '' && action !== 'DISPLAY') return undefined;
-  return triggerMinutes;
+
+  if (!hasTrigger) return null;
+
+  const alarm: CalendarAlarm = {
+    id: `al_${Math.random().toString(36).slice(2, 8)}`,
+    action,
+    triggerType,
+  };
+  if (triggerType === 'absolute') {
+    alarm.absoluteAt = absoluteAt;
+  } else {
+    alarm.offsetMinutes = offsetMinutes;
+    alarm.related = related;
+  }
+  if (description) alarm.description = description;
+  if (summary) alarm.summary = summary;
+  if (attendees.length > 0) alarm.attendees = attendees;
+  if (repeatVal !== undefined && repeatDurMins !== undefined) {
+    alarm.repeat = repeatVal;
+    alarm.repeatDurationMinutes = repeatDurMins;
+  }
+  if (extraLines.length > 0) alarm.extraLines = extraLines;
+  return alarm;
+}
+
+export function deriveLegacyReminderMinutes(alarms: CalendarAlarm[]): number | undefined {
+  for (const al of alarms) {
+    if (
+      al.action === 'DISPLAY' &&
+      al.triggerType === 'relative' &&
+      (al.related || 'START') === 'START' &&
+      typeof al.offsetMinutes === 'number' &&
+      al.offsetMinutes <= 0
+    ) {
+      return Math.abs(al.offsetMinutes);
+    }
+  }
+  return undefined;
+}
+
+export function getEffectiveAlarms(
+  item: {
+    alarms?: CalendarAlarm[];
+    reminderMinutes?: number;
+    extraIcsSubcomponents?: string[][];
+  },
+  isTask = false
+): CalendarAlarm[] {
+  if (Array.isArray(item.alarms)) {
+    return item.alarms.map((a) => ({ ...a }));
+  }
+  const derived: CalendarAlarm[] = [];
+  if (!isTask && typeof item.reminderMinutes === 'number' && item.reminderMinutes >= 0) {
+    derived.push({
+      id: `al_leg_${item.reminderMinutes}`,
+      action: 'DISPLAY',
+      triggerType: 'relative',
+      offsetMinutes: -Math.round(item.reminderMinutes),
+      related: 'START',
+    });
+  }
+  for (const blk of item.extraIcsSubcomponents || []) {
+    if (Array.isArray(blk) && blk.length > 0 && blk[0].trim().toUpperCase() === 'BEGIN:VALARM') {
+      const parsed = parseValarmBlock(blk);
+      if (parsed) derived.push(parsed);
+    }
+  }
+  return derived;
+}
+
+export function stripValarmSubcomponents(blocks?: string[][]): string[][] | undefined {
+  if (!blocks || blocks.length === 0) return undefined;
+  const kept = blocks.filter(
+    (blk) => !(Array.isArray(blk) && blk.length > 0 && blk[0].trim().toUpperCase() === 'BEGIN:VALARM')
+  );
+  return kept.length > 0 ? kept : undefined;
+}
+
+function appendValarmLines(lines: string[], alarm: CalendarAlarm, fallbackTitle: string): void {
+  const action: AlarmAction =
+    alarm.action === 'EMAIL' || alarm.action === 'AUDIO' ? alarm.action : 'DISPLAY';
+
+  let triggerLine = '';
+  if (alarm.triggerType === 'absolute') {
+    if (!alarm.absoluteAt || !alarm.absoluteAt.trim()) return;
+    const absDt = parseLocalDateTime(alarm.absoluteAt.trim());
+    if (Number.isNaN(absDt.getTime())) return;
+    triggerLine = `TRIGGER;VALUE=DATE-TIME:${formatUtcIcsDateTime(absDt)}`;
+  } else {
+    const offsetMins = typeof alarm.offsetMinutes === 'number' ? Math.round(alarm.offsetMinutes) : -15;
+    const durStr = formatIcsDurationMinutes(offsetMins);
+    triggerLine = alarm.related === 'END' ? `TRIGGER;RELATED=END:${durStr}` : `TRIGGER:${durStr}`;
+  }
+
+  lines.push('BEGIN:VALARM');
+  lines.push(`ACTION:${action}`);
+  lines.push(triggerLine);
+
+  const desc = (alarm.description || '').trim();
+  if (action === 'DISPLAY' || action === 'EMAIL') {
+    lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(desc || fallbackTitle || 'Erinnerung')}`));
+  } else if (desc) {
+    lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(desc)}`));
+  }
+
+  if (action === 'EMAIL') {
+    const summ = (alarm.summary || '').trim() || fallbackTitle || 'Erinnerung';
+    lines.push(foldIcsLine(`SUMMARY:${escapeIcsText(summ)}`));
+    for (const att of alarm.attendees || []) {
+      const attStr = att.trim();
+      if (!attStr) continue;
+      if (attStr.toUpperCase().startsWith('ATTENDEE')) {
+        const cleanAtt = sanitizeRawIcsLine(attStr);
+        if (cleanAtt) lines.push(foldIcsLine(cleanAtt));
+      } else {
+        const uri = attStr.includes(':') ? attStr : `mailto:${attStr}`;
+        lines.push(foldIcsLine(`ATTENDEE:${uri}`));
+      }
+    }
+  }
+
+  if (
+    typeof alarm.repeat === 'number' &&
+    alarm.repeat >= 1 &&
+    typeof alarm.repeatDurationMinutes === 'number' &&
+    alarm.repeatDurationMinutes >= 1
+  ) {
+    lines.push(`REPEAT:${Math.round(alarm.repeat)}`);
+    lines.push(`DURATION:${formatIcsDurationMinutes(Math.round(alarm.repeatDurationMinutes))}`);
+  }
+
+  appendExtraIcsLines(lines, alarm.extraLines, MANAGED_VALARM_PROPS);
+  lines.push('END:VALARM');
 }
 
 export function exportEventsToIcs(
@@ -409,14 +622,10 @@ export function exportEventsToIcs(
       }
     }
     appendExtraIcsLines(lines, ev.extraIcsLines, MANAGED_VEVENT_PROPS);
-    if (ev.reminderMinutes !== undefined && ev.reminderMinutes >= 0) {
-      lines.push('BEGIN:VALARM');
-      lines.push('ACTION:DISPLAY');
-      lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(ev.title)}`));
-      lines.push(`TRIGGER:-PT${ev.reminderMinutes}M`);
-      lines.push('END:VALARM');
+    for (const al of getEffectiveAlarms(ev, false)) {
+      appendValarmLines(lines, al, ev.title);
     }
-    appendExtraIcsBlocks(lines, ev.extraIcsSubcomponents);
+    appendExtraIcsBlocks(lines, ev.extraIcsSubcomponents, true);
     lines.push('END:VEVENT');
     appendExtraIcsBlocks(lines, ev.extraIcsSiblings);
   }
@@ -493,7 +702,10 @@ export function exportEventsToIcs(
       lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
     }
     appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS, true);
-    appendExtraIcsBlocks(lines, task.extraIcsSubcomponents);
+    for (const al of getEffectiveAlarms(task, true)) {
+      appendValarmLines(lines, al, task.title);
+    }
+    appendExtraIcsBlocks(lines, task.extraIcsSubcomponents, true);
     lines.push('END:VTODO');
   }
 
@@ -642,8 +854,7 @@ interface RawParsedVEvent {
   endDate: Date | null;
   durationMs: number | null;
   allDay: boolean;
-  reminderMinutes?: number;
-  hasMappedAlarm: boolean;
+  alarms: CalendarAlarm[];
   recurrence?: RecurrenceRule;
   recurrenceId?: string;
   exdates: string[];
@@ -669,6 +880,7 @@ interface RawParsedVTodo {
   recurrence?: RecurrenceRule;
   exdates: string[];
   rdates: string[];
+  alarms: CalendarAlarm[];
   extraIcsLines: string[];
   extraIcsSubcomponents: string[][];
 }
@@ -754,8 +966,7 @@ export function parseIcsComponents(
           endDate: null,
           durationMs: null,
           allDay: false,
-          reminderMinutes: undefined,
-          hasMappedAlarm: false,
+          alarms: [],
           exdates: [],
           rdates: [],
           extraIcsLines: [],
@@ -772,6 +983,7 @@ export function parseIcsComponents(
           status: '',
           exdates: [],
           rdates: [],
+          alarms: [],
           extraIcsLines: [],
           extraIcsSubcomponents: [],
         };
@@ -790,18 +1002,15 @@ export function parseIcsComponents(
           subcompBuffer = null;
           subcompParentComp = '';
           subcompParentDepth = 0;
+          const isValarm =
+            finishedBlock.length > 0 && finishedBlock[0].toUpperCase() === 'BEGIN:VALARM';
+          const parsedAlarm = isValarm ? parseValarmBlock(finishedBlock, vtimezones) : null;
           if (parentKind === 'VTODO' && curTask) {
-            curTask.extraIcsSubcomponents.push(finishedBlock);
+            if (parsedAlarm) curTask.alarms.push(parsedAlarm);
+            else curTask.extraIcsSubcomponents.push(finishedBlock);
           } else if (parentKind === 'VEVENT' && curEvent) {
-            const mappedMins = !curEvent.hasMappedAlarm
-              ? tryExtractSimpleValarmMinutes(finishedBlock)
-              : undefined;
-            if (mappedMins !== undefined) {
-              curEvent.reminderMinutes = mappedMins;
-              curEvent.hasMappedAlarm = true;
-            } else {
-              curEvent.extraIcsSubcomponents.push(finishedBlock);
-            }
+            if (parsedAlarm) curEvent.alarms.push(parsedAlarm);
+            else curEvent.extraIcsSubcomponents.push(finishedBlock);
           }
         }
         continue;
@@ -1037,7 +1246,8 @@ export function parseIcsComponents(
       start: toLocalDateTimeInput(item.startDate),
       end: toLocalDateTimeInput(finalEnd),
       allDay: item.allDay,
-      reminderMinutes: item.reminderMinutes,
+      reminderMinutes: deriveLegacyReminderMinutes(item.alarms),
+      alarms: item.alarms.length > 0 ? item.alarms.map((a) => ({ ...a })) : [],
       recurrence: item.recurrence,
       exdates: exdates.length > 0 ? exdates : undefined,
       rdates: item.rdates.length > 0 ? item.rdates : undefined,
@@ -1090,6 +1300,7 @@ export function parseIcsComponents(
       recurrence: t.recurrence,
       exdates: t.exdates.length > 0 ? [...t.exdates] : undefined,
       rdates: t.rdates.length > 0 ? [...t.rdates] : undefined,
+      alarms: t.alarms.length > 0 ? t.alarms.map((a) => ({ ...a })) : [],
       extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         t.extraIcsSubcomponents.length > 0

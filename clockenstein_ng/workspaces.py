@@ -19,6 +19,7 @@ from .ics import (
     advance_recurring_task,
     export_ics,
     format_task_recurrence_label,
+    get_effective_alarms,
     import_ics_components,
 )
 from .storage import (
@@ -281,6 +282,10 @@ class TasksPage(Gtk.Box):
                 rec_lbl = format_task_recurrence_label(task)
                 if rec_lbl:
                     meta += f" · <span foreground='#0F766E'>↻ {GLib.markup_escape_text(rec_lbl)}</span>"
+                task_alarms = get_effective_alarms(task, is_task=True)
+                if task_alarms:
+                    al_lbl = "1 Erinnerung" if len(task_alarms) == 1 else f"{len(task_alarms)} Erinnerungen"
+                    meta += f" · <span foreground='#B45309'>🔔 {al_lbl}</span>"
                 p_uid = str(task.get("parent_uid") or "").strip()
                 if p_uid and depth == 0 and p_uid in all_by_uid:
                     p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
@@ -377,6 +382,16 @@ class TasksPage(Gtk.Box):
                 task.pop("recurrence", None)
                 task.pop("exdates", None)
                 task.pop("rdates", None)
+            if "alarms" in task and isinstance(task.get("extra_ics_subcomponents"), list):
+                cleaned_subs = [
+                    blk
+                    for blk in task["extra_ics_subcomponents"]
+                    if not (isinstance(blk, list) and blk and str(blk[0]).strip().upper() == "BEGIN:VALARM")
+                ]
+                if cleaned_subs:
+                    task["extra_ics_subcomponents"] = cleaned_subs
+                else:
+                    task.pop("extra_ics_subcomponents", None)
             st = str(task.get("status") or ("COMPLETED" if task.get("completed") else "NEEDS-ACTION")).upper()
             task["status"] = st
             task["completed"] = st == "COMPLETED"

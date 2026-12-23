@@ -41,6 +41,7 @@ import {
   addDays,
   addMonths,
   advanceRecurringTask,
+  computeAlarmFireTimes,
   endOfDay,
   expandEventsInRange,
   formatGermanDate,
@@ -55,6 +56,7 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from './utils/dateUtils';
+import { getEffectiveAlarms } from './utils/icsUtils';
 import { playNotificationSound } from './utils/soundUtils';
 
 const STORAGE_KEYS = {
@@ -275,35 +277,136 @@ export default function App() {
         }
       }
 
-      // 2. Check upcoming event reminders within the next 24h
+      // 2. Check VEVENT reminders (multi-VALARM, RELATED=START/END, absolute, REPEAT/DURATION)
       const visibleIds = new Set(sources.filter((s) => s.visible).map((s) => s.id));
+      const eventById = new Map(events.map((ev) => [ev.id, ev]));
       const upcoming = expandEventsInRange(
         events,
         visibleIds,
-        startOfDay(now),
+        startOfDay(addDays(now, -1)),
         endOfDay(addDays(now, 1))
       );
 
       for (const inst of upcoming) {
-        if (inst.reminderMinutes === undefined || inst.allDay) continue;
-        const triggerTime = inst.start.getTime() - inst.reminderMinutes * 60000;
-        const diffMs = now.getTime() - triggerTime;
-        if (diffMs >= 0 && diffMs < 60000) {
-          const fireKey = `evrem_${inst.instanceId}_${inst.reminderMinutes}`;
-          if (!firedEventRemindersRef.current.has(fireKey)) {
-            firedEventRemindersRef.current.add(fireKey);
-            pushNotification({
-              id: fireKey,
-              kind: 'event',
-              title: inst.title,
-              subtitle: `Beginnt um ${formatTime(inst.start)} Uhr${
-                inst.location ? ` · ${inst.location}` : ''
-              }`,
-              triggeredAt: now.toISOString(),
-              snoozeMinutes: 5,
-              sound: 'chime',
-              sourceId: inst.eventId,
-            });
+        const baseEv = eventById.get(inst.eventId);
+        const effAlarms = getEffectiveAlarms(baseEv || inst, false);
+        if (effAlarms.length === 0) continue;
+
+        for (let alIdx = 0; alIdx < effAlarms.length; alIdx++) {
+          const al = effAlarms[alIdx];
+          if (al.triggerType === 'absolute') continue; // evaluated independently below
+          for (const { fireAt, repeatIndex } of computeAlarmFireTimes(al, inst.start, inst.end)) {
+            const diffMs = now.getTime() - fireAt.getTime();
+            if (diffMs >= 0 && diffMs < 60000) {
+              const fireKey = `evrem_${inst.instanceId}_${al.id || alIdx}_${repeatIndex}`;
+              if (!firedEventRemindersRef.current.has(fireKey)) {
+                firedEventRemindersRef.current.add(fireKey);
+                const repSuffix = repeatIndex > 0 ? ` (Wiederholung ${repeatIndex + 1})` : '';
+                const timeInfo = inst.allDay
+                  ? 'Ganztägig'
+                  : al.related === 'END'
+                    ? `Endet um ${formatTime(inst.end)} Uhr`
+                    : `Beginnt um ${formatTime(inst.start)} Uhr`;
+                pushNotification({
+                  id: fireKey,
+                  kind: 'event',
+                  title: inst.title,
+                  subtitle: `${timeInfo}${inst.location ? ` · ${inst.location}` : ''}${repSuffix}`,
+                  triggeredAt: now.toISOString(),
+                  snoozeMinutes: 5,
+                  sound: al.action === 'AUDIO' ? 'bell' : 'chime',
+                  sourceId: inst.eventId,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // 2b. Absolute DATE-TIME VALARM triggers on visible VEVENTs (independent of event day window)
+      for (const ev of events) {
+        if (!visibleIds.has(ev.calendarId)) continue;
+        if (ev.status && ev.status.toUpperCase() === 'CANCELLED') continue;
+        const effAlarms = getEffectiveAlarms(ev, false);
+        for (let alIdx = 0; alIdx < effAlarms.length; alIdx++) {
+          const al = effAlarms[alIdx];
+          if (al.triggerType !== 'absolute') continue;
+          for (const { fireAt, repeatIndex } of computeAlarmFireTimes(al, null, null)) {
+            const diffMs = now.getTime() - fireAt.getTime();
+            if (diffMs >= 0 && diffMs < 60000) {
+              const fireKey = `evabs_${ev.id}_${al.id || alIdx}_${repeatIndex}`;
+              if (!firedEventRemindersRef.current.has(fireKey)) {
+                firedEventRemindersRef.current.add(fireKey);
+                const repSuffix = repeatIndex > 0 ? ` (Wiederholung ${repeatIndex + 1})` : '';
+                pushNotification({
+                  id: fireKey,
+                  kind: 'event',
+                  title: ev.title,
+                  subtitle: `Erinnerung · ${formatTime(fireAt)} Uhr${
+                    ev.location ? ` · ${ev.location}` : ''
+                  }${repSuffix}`,
+                  triggeredAt: now.toISOString(),
+                  snoozeMinutes: 5,
+                  sound: al.action === 'AUDIO' ? 'bell' : 'chime',
+                  sourceId: ev.id,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Check open VTODO task reminders (multi-VALARM, START/DUE, absolute, REPEAT/DURATION)
+      for (const task of tasks) {
+        if (task.completed || task.status === 'COMPLETED') continue;
+        const effAlarms = getEffectiveAlarms(task, true);
+        if (effAlarms.length === 0) continue;
+
+        const startDt = task.startDate
+          ? new Date(
+              parseLocalDateTime(task.startDate).getFullYear(),
+              parseLocalDateTime(task.startDate).getMonth(),
+              parseLocalDateTime(task.startDate).getDate(),
+              9,
+              0,
+              0,
+              0
+            )
+          : null;
+        const dueDt = task.dueDate
+          ? new Date(
+              parseLocalDateTime(task.dueDate).getFullYear(),
+              parseLocalDateTime(task.dueDate).getMonth(),
+              parseLocalDateTime(task.dueDate).getDate(),
+              9,
+              0,
+              0,
+              0
+            )
+          : null;
+
+        for (let alIdx = 0; alIdx < effAlarms.length; alIdx++) {
+          const al = effAlarms[alIdx];
+          for (const { fireAt, repeatIndex } of computeAlarmFireTimes(al, startDt, dueDt)) {
+            const diffMs = now.getTime() - fireAt.getTime();
+            if (diffMs >= 0 && diffMs < 60000) {
+              const fireKey = `taskrem_${task.id}_${al.id || alIdx}_${repeatIndex}_${toLocalDateTimeInput(fireAt)}`;
+              if (!firedEventRemindersRef.current.has(fireKey)) {
+                firedEventRemindersRef.current.add(fireKey);
+                const repSuffix = repeatIndex > 0 ? ` (Wiederholung ${repeatIndex + 1})` : '';
+                const dueInfo = task.dueDate ? ` · Fällig ${task.dueDate}` : '';
+                pushNotification({
+                  id: fireKey,
+                  kind: 'event',
+                  title: `Aufgabe: ${task.title}`,
+                  subtitle: `Erinnerung${dueInfo}${repSuffix}`,
+                  triggeredAt: now.toISOString(),
+                  snoozeMinutes: 5,
+                  sound: al.action === 'AUDIO' ? 'bell' : 'chime',
+                  sourceId: task.id,
+                });
+              }
+            }
           }
         }
       }
@@ -312,7 +415,7 @@ export default function App() {
     checkRemindersAndAlarms();
     const intervalId = window.setInterval(checkRemindersAndAlarms, 10000);
     return () => window.clearInterval(intervalId);
-  }, [alarms, events, sources, pushNotification]);
+  }, [alarms, events, tasks, sources, pushNotification]);
 
   // Keyboard shortcuts (when not typing in inputs)
   useEffect(() => {

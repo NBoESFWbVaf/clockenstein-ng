@@ -1046,7 +1046,12 @@ def _append_extra_ics_lines(
         lines.append(_fold_ics_line(clean))
 
 
-def _append_extra_ics_blocks(lines: list[str], blocks: Any) -> None:
+def _append_extra_ics_blocks(
+    lines: list[str],
+    blocks: Any,
+    *,
+    skip_valarm: bool = False,
+) -> None:
     if not isinstance(blocks, list):
         return
     for block in blocks:
@@ -1062,45 +1067,340 @@ def _append_extra_ics_blocks(lines: list[str], blocks: Any) -> None:
             and cleaned_block[0].upper().startswith("BEGIN:")
             and cleaned_block[-1].upper().startswith("END:")
         ):
+            if skip_valarm and cleaned_block[0].upper() == "BEGIN:VALARM":
+                continue
             for cl in cleaned_block:
                 lines.append(_fold_ics_line(cl))
 
 
-def _try_extract_simple_valarm_minutes(block: list[str]) -> int | None:
-    """Prueft, ob ein VALARM verlustfrei auf reminder_minutes abbildbar ist."""
+_MANAGED_VALARM_PROPS = frozenset(
+    {"ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY", "ATTENDEE", "REPEAT", "DURATION"}
+)
+
+
+def _format_ics_duration_minutes(offset_minutes: int) -> str:
+    """Formatiert einen Minuten-Offset als kompakte RFC-5545-DURATION (z. B. -PT15M, -P1D, PT0S, PT10M)."""
+    if offset_minutes == 0:
+        return "PT0S"
+    sign = "-" if offset_minutes < 0 else ""
+    total = abs(int(offset_minutes))
+    if total % 1440 == 0:
+        return f"{sign}P{total // 1440}D"
+    if total % 60 == 0:
+        return f"{sign}PT{total // 60}H"
+    return f"{sign}PT{total}M"
+
+
+def parse_valarm_block(
+    block: list[str],
+    vtimezones: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Parst einen RFC-5545-VALARM-Block (DISPLAY, EMAIL, AUDIO, RELATED=START/END, absolut, REPEAT/DURATION)."""
     if len(block) < 3:
         return None
     if block[0].upper() != "BEGIN:VALARM" or block[-1].upper() != "END:VALARM":
         return None
 
-    action = ""
-    trigger_minutes: int | None = None
+    action = "DISPLAY"
+    trigger_type = "relative"
+    offset_minutes = 0
+    related = "START"
+    absolute_at = ""
+    has_trigger = False
+    description = ""
+    summary = ""
+    attendees: list[str] = []
+    repeat_val: int | None = None
+    repeat_dur_mins: int | None = None
+    extra_lines: list[str] = []
+
     for raw in block[1:-1]:
         parsed = _split_content_line(raw)
         if not parsed:
-            return None
+            continue
         pname, params, pval = parsed
-        if pname in ("BEGIN", "END") or pname not in _SIMPLE_VALARM_PROPS:
-            return None
+        if pname in ("BEGIN", "END"):
+            continue
         if pname == "ACTION":
-            action = pval.strip().upper()
-            if action != "DISPLAY":
-                return None
+            act = pval.strip().upper()
+            if act in ("DISPLAY", "EMAIL", "AUDIO"):
+                action = act
+            else:
+                action = act or "DISPLAY"
         elif pname == "TRIGGER":
-            if trigger_minutes is not None:
-                return None
             val_type = params.get("VALUE", "").upper()
-            related = params.get("RELATED", "").upper()
-            if val_type not in ("", "DURATION") or related not in ("", "START"):
-                return None
+            rel_param = params.get("RELATED", "").upper()
+            if val_type == "DATE-TIME" or (
+                not pval.strip().upper().startswith(("-", "+", "P"))
+                and re.match(r"^\d{8}T\d{6}", pval.strip())
+            ):
+                tzid = params.get("TZID")
+                dt_info = _parse_ics_dt(pval, tzid, vtimezones)
+                if dt_info is not None:
+                    dt_val, _all_day = dt_info
+                    trigger_type = "absolute"
+                    absolute_at = dt_val.strftime("%Y-%m-%dT%H:%M")
+                    has_trigger = True
+            else:
+                dur = parse_ics_duration(pval)
+                if dur is not None:
+                    trigger_type = "relative"
+                    offset_minutes = int(round(dur.total_seconds() / 60))
+                    related = "END" if rel_param == "END" else "START"
+                    has_trigger = True
+        elif pname == "DESCRIPTION":
+            description = _unescape(pval)
+        elif pname == "SUMMARY":
+            summary = _unescape(pval)
+        elif pname == "ATTENDEE":
+            if params:
+                clean_att = _sanitize_raw_ics_line(raw)
+                if clean_att:
+                    attendees.append(clean_att)
+            else:
+                addr = pval.strip()
+                if addr:
+                    attendees.append(addr)
+        elif pname == "REPEAT":
+            try:
+                rv = int(pval.strip())
+                if rv >= 1:
+                    repeat_val = rv
+            except ValueError:
+                pass
+        elif pname == "DURATION":
             dur = parse_ics_duration(pval)
-            if dur is None or dur.total_seconds() > 0:
-                return None
-            trigger_minutes = int(abs(dur.total_seconds()) // 60)
+            if dur is not None and dur.total_seconds() > 0:
+                repeat_dur_mins = max(1, int(round(dur.total_seconds() / 60)))
+        else:
+            clean = _sanitize_raw_ics_line(raw)
+            if clean:
+                extra_lines.append(clean)
 
-    if action not in ("", "DISPLAY"):
+    if not has_trigger:
         return None
-    return trigger_minutes
+
+    alarm: dict[str, Any] = {
+        "id": f"al_{uuid.uuid4().hex[:6]}",
+        "action": action,
+        "trigger_type": trigger_type,
+    }
+    if trigger_type == "absolute":
+        alarm["absolute_at"] = absolute_at
+    else:
+        alarm["offset_minutes"] = offset_minutes
+        alarm["related"] = related
+    if description:
+        alarm["description"] = description
+    if summary:
+        alarm["summary"] = summary
+    if attendees:
+        alarm["attendees"] = attendees
+    if repeat_val is not None and repeat_dur_mins is not None:
+        alarm["repeat"] = repeat_val
+        alarm["repeat_duration_minutes"] = repeat_dur_mins
+    if extra_lines:
+        alarm["extra_lines"] = extra_lines
+    return alarm
+
+
+def derive_legacy_reminder_minutes(alarms: list[dict[str, Any]]) -> int | None:
+    """Leitet reminder_minutes fuer Abwaertskompatibilitaet aus dem ersten einfachen Start-Alarm ab."""
+    for al in alarms:
+        if (
+            str(al.get("action") or "DISPLAY").upper() == "DISPLAY"
+            and str(al.get("trigger_type") or "relative") == "relative"
+            and str(al.get("related") or "START").upper() == "START"
+        ):
+            off = al.get("offset_minutes")
+            if isinstance(off, int) and not isinstance(off, bool) and off <= 0:
+                return abs(off)
+    return None
+
+
+def get_effective_alarms(item: dict[str, Any], is_task: bool = False) -> list[dict[str, Any]]:
+    """Liefert die vollstaendige strukturierte VALARM-Liste (inkl. Migration aelterer Store-Eintraege)."""
+    if isinstance(item.get("alarms"), list):
+        return [dict(a) for a in item["alarms"] if isinstance(a, dict)]
+
+    derived: list[dict[str, Any]] = []
+    if not is_task:
+        rem = item.get("reminder_minutes")
+        if isinstance(rem, int) and not isinstance(rem, bool) and rem >= 0:
+            derived.append(
+                {
+                    "id": f"al_leg_{rem}",
+                    "action": "DISPLAY",
+                    "trigger_type": "relative",
+                    "offset_minutes": -int(rem),
+                    "related": "START",
+                }
+            )
+    for blk in item.get("extra_ics_subcomponents") or []:
+        if isinstance(blk, list) and blk and str(blk[0]).strip().upper() == "BEGIN:VALARM":
+            parsed = parse_valarm_block(blk)
+            if parsed is not None:
+                derived.append(parsed)
+    return derived
+
+
+def _append_valarm_lines(
+    lines: list[str],
+    alarm: dict[str, Any],
+    fallback_title: str,
+) -> None:
+    action = str(alarm.get("action") or "DISPLAY").strip().upper()
+    if action not in ("DISPLAY", "EMAIL", "AUDIO"):
+        action = "DISPLAY"
+    trigger_type = str(alarm.get("trigger_type") or "relative").strip().lower()
+
+    if trigger_type == "absolute":
+        abs_raw = str(alarm.get("absolute_at") or "").strip()
+        if not abs_raw:
+            return
+        try:
+            abs_dt = parse_dt(abs_raw)
+        except ValueError:
+            return
+        trigger_line = f"TRIGGER;VALUE=DATE-TIME:{_format_local_to_utc_ics(abs_dt)}"
+    else:
+        try:
+            offset_mins = int(alarm.get("offset_minutes", -15))
+        except (TypeError, ValueError):
+            offset_mins = -15
+        related = str(alarm.get("related") or "START").strip().upper()
+        dur_str = _format_ics_duration_minutes(offset_mins)
+        if related == "END":
+            trigger_line = f"TRIGGER;RELATED=END:{dur_str}"
+        else:
+            trigger_line = f"TRIGGER:{dur_str}"
+
+    lines.append("BEGIN:VALARM")
+    lines.append(f"ACTION:{action}")
+    lines.append(trigger_line)
+
+    desc = str(alarm.get("description") or "").strip()
+    if action in ("DISPLAY", "EMAIL"):
+        lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(desc or fallback_title or 'Erinnerung')}"))
+    elif desc:
+        lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(desc)}"))
+
+    if action == "EMAIL":
+        summ = str(alarm.get("summary") or "").strip() or fallback_title or "Erinnerung"
+        lines.append(_fold_ics_line(f"SUMMARY:{_escape(summ)}"))
+        for att in alarm.get("attendees") or []:
+            att_str = str(att).strip()
+            if not att_str:
+                continue
+            if att_str.upper().startswith("ATTENDEE"):
+                clean_att = _sanitize_raw_ics_line(att_str)
+                if clean_att:
+                    lines.append(_fold_ics_line(clean_att))
+            else:
+                uri = att_str if ":" in att_str else f"mailto:{att_str}"
+                lines.append(_fold_ics_line(f"ATTENDEE:{uri}"))
+
+    rep = alarm.get("repeat")
+    rep_dur = alarm.get("repeat_duration_minutes")
+    if (
+        isinstance(rep, int)
+        and not isinstance(rep, bool)
+        and rep >= 1
+        and isinstance(rep_dur, int)
+        and not isinstance(rep_dur, bool)
+        and rep_dur >= 1
+    ):
+        lines.append(f"REPEAT:{rep}")
+        lines.append(f"DURATION:{_format_ics_duration_minutes(rep_dur)}")
+
+    _append_extra_ics_lines(lines, alarm.get("extra_lines"), _MANAGED_VALARM_PROPS)
+    lines.append("END:VALARM")
+
+
+def format_alarm_summary(alarm: dict[str, Any], is_task: bool = False) -> str:
+    """Kompakte deutsche Beschreibung einer einzelnen Erinnerung."""
+    action = str(alarm.get("action") or "DISPLAY").upper()
+    prefix = "E-Mail · " if action == "EMAIL" else ("Ton · " if action == "AUDIO" else "")
+    if str(alarm.get("trigger_type") or "relative") == "absolute":
+        abs_raw = str(alarm.get("absolute_at") or "").strip()
+        try:
+            dt = parse_dt(abs_raw)
+            base = f"Am {dt.strftime('%d.%m.%Y')} um {dt.strftime('%H:%M')}"
+        except ValueError:
+            base = f"Fest: {abs_raw}"
+    else:
+        off = int(alarm.get("offset_minutes", -15))
+        rel = str(alarm.get("related") or "START").upper()
+        anchor_lbl = ("Fälligkeit" if is_task else "Ende") if rel == "END" else "Beginn"
+        if off == 0:
+            base = f"Zur {anchor_lbl}" if (is_task and rel == "END") else f"Zum {anchor_lbl}"
+        else:
+            direction = "vor" if off < 0 else "nach"
+            mins = abs(off)
+            if mins % 1440 == 0:
+                d_cnt = mins // 1440
+                amt = "1 Tag" if d_cnt == 1 else f"{d_cnt} Tagen"
+            elif mins % 60 == 0:
+                h_cnt = mins // 60
+                amt = "1 Std." if h_cnt == 1 else f"{h_cnt} Std."
+            else:
+                amt = f"{mins} Min."
+            base = f"{amt} {direction} {anchor_lbl}"
+
+    rep = alarm.get("repeat")
+    rep_dur = alarm.get("repeat_duration_minutes")
+    if isinstance(rep, int) and rep >= 1 and isinstance(rep_dur, int) and rep_dur >= 1:
+        base += f" · {rep + 1}× alle {rep_dur} Min."
+    return f"{prefix}{base}"
+
+
+def compute_alarm_fire_times(
+    alarm: dict[str, Any],
+    start_dt: datetime | None,
+    end_dt: datetime | None,
+) -> list[tuple[datetime, int]]:
+    """Berechnet alle lokalen Ausloesezeitpunkte (inkl. RELATED=END, absolut & REPEAT/DURATION)."""
+    action = str(alarm.get("action") or "DISPLAY").upper()
+    if action == "EMAIL":
+        # E-Mail-Alarme werden serverseitig von Nextcloud versendet, nicht als lokaler Popup-Duplikat
+        return []
+
+    trigger_type = str(alarm.get("trigger_type") or "relative").lower()
+    base_dt: datetime | None = None
+    if trigger_type == "absolute":
+        abs_raw = str(alarm.get("absolute_at") or "").strip()
+        if abs_raw:
+            try:
+                base_dt = parse_dt(abs_raw)
+            except ValueError:
+                base_dt = None
+    else:
+        related = str(alarm.get("related") or "START").upper()
+        anchor = (end_dt or start_dt) if related == "END" else (start_dt or end_dt)
+        if anchor is not None:
+            try:
+                offset_mins = int(alarm.get("offset_minutes", -15))
+            except (TypeError, ValueError):
+                offset_mins = -15
+            base_dt = anchor + timedelta(minutes=offset_mins)
+
+    if base_dt is None:
+        return []
+
+    rep = alarm.get("repeat")
+    rep_dur = alarm.get("repeat_duration_minutes")
+    results: list[tuple[datetime, int]] = [(base_dt, 0)]
+    if (
+        isinstance(rep, int)
+        and not isinstance(rep, bool)
+        and rep >= 1
+        and isinstance(rep_dur, int)
+        and not isinstance(rep_dur, bool)
+        and rep_dur >= 1
+    ):
+        for idx in range(1, min(rep, 20) + 1):
+            results.append((base_dt + timedelta(minutes=rep_dur * idx), idx))
+    return results
 
 
 def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_utc: bool = False) -> None:
@@ -1183,15 +1483,11 @@ def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_u
 
     _append_extra_ics_lines(lines, ev.get("extra_ics_lines"), _MANAGED_VEVENT_PROPS)
 
-    reminder_minutes = ev.get("reminder_minutes")
-    if isinstance(reminder_minutes, int) and not isinstance(reminder_minutes, bool) and reminder_minutes >= 0:
-        lines.append("BEGIN:VALARM")
-        lines.append("ACTION:DISPLAY")
-        lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(str(ev.get('title', 'Erinnerung')))}"))
-        lines.append(f"TRIGGER:-PT{reminder_minutes}M")
-        lines.append("END:VALARM")
+    ev_title = str(ev.get("title") or "Erinnerung")
+    for al in get_effective_alarms(ev, is_task=False):
+        _append_valarm_lines(lines, al, ev_title)
 
-    _append_extra_ics_blocks(lines, ev.get("extra_ics_subcomponents"))
+    _append_extra_ics_blocks(lines, ev.get("extra_ics_subcomponents"), skip_valarm=True)
     lines.append("END:VEVENT")
 
 
@@ -1352,7 +1648,10 @@ def _append_vtodo_lines(
         _MANAGED_VTODO_PROPS,
         skip_parent_related_to=True,
     )
-    _append_extra_ics_blocks(lines, task.get("extra_ics_subcomponents"))
+    task_title = str(task.get("title") or "Aufgabe")
+    for al in get_effective_alarms(task, is_task=True):
+        _append_valarm_lines(lines, al, task_title)
+    _append_extra_ics_blocks(lines, task.get("extra_ics_subcomponents"), skip_valarm=True)
     lines.append("END:VTODO")
 
 
@@ -1519,7 +1818,7 @@ def import_ics_components(
                     "rrule": "",
                     "all_day": False,
                     "reminder_minutes": None,
-                    "has_mapped_alarm": False,
+                    "alarms": [],
                     "exdates": [],
                     "rdates": [],
                     "status": "",
@@ -1546,6 +1845,7 @@ def import_ics_components(
                     "rrule": "",
                     "exdates": [],
                     "rdates": [],
+                    "alarms": [],
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                 }
@@ -1563,17 +1863,19 @@ def import_ics_components(
                     subcomp_buffer = None
                     subcomp_parent_comp = ""
                     subcomp_parent_depth = 0
+                    parsed_alarm = (
+                        parse_valarm_block(finished_block, vtimezones)
+                        if finished_block and finished_block[0].upper() == "BEGIN:VALARM"
+                        else None
+                    )
                     if parent_kind == "VTODO" and current_task:
-                        current_task["extra_ics_subcomponents"].append(finished_block)
+                        if parsed_alarm is not None:
+                            current_task["alarms"].append(parsed_alarm)
+                        else:
+                            current_task["extra_ics_subcomponents"].append(finished_block)
                     elif parent_kind == "VEVENT" and current_event:
-                        mapped_mins = (
-                            _try_extract_simple_valarm_minutes(finished_block)
-                            if not current_event.get("has_mapped_alarm")
-                            else None
-                        )
-                        if mapped_mins is not None:
-                            current_event["reminder_minutes"] = mapped_mins
-                            current_event["has_mapped_alarm"] = True
+                        if parsed_alarm is not None:
+                            current_event["alarms"].append(parsed_alarm)
                         else:
                             current_event["extra_ics_subcomponents"].append(finished_block)
                 continue
@@ -1819,6 +2121,7 @@ def import_ics_components(
                 if rec_id not in exdates:
                     exdates.append(rec_id)
 
+        ev_alarms = [dict(a) for a in (item.get("alarms") or [])]
         event_record: dict[str, Any] = {
             "id": f"ics_{uuid.uuid4().hex[:8]}",
             "calendar_id": target_calendar_id,
@@ -1828,7 +2131,8 @@ def import_ics_components(
             "start": item["start"],
             "end": item["end"],
             "all_day": bool(item.get("all_day", False)),
-            "reminder_minutes": item.get("reminder_minutes"),
+            "reminder_minutes": derive_legacy_reminder_minutes(ev_alarms),
+            "alarms": ev_alarms,
             "recurrence": item.get("recurrence", "none"),
         }
         if item.get("status"):
@@ -1907,6 +2211,8 @@ def import_ics_components(
             task_record["exdates"] = list(t_item["exdates"])
         if t_item.get("rdates"):
             task_record["rdates"] = list(t_item["rdates"])
+        if t_item.get("alarms"):
+            task_record["alarms"] = [dict(a) for a in t_item["alarms"]]
         if t_item.get("extra_ics_lines"):
             task_record["extra_ics_lines"] = list(t_item["extra_ics_lines"])
         if t_item.get("extra_ics_subcomponents"):

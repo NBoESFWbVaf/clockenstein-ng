@@ -21,6 +21,23 @@ export interface RecurrenceRule {
   rrule?: string; // Raw RFC 5545 RRULE string
 }
 
+export type AlarmAction = 'DISPLAY' | 'EMAIL' | 'AUDIO';
+
+export interface CalendarAlarm {
+  id: string;
+  action: AlarmAction;
+  triggerType: 'relative' | 'absolute';
+  offsetMinutes?: number; // signed minutes (negative = before, positive = after)
+  related?: 'START' | 'END';
+  absoluteAt?: string; // local YYYY-MM-DDTHH:mm
+  repeat?: number; // RFC 5545 REPEAT (>= 1)
+  repeatDurationMinutes?: number; // RFC 5545 DURATION in minutes (>= 1)
+  description?: string;
+  summary?: string;
+  attendees?: string[];
+  extraLines?: string[];
+}
+
 export interface CalendarSource {
   id: string;
   name: string;
@@ -46,7 +63,8 @@ export interface CalendarEvent {
   start: string; // ISO string (YYYY-MM-DDTHH:mm or full ISO)
   end: string; // ISO string
   allDay: boolean;
-  reminderMinutes?: number; // 0, 5, 10, 15, 30, 60, 1440, or undefined = none
+  reminderMinutes?: number; // Legacy compatibility: first simple DISPLAY START offset
+  alarms?: CalendarAlarm[];
   recurrence?: RecurrenceRule;
   exdates?: string[];
   rdates?: string[];
@@ -70,6 +88,7 @@ export interface ExpandedEventInstance {
   end: Date;
   allDay: boolean;
   reminderMinutes?: number;
+  alarms?: CalendarAlarm[];
   isRecurring: boolean;
   recurrence?: RecurrenceRule;
   linkedTaskId?: string;
@@ -99,6 +118,7 @@ export interface TaskItem {
   recurrence?: RecurrenceRule;
   exdates?: string[];
   rdates?: string[];
+  alarms?: CalendarAlarm[];
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
 }

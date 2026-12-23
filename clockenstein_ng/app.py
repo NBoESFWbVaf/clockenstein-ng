@@ -981,6 +981,16 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             for rt_key in ("extra_ics_lines", "extra_ics_subcomponents"):
                 if rt_key in old_ev and rt_key not in payload:
                     payload[rt_key] = old_ev[rt_key]
+            if "alarms" in payload and isinstance(payload.get("extra_ics_subcomponents"), list):
+                cleaned_subs = [
+                    blk
+                    for blk in payload["extra_ics_subcomponents"]
+                    if not (isinstance(blk, list) and blk and str(blk[0]).strip().upper() == "BEGIN:VALARM")
+                ]
+                if cleaned_subs:
+                    payload["extra_ics_subcomponents"] = cleaned_subs
+                else:
+                    payload.pop("extra_ics_subcomponents", None)
             if old_ev.get("recurrence") == payload.get("recurrence"):
                 for rec_key in ("rrule", "exdates", "rdates"):
                     if rec_key in old_ev and rec_key not in payload:

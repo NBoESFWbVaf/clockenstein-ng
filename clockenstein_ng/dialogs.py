@@ -13,8 +13,10 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from .ics import (
+    derive_legacy_reminder_minutes,
     export_ics,
     format_task_recurrence_label,
+    get_effective_alarms,
     import_ics_components,
     is_custom_rrule,
 )
@@ -176,6 +178,325 @@ class DatePickerButton(Gtk.MenuButton):
             self._on_changed(self.get_iso_date())
 
 
+class _AlarmsEditorBox(Gtk.Box):
+    """Kompakter GTK3-Editor fuer mehrere RFC-5545-VALARM-Erinnerungen (DISPLAY/EMAIL, START/END, absolut, REPEAT)."""
+
+    def __init__(
+        self,
+        initial_alarms: list[dict[str, Any]],
+        *,
+        is_task: bool = False,
+        default_date_iso: str = "",
+        default_time_hm: str = "09:00",
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._is_task = is_task
+        self._default_date_iso = default_date_iso or date.today().isoformat()
+        self._default_time_hm = default_time_hm or "09:00"
+        self._editable = True
+        self._row_states: list[dict[str, Any]] = []
+
+        self._rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.pack_start(self._rows_box, False, False, 0)
+
+        self._empty_lbl = Gtk.Label(label="Keine Erinnerungen konfiguriert")
+        self._empty_lbl.set_xalign(0.0)
+        self._empty_lbl.get_style_context().add_class("dim-label")
+        self.pack_start(self._empty_lbl, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._add_btn = Gtk.Button.new_with_label("+ Erinnerung hinzufügen")
+        self._add_btn.connect("clicked", self._on_add_clicked)
+        btn_row.pack_start(self._add_btn, False, False, 0)
+        self.pack_start(btn_row, False, False, 0)
+
+        for al in initial_alarms:
+            if isinstance(al, dict):
+                self._append_alarm_row(dict(al))
+        self._sync_empty_state()
+
+    def _timing_presets(self) -> list[tuple[str, str]]:
+        end_lbl = "Fälligkeit" if self._is_task else "Ende"
+        return [
+            ("START:0", "Zum Beginn"),
+            ("START:-5", "5 Min. vor Beginn"),
+            ("START:-10", "10 Min. vor Beginn"),
+            ("START:-15", "15 Min. vor Beginn"),
+            ("START:-30", "30 Min. vor Beginn"),
+            ("START:-60", "1 Std. vor Beginn"),
+            ("START:-1440", "1 Tag vor Beginn"),
+            ("END:-15", f"15 Min. vor {end_lbl}"),
+            ("END:0", f"Zur {end_lbl}" if self._is_task else f"Zum {end_lbl}"),
+            ("ABSOLUTE", "Fester Zeitpunkt…"),
+        ]
+
+    def _format_custom_timing_label(self, rel: str, offset: int) -> str:
+        end_lbl = "Fälligkeit" if self._is_task else "Ende"
+        anchor = end_lbl if rel == "END" else "Beginn"
+        if offset == 0:
+            return f"Zur {anchor}" if (self._is_task and rel == "END") else f"Zum {anchor}"
+        direction = "vor" if offset < 0 else "nach"
+        mins = abs(offset)
+        if mins % 1440 == 0:
+            d_cnt = mins // 1440
+            amt = "1 Tag" if d_cnt == 1 else f"{d_cnt} Tagen"
+        elif mins % 60 == 0:
+            amt = f"{mins // 60} Std."
+        else:
+            amt = f"{mins} Min."
+        return f"{amt} {direction} {anchor}"
+
+    def _sync_empty_state(self) -> None:
+        has_rows = len(self._row_states) > 0
+        self._empty_lbl.set_visible(not has_rows)
+        self._rows_box.set_visible(has_rows)
+
+    def _on_add_clicked(self, _btn: Gtk.Button) -> None:
+        default_rel = "END" if self._is_task else "START"
+        self._append_alarm_row(
+            {
+                "id": f"al_{uuid.uuid4().hex[:6]}",
+                "action": "DISPLAY",
+                "trigger_type": "relative",
+                "offset_minutes": -15,
+                "related": default_rel,
+            }
+        )
+        self._sync_empty_state()
+        self.show_all()
+        for st in self._row_states:
+            st["sync_subrows"]()
+        self._sync_empty_state()
+
+    def _append_alarm_row(self, alarm: dict[str, Any]) -> None:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        card.get_style_context().add_class("cn-panel")
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        act_combo = Gtk.ComboBoxText()
+        act_combo.append("DISPLAY", "Hinweis")
+        act_combo.append("EMAIL", "E-Mail")
+        orig_action = str(alarm.get("action") or "DISPLAY").upper()
+        if orig_action == "AUDIO":
+            act_combo.append("AUDIO", "Ton")
+        elif orig_action not in ("DISPLAY", "EMAIL"):
+            orig_action = "DISPLAY"
+        act_combo.set_active_id(orig_action)
+
+        timing_combo = Gtk.ComboBoxText()
+        presets = self._timing_presets()
+        preset_keys = {k for k, _ in presets}
+        for k, lbl in presets:
+            timing_combo.append(k, lbl)
+
+        trig_type = str(alarm.get("trigger_type") or "relative").lower()
+        if trig_type == "absolute":
+            timing_combo.set_active_id("ABSOLUTE")
+        else:
+            rel = "END" if str(alarm.get("related") or "START").upper() == "END" else "START"
+            try:
+                off = int(alarm.get("offset_minutes", -15))
+            except (TypeError, ValueError):
+                off = -15
+            tkey = f"{rel}:{off}"
+            if tkey not in preset_keys:
+                timing_combo.append(tkey, self._format_custom_timing_label(rel, off))
+            timing_combo.set_active_id(tkey)
+
+        rep_combo = Gtk.ComboBoxText()
+        rep_presets = [
+            ("none", "Einmalig"),
+            ("1:5", "2× alle 5 Min."),
+            ("2:10", "3× alle 10 Min."),
+            ("2:15", "3× alle 15 Min."),
+        ]
+        rep_keys = {k for k, _ in rep_presets}
+        for k, lbl in rep_presets:
+            rep_combo.append(k, lbl)
+        orig_rep = alarm.get("repeat")
+        orig_rep_dur = alarm.get("repeat_duration_minutes")
+        if isinstance(orig_rep, int) and orig_rep >= 1 and isinstance(orig_rep_dur, int) and orig_rep_dur >= 1:
+            rkey = f"{orig_rep}:{orig_rep_dur}"
+            if rkey not in rep_keys:
+                rep_combo.append(rkey, f"{orig_rep + 1}× alle {orig_rep_dur} Min.")
+            rep_combo.set_active_id(rkey)
+        else:
+            rep_combo.set_active_id("none")
+
+        rm_btn = Gtk.Button.new_with_label("×")
+        rm_btn.set_tooltip_text("Erinnerung entfernen")
+
+        top.pack_start(act_combo, False, False, 0)
+        top.pack_start(timing_combo, True, True, 0)
+        top.pack_start(rep_combo, False, False, 0)
+        top.pack_end(rm_btn, False, False, 0)
+        card.pack_start(top, False, False, 0)
+
+        # Sekundaerzeile fuer absoluten Zeitpunkt
+        abs_raw = str(alarm.get("absolute_at") or "").strip()
+        abs_date_iso = self._default_date_iso
+        abs_time_hm = self._default_time_hm
+        if abs_raw:
+            try:
+                adt = parse_dt(abs_raw)
+                abs_date_iso = adt.strftime("%Y-%m-%d")
+                abs_time_hm = adt.strftime("%H:%M")
+            except ValueError:
+                pass
+        abs_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        abs_lbl = Gtk.Label(label="Zeitpunkt:")
+        abs_lbl.get_style_context().add_class("dim-label")
+        abs_picker = DatePickerButton(initial_iso=abs_date_iso)
+        abs_time_entry = Gtk.Entry(text=abs_time_hm)
+        abs_time_entry.set_width_chars(6)
+        abs_time_entry.set_placeholder_text("HH:MM")
+        abs_row.pack_start(abs_lbl, False, False, 0)
+        abs_row.pack_start(abs_picker, True, True, 0)
+        abs_row.pack_start(abs_time_entry, False, False, 0)
+        abs_row.set_no_show_all(True)
+        card.pack_start(abs_row, False, False, 0)
+
+        # Sekundaerzeile fuer E-Mail-Empfaenger
+        orig_attendees = [str(a).strip() for a in (alarm.get("attendees") or []) if str(a).strip()]
+        display_emails: list[str] = []
+        for att in orig_attendees:
+            if att.upper().startswith("ATTENDEE") and ":" in att:
+                val_part = att.rsplit(":", 1)[-1].strip()
+                display_emails.append(val_part[7:] if val_part.lower().startswith("mailto:") else val_part)
+            elif att.lower().startswith("mailto:"):
+                display_emails.append(att[7:])
+            else:
+                display_emails.append(att)
+        initial_email_text = ", ".join(display_emails)
+
+        email_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        email_lbl = Gtk.Label(label="Empfänger:")
+        email_lbl.get_style_context().add_class("dim-label")
+        email_entry = Gtk.Entry(text=initial_email_text)
+        email_entry.set_placeholder_text("name@beispiel.de (optional)")
+        email_row.pack_start(email_lbl, False, False, 0)
+        email_row.pack_start(email_entry, True, True, 0)
+        email_row.set_no_show_all(True)
+        card.pack_start(email_row, False, False, 0)
+
+        def sync_subrows(*_args: Any) -> None:
+            is_abs = timing_combo.get_active_id() == "ABSOLUTE"
+            is_email = act_combo.get_active_id() == "EMAIL"
+            if is_abs:
+                abs_row.set_no_show_all(False)
+                abs_row.show_all()
+            else:
+                abs_row.hide()
+                abs_row.set_no_show_all(True)
+            if is_email:
+                email_row.set_no_show_all(False)
+                email_row.show_all()
+            else:
+                email_row.hide()
+                email_row.set_no_show_all(True)
+
+        state: dict[str, Any] = {
+            "card": card,
+            "orig": dict(alarm),
+            "orig_attendees": orig_attendees,
+            "initial_email_text": initial_email_text,
+            "act_combo": act_combo,
+            "timing_combo": timing_combo,
+            "rep_combo": rep_combo,
+            "abs_picker": abs_picker,
+            "abs_time_entry": abs_time_entry,
+            "email_entry": email_entry,
+            "rm_btn": rm_btn,
+            "sync_subrows": sync_subrows,
+        }
+
+        def on_remove(_b: Gtk.Button) -> None:
+            if state in self._row_states:
+                self._row_states.remove(state)
+            self._rows_box.remove(card)
+            self._sync_empty_state()
+
+        act_combo.connect("changed", sync_subrows)
+        timing_combo.connect("changed", sync_subrows)
+        rm_btn.connect("clicked", on_remove)
+
+        self._row_states.append(state)
+        self._rows_box.pack_start(card, False, False, 0)
+        card.set_sensitive(self._editable)
+        sync_subrows()
+
+    def set_editable(self, editable: bool) -> None:
+        self._editable = editable
+        self._add_btn.set_sensitive(editable)
+        for st in self._row_states:
+            st["card"].set_sensitive(editable)
+
+    def sync_visibility(self) -> None:
+        self._sync_empty_state()
+        for st in self._row_states:
+            st["sync_subrows"]()
+
+    def get_alarms(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for st in self._row_states:
+            orig = st["orig"]
+            action = st["act_combo"].get_active_id() or "DISPLAY"
+            tkey = st["timing_combo"].get_active_id() or "START:-15"
+            alarm: dict[str, Any] = {
+                "id": str(orig.get("id") or f"al_{uuid.uuid4().hex[:6]}"),
+                "action": action,
+            }
+            if tkey == "ABSOLUTE":
+                d_iso = st["abs_picker"].get_iso_date() or self._default_date_iso
+                hm = st["abs_time_entry"].get_text().strip() or self._default_time_hm
+                alarm["trigger_type"] = "absolute"
+                alarm["absolute_at"] = f"{d_iso}T{hm}"
+            else:
+                rel_part, off_part = tkey.split(":", 1)
+                alarm["trigger_type"] = "relative"
+                alarm["related"] = "END" if rel_part == "END" else "START"
+                try:
+                    alarm["offset_minutes"] = int(off_part)
+                except ValueError:
+                    alarm["offset_minutes"] = -15
+
+            rkey = st["rep_combo"].get_active_id() or "none"
+            if rkey != "none" and ":" in rkey:
+                rp, dp = rkey.split(":", 1)
+                try:
+                    rv = int(rp)
+                    dv = int(dp)
+                    if rv >= 1 and dv >= 1:
+                        alarm["repeat"] = rv
+                        alarm["repeat_duration_minutes"] = dv
+                except ValueError:
+                    pass
+
+            if orig.get("description"):
+                alarm["description"] = str(orig["description"])
+            if orig.get("summary"):
+                alarm["summary"] = str(orig["summary"])
+            if orig.get("extra_lines"):
+                alarm["extra_lines"] = list(orig["extra_lines"])
+
+            if action == "EMAIL":
+                cur_txt = st["email_entry"].get_text().strip()
+                if cur_txt == st["initial_email_text"] and st["orig_attendees"]:
+                    alarm["attendees"] = list(st["orig_attendees"])
+                elif cur_txt:
+                    parsed_atts = [
+                        (p if ":" in p else f"mailto:{p}")
+                        for p in (x.strip() for x in cur_txt.split(","))
+                        if p
+                    ]
+                    if parsed_atts:
+                        alarm["attendees"] = parsed_atts
+
+            out.append(alarm)
+        return out
+
+
 def _mount_slide_revealer(dialog: Gtk.Dialog, inner_box: Gtk.Widget, duration_ms: int = 500) -> Gtk.Revealer:
     """Wrappt den Dialoginhalt in einen 500ms-Slide-Revealer beim Oeffnen."""
     content = dialog.get_content_area()
@@ -302,25 +623,25 @@ def open_event_editor_dialog(
         rec_combo.append(key, lbl)
     rec_combo.set_active_id(event.get("recurrence", "none") if event else "none")
 
-    rem_combo = Gtk.ComboBoxText()
-    preset_rems = [
-        ("none", "Keine Erinnerung"),
-        ("0", "Zum Startzeitpunkt"),
-        ("5", "5 Minuten vorher"),
-        ("10", "10 Minuten vorher"),
-        ("15", "15 Minuten vorher"),
-        ("30", "30 Minuten vorher"),
-        ("60", "1 Stunde vorher"),
-        ("1440", "1 Tag vorher"),
-    ]
-    for key, lbl in preset_rems:
-        rem_combo.append(key, lbl)
-    rem_val = "none" if (event and event.get("reminder_minutes") is None) else str(
-        event.get("reminder_minutes", 15) if event else 15
+    initial_event_alarms = (
+        get_effective_alarms(event, is_task=False)
+        if event
+        else [
+            {
+                "id": f"al_{uuid.uuid4().hex[:6]}",
+                "action": "DISPLAY",
+                "trigger_type": "relative",
+                "offset_minutes": -15,
+                "related": "START",
+            }
+        ]
     )
-    if rem_val not in {k for k, _ in preset_rems}:
-        rem_combo.append(rem_val, f"{rem_val} Minuten vorher")
-    rem_combo.set_active_id(rem_val)
+    alarms_editor = _AlarmsEditorBox(
+        initial_event_alarms,
+        is_task=False,
+        default_date_iso=start_date_iso,
+        default_time_hm=s_dt.strftime("%H:%M"),
+    )
 
     loc_entry = Gtk.Entry(placeholder_text="Ort oder Videolink")
     loc_entry.set_text(event.get("location", "") if event else "")
@@ -341,7 +662,7 @@ def open_event_editor_dialog(
         ("Ende:", end_row),
         ("", span_lbl),
         ("Wiederholung:", rec_combo),
-        ("Erinnerung:", rem_combo),
+        ("Erinnerungen:", alarms_editor),
         ("Ort:", loc_entry),
         ("Notizen:", desc_scroll),
     ]
@@ -349,6 +670,7 @@ def open_event_editor_dialog(
         if label_text:
             lbl = Gtk.Label(label=label_text)
             lbl.set_xalign(0.0)
+            lbl.set_valign(Gtk.Align.START if widget is alarms_editor else Gtk.Align.CENTER)
             grid.attach(lbl, 0, idx, 1, 1)
         widget.set_hexpand(True)
         grid.attach(widget, 1, idx, 1, 1)
@@ -387,6 +709,7 @@ def open_event_editor_dialog(
         end_picker.set_sensitive(not locked)
         start_time_entry.set_sensitive(not locked)
         end_time_entry.set_sensitive(not locked)
+        alarms_editor.set_editable(not locked)
 
         s_iso = start_picker.get_iso_date() or start_date_iso
         e_iso = end_picker.get_iso_date() or s_iso
@@ -454,6 +777,7 @@ def open_event_editor_dialog(
     dup_btn.connect("clicked", lambda *_: dialog.response(102))
 
     dialog.show_all()
+    alarms_editor.sync_visibility()
     refresh_warnings()
 
     resp = dialog.run()
@@ -477,7 +801,7 @@ def open_event_editor_dialog(
             )
             buf = desc_view.get_buffer()
             desc_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True).strip()
-            rem_id = rem_combo.get_active_id()
+            final_alarms = alarms_editor.get_alarms()
             payload = {
                 "id": event["id"] if event else f"ev_{uuid.uuid4().hex[:8]}",
                 "calendar_id": cal_combo.get_active_id() or default_cal,
@@ -487,7 +811,8 @@ def open_event_editor_dialog(
                 "start": start_str,
                 "end": end_str,
                 "all_day": is_all_day,
-                "reminder_minutes": None if rem_id == "none" else int(rem_id or "15"),
+                "alarms": final_alarms,
+                "reminder_minutes": derive_legacy_reminder_minutes(final_alarms),
                 "recurrence": rec_combo.get_active_id() or "none",
             }
             on_save(payload)
@@ -1841,6 +2166,14 @@ def open_task_editor_dialog(
             rec_combo.set_active_id("none")
     add_row(8, "Wiederholung", rec_combo)
 
+    task_alarms_editor = _AlarmsEditorBox(
+        get_effective_alarms(task, is_task=True),
+        is_task=True,
+        default_date_iso=str(task.get("due_date") or task.get("start_date") or date.today().isoformat()),
+        default_time_hm="09:00",
+    )
+    add_row(9, "Erinnerungen", task_alarms_editor)
+
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     notes_buf = notes_view.get_buffer()
@@ -1850,7 +2183,7 @@ def open_task_editor_dialog(
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
-    add_row(9, "Notizen", notes_scroll)
+    add_row(10, "Notizen", notes_scroll)
 
     body.pack_start(grid, True, True, 0)
 
@@ -1876,6 +2209,7 @@ def open_task_editor_dialog(
 
     dialog.set_default(save_btn)
     dialog.show_all()
+    task_alarms_editor.sync_visibility()
 
     if dialog.run() == Gtk.ResponseType.OK:
         new_title = title_entry.get_text().strip()
@@ -1915,6 +2249,7 @@ def open_task_editor_dialog(
                     "parent_uid": chosen_parent,
                     "recurrence": final_rec,
                     "rrule": final_rrule,
+                    "alarms": task_alarms_editor.get_alarms(),
                 }
             )
     dialog.destroy()
