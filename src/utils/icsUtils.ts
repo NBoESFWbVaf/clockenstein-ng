@@ -1,4 +1,11 @@
-import { CalendarEvent, CalendarSource, RecurrenceFrequency, RecurrenceRule } from '../types/clockenstein';
+import {
+  CalendarEvent,
+  CalendarSource,
+  RecurrenceFrequency,
+  RecurrenceRule,
+  TaskItem,
+  TaskPriority,
+} from '../types/clockenstein';
 import { pad2, parseLocalDateTime, parseRruleString, toDateKey, toLocalDateTimeInput } from './dateUtils';
 
 const WINDOWS_TZ_ALIASES: Record<string, string> = {
@@ -177,10 +184,145 @@ function buildRrule(rec?: RecurrenceRule): string | null {
   return base;
 }
 
+const TASK_PRIORITY_TO_ICS: Record<TaskPriority, number> = {
+  high: 1,
+  medium: 5,
+  low: 9,
+};
+
+function icsPriorityToTask(raw: string): TaskPriority {
+  const num = Number.parseInt(raw.trim(), 10);
+  if (Number.isNaN(num) || num === 0 || num === 5) return 'medium';
+  if (num >= 1 && num <= 4) return 'high';
+  if (num >= 6 && num <= 9) return 'low';
+  return 'medium';
+}
+
+const MANAGED_VEVENT_PROPS = new Set([
+  'UID',
+  'DTSTAMP',
+  'SUMMARY',
+  'LOCATION',
+  'DESCRIPTION',
+  'STATUS',
+  'DTSTART',
+  'DTEND',
+  'DURATION',
+  'RRULE',
+  'RECURRENCE-ID',
+  'EXDATE',
+  'RDATE',
+]);
+
+const MANAGED_VTODO_PROPS = new Set([
+  'UID',
+  'DTSTAMP',
+  'SUMMARY',
+  'DESCRIPTION',
+  'PRIORITY',
+  'STATUS',
+  'PERCENT-COMPLETE',
+  'COMPLETED',
+  'DUE',
+  'DURATION',
+]);
+
+const SIMPLE_VALARM_PROPS = new Set(['ACTION', 'TRIGGER', 'DESCRIPTION', 'SUMMARY']);
+
+function sanitizeRawIcsLine(rawLine: string): string | null {
+  if (typeof rawLine !== 'string') return null;
+  const clean = rawLine.replace(/[\r\n]/g, '').trim();
+  if (!clean) return null;
+  const parsed = splitContentLine(clean);
+  if (!parsed || !parsed.name) return null;
+  return clean;
+}
+
+function hasExtraProperty(extraLines: string[] | undefined, propName: string): boolean {
+  if (!extraLines || extraLines.length === 0) return false;
+  const target = propName.toUpperCase();
+  return extraLines.some((raw) => {
+    const parsed = splitContentLine(raw);
+    return parsed?.name === target;
+  });
+}
+
+function appendExtraIcsLines(
+  lines: string[],
+  extraLines: string[] | undefined,
+  managedProps: Set<string>
+): void {
+  if (!extraLines || extraLines.length === 0) return;
+  for (const raw of extraLines) {
+    const clean = sanitizeRawIcsLine(raw);
+    if (!clean) continue;
+    const parsed = splitContentLine(clean);
+    if (!parsed) continue;
+    if (parsed.name === 'BEGIN' || parsed.name === 'END' || managedProps.has(parsed.name)) {
+      continue;
+    }
+    lines.push(foldIcsLine(clean));
+  }
+}
+
+function appendExtraIcsBlocks(lines: string[], blocks: string[][] | undefined): void {
+  if (!blocks || blocks.length === 0) return;
+  for (const block of blocks) {
+    if (!Array.isArray(block) || block.length < 2) continue;
+    const cleaned: string[] = [];
+    for (const raw of block) {
+      const clean = sanitizeRawIcsLine(raw);
+      if (clean) cleaned.push(clean);
+    }
+    if (
+      cleaned.length >= 2 &&
+      cleaned[0].toUpperCase().startsWith('BEGIN:') &&
+      cleaned[cleaned.length - 1].toUpperCase().startsWith('END:')
+    ) {
+      for (const cl of cleaned) {
+        lines.push(foldIcsLine(cl));
+      }
+    }
+  }
+}
+
+function tryExtractSimpleValarmMinutes(block: string[]): number | undefined {
+  if (block.length < 3) return undefined;
+  if (block[0].toUpperCase() !== 'BEGIN:VALARM' || block[block.length - 1].toUpperCase() !== 'END:VALARM') {
+    return undefined;
+  }
+  let action = '';
+  let triggerMinutes: number | undefined;
+  for (let i = 1; i < block.length - 1; i++) {
+    const parsed = splitContentLine(block[i]);
+    if (!parsed) return undefined;
+    if (parsed.name === 'BEGIN' || parsed.name === 'END' || !SIMPLE_VALARM_PROPS.has(parsed.name)) {
+      return undefined;
+    }
+    if (parsed.name === 'ACTION') {
+      action = parsed.value.trim().toUpperCase();
+      if (action !== 'DISPLAY') return undefined;
+    } else if (parsed.name === 'TRIGGER') {
+      if (triggerMinutes !== undefined) return undefined;
+      const valType = (parsed.params.VALUE || '').toUpperCase();
+      const related = (parsed.params.RELATED || '').toUpperCase();
+      if ((valType !== '' && valType !== 'DURATION') || (related !== '' && related !== 'START')) {
+        return undefined;
+      }
+      const durMs = parseIcsDurationMs(parsed.value);
+      if (durMs === null || durMs > 0) return undefined;
+      triggerMinutes = Math.floor(Math.abs(durMs) / 60000);
+    }
+  }
+  if (action !== '' && action !== 'DISPLAY') return undefined;
+  return triggerMinutes;
+}
+
 export function exportEventsToIcs(
   events: CalendarEvent[],
   calendarName = 'Clockenstein Export',
-  sources?: CalendarSource[]
+  sources?: CalendarSource[],
+  tasks?: TaskItem[]
 ): string {
   const sourceMap = new Map((sources || []).map((s) => [s.id, s.name]));
   const lines: string[] = [
@@ -224,8 +366,11 @@ export function exportEventsToIcs(
     if (ev.location) {
       lines.push(foldIcsLine(`LOCATION:${escapeIcsText(ev.location)}`));
     }
+    if (ev.status && ev.status.trim()) {
+      lines.push(`STATUS:${ev.status.trim().toUpperCase()}`);
+    }
     const calLabel = sourceMap.get(ev.calendarId);
-    if (calLabel) {
+    if (calLabel && !hasExtraProperty(ev.extraIcsLines, 'CATEGORIES')) {
       lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
     }
     const rrule = buildRrule(ev.recurrence);
@@ -250,14 +395,52 @@ export function exportEventsToIcs(
         lines.push(foldIcsLine(`RDATE:${vals.join(',')}`));
       }
     }
-    if (ev.reminderMinutes !== undefined) {
+    appendExtraIcsLines(lines, ev.extraIcsLines, MANAGED_VEVENT_PROPS);
+    if (ev.reminderMinutes !== undefined && ev.reminderMinutes >= 0) {
       lines.push('BEGIN:VALARM');
       lines.push('ACTION:DISPLAY');
       lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(ev.title)}`));
       lines.push(`TRIGGER:-PT${ev.reminderMinutes}M`);
       lines.push('END:VALARM');
     }
+    appendExtraIcsBlocks(lines, ev.extraIcsSubcomponents);
     lines.push('END:VEVENT');
+    appendExtraIcsBlocks(lines, ev.extraIcsSiblings);
+  }
+
+  for (const task of tasks || []) {
+    lines.push('BEGIN:VTODO');
+    lines.push(foldIcsLine(`UID:${task.remoteUid || `${task.id}@clockenstein-ng.local`}`));
+    lines.push(`DTSTAMP:${stamp}`);
+    lines.push(foldIcsLine(`SUMMARY:${escapeIcsText(task.title)}`));
+    if (task.notes) {
+      lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(task.notes)}`));
+    }
+    lines.push(`PRIORITY:${TASK_PRIORITY_TO_ICS[task.priority] ?? 5}`);
+    if (task.completed) {
+      lines.push('STATUS:COMPLETED');
+      lines.push('PERCENT-COMPLETE:100');
+      lines.push(
+        `COMPLETED:${task.completedAt && /^\d{8}T\d{6}Z$/.test(task.completedAt) ? task.completedAt : stamp}`
+      );
+    } else {
+      lines.push('STATUS:NEEDS-ACTION');
+      lines.push('PERCENT-COMPLETE:0');
+    }
+    if (task.dueDate) {
+      const dueDt = parseLocalDateTime(task.dueDate);
+      lines.push(`DUE;VALUE=DATE:${formatIcsDateTime(dueDt, true)}`);
+    }
+    if (task.durationMinutes > 0) {
+      lines.push(`DURATION:PT${task.durationMinutes}M`);
+    }
+    const calLabel = sourceMap.get(task.calendarId);
+    if (calLabel && !hasExtraProperty(task.extraIcsLines, 'CATEGORIES')) {
+      lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
+    }
+    appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS);
+    appendExtraIcsBlocks(lines, task.extraIcsSubcomponents);
+    lines.push('END:VTODO');
   }
 
   lines.push('END:VCALENDAR');
@@ -406,13 +589,34 @@ interface RawParsedVEvent {
   durationMs: number | null;
   allDay: boolean;
   reminderMinutes?: number;
+  hasMappedAlarm: boolean;
   recurrence?: RecurrenceRule;
   recurrenceId?: string;
   exdates: string[];
   rdates: string[];
+  extraIcsLines: string[];
+  extraIcsSubcomponents: string[][];
+  rawBlockLines: string[];
 }
 
-export function parseIcsToEvents(icsText: string, targetCalendarId: string): CalendarEvent[] {
+interface RawParsedVTodo {
+  uid?: string;
+  summary: string;
+  notes: string;
+  priority: TaskPriority;
+  dueDate?: string;
+  durationMinutes: number;
+  completed: boolean;
+  completedAt?: string;
+  status: string;
+  extraIcsLines: string[];
+  extraIcsSubcomponents: string[][];
+}
+
+export function parseIcsComponents(
+  icsText: string,
+  targetCalendarId: string
+): { events: CalendarEvent[]; tasks: TaskItem[] } {
   const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
   const lines = unfolded.split(/\r?\n/);
 
@@ -446,10 +650,15 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
     }
   }
 
-  // Pass 2: Parse VEVENTs (ignoring VTODO/VJOURNAL/VFREEBUSY/VTIMEZONE)
+  // Pass 2: Parse VEVENTs and VTODOs including lossless buffers for unmanaged lines & subcomponents
   stack = [];
   const rawEvents: RawParsedVEvent[] = [];
-  let cur: RawParsedVEvent | null = null;
+  const rawTasks: RawParsedVTodo[] = [];
+  let curEvent: RawParsedVEvent | null = null;
+  let curTask: RawParsedVTodo | null = null;
+  let subcompBuffer: string[] | null = null;
+  let subcompParentComp = '';
+  let subcompParentDepth = 0;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -458,9 +667,25 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
 
     if (upper.startsWith('BEGIN:')) {
       const comp = upper.slice(6).trim();
+      if (subcompBuffer !== null) {
+        stack.push(comp);
+        subcompBuffer.push(line);
+        if (subcompParentComp === 'VEVENT' && curEvent) curEvent.rawBlockLines.push(line);
+        continue;
+      }
+
+      const parentComp = stack.length > 0 ? stack[stack.length - 1] : '';
       stack.push(comp);
+      if (parentComp === 'VEVENT' || parentComp === 'VTODO') {
+        subcompBuffer = [line];
+        subcompParentComp = parentComp;
+        subcompParentDepth = stack.length - 1;
+        if (parentComp === 'VEVENT' && curEvent) curEvent.rawBlockLines.push(line);
+        continue;
+      }
+
       if (comp === 'VEVENT') {
-        cur = {
+        curEvent = {
           summary: '',
           description: '',
           location: '',
@@ -469,9 +694,24 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
           endDate: null,
           durationMs: null,
           allDay: false,
-          reminderMinutes: 15,
+          reminderMinutes: undefined,
+          hasMappedAlarm: false,
           exdates: [],
           rdates: [],
+          extraIcsLines: [],
+          extraIcsSubcomponents: [],
+          rawBlockLines: [line],
+        };
+      } else if (comp === 'VTODO') {
+        curTask = {
+          summary: '',
+          notes: '',
+          priority: 'medium',
+          durationMinutes: 30,
+          completed: false,
+          status: '',
+          extraIcsLines: [],
+          extraIcsSubcomponents: [],
         };
       }
       continue;
@@ -479,28 +719,59 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
 
     if (upper.startsWith('END:')) {
       const ended = stack.pop();
-      if (ended === 'VEVENT' && cur) {
-        if (cur.startDate) rawEvents.push(cur);
-        cur = null;
-      }
-      continue;
-    }
-
-    if (!cur || stack.length === 0) continue;
-
-    // Extract VALARM TRIGGER without clobbering VEVENT SUMMARY/DESCRIPTION
-    if (stack.length >= 2 && stack[stack.length - 1] === 'VALARM' && stack[stack.length - 2] === 'VEVENT') {
-      const parsed = splitContentLine(line);
-      if (parsed && parsed.name === 'TRIGGER') {
-        const durMs = parseIcsDurationMs(parsed.value);
-        if (durMs !== null && durMs <= 0) {
-          cur.reminderMinutes = Math.floor(Math.abs(durMs) / 60000);
+      if (subcompBuffer !== null) {
+        subcompBuffer.push(line);
+        if (subcompParentComp === 'VEVENT' && curEvent) curEvent.rawBlockLines.push(line);
+        if (stack.length === subcompParentDepth) {
+          const finishedBlock = subcompBuffer;
+          const parentKind = subcompParentComp;
+          subcompBuffer = null;
+          subcompParentComp = '';
+          subcompParentDepth = 0;
+          if (parentKind === 'VTODO' && curTask) {
+            curTask.extraIcsSubcomponents.push(finishedBlock);
+          } else if (parentKind === 'VEVENT' && curEvent) {
+            const mappedMins = !curEvent.hasMappedAlarm
+              ? tryExtractSimpleValarmMinutes(finishedBlock)
+              : undefined;
+            if (mappedMins !== undefined) {
+              curEvent.reminderMinutes = mappedMins;
+              curEvent.hasMappedAlarm = true;
+            } else {
+              curEvent.extraIcsSubcomponents.push(finishedBlock);
+            }
+          }
         }
+        continue;
+      }
+
+      if (ended === 'VEVENT' && curEvent) {
+        curEvent.rawBlockLines.push(line);
+        if (curEvent.startDate || (curEvent.status === 'CANCELLED' && curEvent.recurrenceId)) {
+          rawEvents.push(curEvent);
+        }
+        curEvent = null;
+      } else if (ended === 'VTODO' && curTask) {
+        if (curTask.summary || curTask.uid) rawTasks.push(curTask);
+        curTask = null;
       }
       continue;
     }
 
-    if (stack[stack.length - 1] !== 'VEVENT') continue;
+    if (subcompBuffer !== null) {
+      subcompBuffer.push(line);
+      if (subcompParentComp === 'VEVENT' && curEvent) curEvent.rawBlockLines.push(line);
+      continue;
+    }
+
+    if (stack.length === 0) continue;
+
+    const activeComp = stack[stack.length - 1];
+    if (activeComp !== 'VEVENT' && activeComp !== 'VTODO') continue;
+
+    if (activeComp === 'VEVENT' && curEvent) {
+      curEvent.rawBlockLines.push(line);
+    }
 
     const parsedLine = splitContentLine(line);
     if (!parsedLine) continue;
@@ -508,80 +779,127 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
     const tzid = params.TZID;
     const valType = (params.VALUE || '').toUpperCase();
 
-    if (name === 'UID') {
-      cur.uid = value.trim();
-    } else if (name === 'SUMMARY') {
-      cur.summary = unescapeIcsText(value);
-    } else if (name === 'DESCRIPTION') {
-      cur.description = unescapeIcsText(value);
-    } else if (name === 'LOCATION') {
-      cur.location = unescapeIcsText(value);
-    } else if (name === 'STATUS') {
-      cur.status = value.trim().toUpperCase();
-    } else if (name === 'DTSTART') {
-      const parsed = parseIcsDate(value, tzid, vtimezones);
-      if (parsed) {
-        cur.startDate = parsed.date;
-        cur.allDay = parsed.allDay || valType === 'DATE';
-      }
-    } else if (name === 'DTEND') {
-      const parsed = parseIcsDate(value, tzid, vtimezones);
-      if (parsed) {
-        let endDt = parsed.date;
-        if (cur.allDay || parsed.allDay || valType === 'DATE') {
-          endDt = new Date(endDt.getTime() - 1000);
-        }
-        cur.endDate = endDt;
-      }
-    } else if (name === 'DURATION') {
-      const durMs = parseIcsDurationMs(value);
-      if (durMs !== null) cur.durationMs = durMs;
-    } else if (name === 'RRULE') {
-      cur.recurrence = mapRruleToSimpleFrequency(value);
-    } else if (name === 'RECURRENCE-ID') {
-      const parsed = parseIcsDate(value, tzid, vtimezones);
-      if (parsed) {
-        cur.recurrenceId =
-          parsed.allDay || valType === 'DATE'
-            ? toDateKey(parsed.date)
-            : toLocalDateTimeInput(parsed.date);
-      }
-    } else if (name === 'EXDATE') {
-      for (const part of value.split(',')) {
-        const parsed = parseIcsDate(part, tzid, vtimezones);
+    if (activeComp === 'VEVENT' && curEvent) {
+      if (name === 'UID') {
+        curEvent.uid = value.trim();
+      } else if (name === 'SUMMARY') {
+        curEvent.summary = unescapeIcsText(value);
+      } else if (name === 'DESCRIPTION') {
+        curEvent.description = unescapeIcsText(value);
+      } else if (name === 'LOCATION') {
+        curEvent.location = unescapeIcsText(value);
+      } else if (name === 'STATUS') {
+        curEvent.status = value.trim().toUpperCase();
+      } else if (name === 'DTSTART') {
+        const parsed = parseIcsDate(value, tzid, vtimezones);
         if (parsed) {
-          const fmt =
+          curEvent.startDate = parsed.date;
+          curEvent.allDay = parsed.allDay || valType === 'DATE';
+        }
+      } else if (name === 'DTEND') {
+        const parsed = parseIcsDate(value, tzid, vtimezones);
+        if (parsed) {
+          let endDt = parsed.date;
+          if (curEvent.allDay || parsed.allDay || valType === 'DATE') {
+            endDt = new Date(endDt.getTime() - 1000);
+          }
+          curEvent.endDate = endDt;
+        }
+      } else if (name === 'DURATION') {
+        const durMs = parseIcsDurationMs(value);
+        if (durMs !== null) curEvent.durationMs = durMs;
+      } else if (name === 'RRULE') {
+        curEvent.recurrence = mapRruleToSimpleFrequency(value);
+      } else if (name === 'RECURRENCE-ID') {
+        const parsed = parseIcsDate(value, tzid, vtimezones);
+        if (parsed) {
+          curEvent.recurrenceId =
             parsed.allDay || valType === 'DATE'
               ? toDateKey(parsed.date)
               : toLocalDateTimeInput(parsed.date);
-          if (!cur.exdates.includes(fmt)) cur.exdates.push(fmt);
         }
+      } else if (name === 'EXDATE') {
+        for (const part of value.split(',')) {
+          const parsed = parseIcsDate(part, tzid, vtimezones);
+          if (parsed) {
+            const fmt =
+              parsed.allDay || valType === 'DATE'
+                ? toDateKey(parsed.date)
+                : toLocalDateTimeInput(parsed.date);
+            if (!curEvent.exdates.includes(fmt)) curEvent.exdates.push(fmt);
+          }
+        }
+      } else if (name === 'RDATE') {
+        for (const part of value.split(',')) {
+          const parsed = parseIcsDate(part, tzid, vtimezones);
+          if (parsed) {
+            const fmt =
+              parsed.allDay || valType === 'DATE'
+                ? toDateKey(parsed.date)
+                : toLocalDateTimeInput(parsed.date);
+            if (!curEvent.rdates.includes(fmt)) curEvent.rdates.push(fmt);
+          }
+        }
+      } else if (!MANAGED_VEVENT_PROPS.has(name)) {
+        const clean = sanitizeRawIcsLine(line);
+        if (clean) curEvent.extraIcsLines.push(clean);
       }
-    } else if (name === 'RDATE') {
-      for (const part of value.split(',')) {
-        const parsed = parseIcsDate(part, tzid, vtimezones);
-        if (parsed) {
-          const fmt =
-            parsed.allDay || valType === 'DATE'
-              ? toDateKey(parsed.date)
-              : toLocalDateTimeInput(parsed.date);
-          if (!cur.rdates.includes(fmt)) cur.rdates.push(fmt);
+    } else if (activeComp === 'VTODO' && curTask) {
+      if (name === 'UID') {
+        curTask.uid = value.trim();
+      } else if (name === 'SUMMARY') {
+        curTask.summary = unescapeIcsText(value);
+      } else if (name === 'DESCRIPTION') {
+        curTask.notes = unescapeIcsText(value);
+      } else if (name === 'PRIORITY') {
+        curTask.priority = icsPriorityToTask(value);
+      } else if (name === 'STATUS') {
+        const st = value.trim().toUpperCase();
+        curTask.status = st;
+        if (st === 'COMPLETED') curTask.completed = true;
+      } else if (name === 'PERCENT-COMPLETE') {
+        const pct = Number.parseInt(value.trim(), 10);
+        if (!Number.isNaN(pct) && pct >= 100) curTask.completed = true;
+      } else if (name === 'COMPLETED') {
+        const clean = value.trim();
+        if (clean) {
+          curTask.completed = true;
+          curTask.completedAt = clean;
         }
+      } else if (name === 'DUE') {
+        const parsed = parseIcsDate(value, tzid, vtimezones);
+        if (parsed) {
+          curTask.dueDate = toDateKey(parsed.date);
+        }
+      } else if (name === 'DURATION') {
+        const durMs = parseIcsDurationMs(value);
+        if (durMs !== null && durMs > 0) {
+          curTask.durationMinutes = Math.max(5, Math.round(durMs / 60000));
+        }
+      } else if (!MANAGED_VTODO_PROPS.has(name)) {
+        const clean = sanitizeRawIcsLine(line);
+        if (clean) curTask.extraIcsLines.push(clean);
       }
     }
   }
 
-  // Pass 3: Merge RECURRENCE-ID overrides into master exdates and filter STATUS:CANCELLED
+  // Pass 3: Merge RECURRENCE-ID overrides into master exdates and preserve STATUS:CANCELLED siblings
   const overridesByUid = new Map<string, string[]>();
+  const cancelledSiblingsByUid = new Map<string, string[][]>();
   for (const item of rawEvents) {
     if (item.uid && item.recurrenceId) {
       const list = overridesByUid.get(item.uid) || [];
       list.push(item.recurrenceId);
       overridesByUid.set(item.uid, list);
+      if (item.status === 'CANCELLED' && item.rawBlockLines.length > 0) {
+        const sibs = cancelledSiblingsByUid.get(item.uid) || [];
+        sibs.push([...item.rawBlockLines]);
+        cancelledSiblingsByUid.set(item.uid, sibs);
+      }
     }
   }
 
-  const imported: CalendarEvent[] = [];
+  const importedEvents: CalendarEvent[] = [];
   for (const item of rawEvents) {
     if (item.status === 'CANCELLED') continue;
     if (!item.startDate) continue;
@@ -596,13 +914,17 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
     }
 
     const exdates = [...item.exdates];
-    if (item.uid && !item.recurrenceId && overridesByUid.has(item.uid)) {
+    const isMaster = Boolean(item.uid && !item.recurrenceId);
+    if (isMaster && item.uid && overridesByUid.has(item.uid)) {
       for (const recId of overridesByUid.get(item.uid) || []) {
         if (!exdates.includes(recId)) exdates.push(recId);
       }
     }
 
-    imported.push({
+    const cancelledSibs =
+      isMaster && item.uid ? cancelledSiblingsByUid.get(item.uid) : undefined;
+
+    importedEvents.push({
       id: `ics_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       calendarId: targetCalendarId,
       title: item.summary || 'Importierter Termin',
@@ -617,10 +939,52 @@ export function parseIcsToEvents(icsText: string, targetCalendarId: string): Cal
       rdates: item.rdates.length > 0 ? item.rdates : undefined,
       remoteUid: item.uid,
       recurrenceId: item.recurrenceId,
+      status: item.status || undefined,
+      extraIcsLines: item.extraIcsLines.length > 0 ? [...item.extraIcsLines] : undefined,
+      extraIcsSubcomponents:
+        item.extraIcsSubcomponents.length > 0
+          ? item.extraIcsSubcomponents.map((blk) => [...blk])
+          : undefined,
+      extraIcsSiblings:
+        cancelledSibs && cancelledSibs.length > 0
+          ? cancelledSibs.map((blk) => [...blk])
+          : undefined,
     });
   }
 
-  return imported;
+  const nowIso = new Date().toISOString();
+  const importedTasks: TaskItem[] = [];
+  for (const t of rawTasks) {
+    if (t.status === 'CANCELLED') continue;
+    importedTasks.push({
+      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      title: t.summary || 'Importierte Aufgabe',
+      notes: t.notes || undefined,
+      completed: t.completed,
+      priority: t.priority,
+      dueDate: t.dueDate,
+      durationMinutes: t.durationMinutes,
+      calendarId: targetCalendarId,
+      createdAt: nowIso,
+      remoteUid: t.uid,
+      completedAt: t.completedAt,
+      extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
+      extraIcsSubcomponents:
+        t.extraIcsSubcomponents.length > 0
+          ? t.extraIcsSubcomponents.map((blk) => [...blk])
+          : undefined,
+    });
+  }
+
+  return { events: importedEvents, tasks: importedTasks };
+}
+
+export function parseIcsToEvents(icsText: string, targetCalendarId: string): CalendarEvent[] {
+  return parseIcsComponents(icsText, targetCalendarId).events;
+}
+
+export function parseIcsToTasks(icsText: string, targetCalendarId: string): TaskItem[] {
+  return parseIcsComponents(icsText, targetCalendarId).tasks;
 }
 
 export function triggerFileDownload(filename: string, content: string, mimeType = 'text/calendar;charset=utf-8'): void {

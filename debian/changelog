@@ -1,3 +1,27 @@
+clockenstein-ng (1.11.0-1) unstable; urgency=medium
+
+  * Verlustfreier RFC-5545-Round-Trip fuer Nextcloud/CalDAV und .ics in GTK3
+    und Web-Vorschau: Unbekannte und nicht nativ verwaltete Properties (z. B.
+    X-NEXTCLOUD-*, X-APPLE-*, ATTENDEE, ORGANIZER, ATTACH, RELATED-TO,
+    CATEGORIES, CLASS, TRANSP, SEQUENCE), zusaetzliche/komplexe VALARM-Bloecke
+    (inkl. VTODO-Alarme und ACTION:EMAIL) sowie zugehoerige RECURRENCE-ID-
+    Geschwister (inkl. STATUS:CANCELLED) bleiben beim Import, Bearbeiten,
+    CalDAV-PUT und Export vollstaendig erhalten; importierte Termine ohne
+    VALARM erhalten keinen kuenstlichen 15-Minuten-Alarm mehr.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 09:39:00 +0100
+
+clockenstein-ng (1.10.0-1) unstable; urgency=medium
+
+  * Vollstaendige Zwei-Wege-Aufgabensynchronisation (RFC 5545 VTODO) ueber
+    CalDAV/Nextcloud, GNOME Online Accounts, Mint-27-Clockenstein-Bridge und
+    WebCal: Erkennung reiner Aufgabenlisten im Auto-Discovery, Abruf von
+    VEVENT und VTODO, ETag-geschuetztes Erstellen, Bearbeiten, Abhaken
+    (STATUS/PERCENT-COMPLETE/COMPLETED) und Loeschen sowie .ics-Import/-Export
+    inkl. VTODO in GTK3 und Web-Vorschau.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 09:18:00 +0100
+
 clockenstein-ng (1.9.0-1) unstable; urgency=medium
 
   * Echte Zwei-Wege-Synchronisation (CalDAV/Nextcloud, WebCal, GNOME Online

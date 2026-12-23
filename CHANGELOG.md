@@ -7,6 +7,18 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-23
+
+### Hinzugefügt & Verbessert
+- **Verlustfreier RFC-5545-Round-Trip (GTK3 & Web-Vorschau):** Nicht nativ abgebildete iCalendar-Properties (`X-NEXTCLOUD-*`, `X-APPLE-*`, `X-OC-*`, `ORGANIZER`, `ATTENDEE`, `ATTACH`, `RELATED-TO`, `CATEGORIES`, `CLASS`, `TRANSP`, `SEQUENCE`, `CREATED`, `LAST-MODIFIED` u. a.) sowie zusätzliche/komplexe Subkomponenten (z. B. `VALARM` auf `VTODO`, Mehrfach-Alarme, `ACTION:EMAIL`, `RELATED=END`, `VALUE=DATE-TIME`, `REPEAT`/`DURATION`) werden beim Import verlustfrei mitgeführt und beim Bearbeiten, `.ics`-Export und CalDAV-`PUT` wieder RFC-5545-gefaltet mitausgegeben.
+- **Erhalt von Serien-Geschwistern beim CalDAV-`PUT`:** Beim Bearbeiten eines Serientermins oder einer überschriebenen Einzelinstanz werden alle zugehörigen `RECURRENCE-ID`-Geschwister (inklusive `STATUS:CANCELLED`-Ausnahmen) derselben `UID` wieder gemeinsam in die `VCALENDAR`-Ressource geschrieben.
+- **Keine Phantom-Erinnerungen & Erhalt benutzerdefinierter Erinnerungszeiten:** Importierte Termine ohne `VALARM` erhalten keinen künstlichen 15-Minuten-Standard-Alarm mehr; benutzerdefinierte Erinnerungsintervalle (z. B. 45 Min.) bleiben im Termin-Editor erhalten.
+
+## [1.10.0] - 2026-12-23
+
+### Hinzugefügt
+- **Zwei-Wege-Aufgabensynchronisation nach RFC 5545 (`VTODO`):** CalDAV-Auto-Discovery erkennt nun auch reine Nextcloud-Aufgabenlisten (`VTODO`) und kennzeichnet unterstützte Komponenten (`Termine`, `Aufgaben`, `Termine & Aufgaben`). Der Sync übernimmt und aktualisiert `VTODO`-Aufgaben inklusive Titel, Notizen, Priorität (`PRIORITY`), Fälligkeitsdatum (`DUE`), Dauer (`DURATION`) und Erledigt-Status (`STATUS`/`PERCENT-COMPLETE`/`COMPLETED`) per CalDAV `REPORT`/`PUT`/`DELETE`, WebCal, Mint-27-Bridge sowie beim `.ics`-Import und -Export (GTK3 & Web-Vorschau).
+
 ## [1.9.0] - 2026-12-23
 
 ### Hinzugefügt

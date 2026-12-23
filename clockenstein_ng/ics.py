@@ -748,8 +748,132 @@ def event_occurs_on_date_rfc5545(event: dict[str, Any], target_day: date) -> tup
 
 
 # ----------------------------------------------------------------------
-# RFC 5545 EXPORT (inkl. RRULE, EXDATE, RDATE, 75-Oktett-Faltung)
+# RFC 5545 EXPORT (inkl. RRULE, EXDATE, RDATE, Round-Trip-Puffer, 75-Oktett-Faltung)
 # ----------------------------------------------------------------------
+_MANAGED_VEVENT_PROPS = frozenset(
+    {
+        "UID",
+        "DTSTAMP",
+        "SUMMARY",
+        "LOCATION",
+        "DESCRIPTION",
+        "STATUS",
+        "DTSTART",
+        "DTEND",
+        "DURATION",
+        "RRULE",
+        "RECURRENCE-ID",
+        "EXDATE",
+        "RDATE",
+    }
+)
+
+_MANAGED_VTODO_PROPS = frozenset(
+    {
+        "UID",
+        "DTSTAMP",
+        "SUMMARY",
+        "DESCRIPTION",
+        "PRIORITY",
+        "STATUS",
+        "PERCENT-COMPLETE",
+        "COMPLETED",
+        "DUE",
+        "DURATION",
+    }
+)
+
+_SIMPLE_VALARM_PROPS = frozenset({"ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY"})
+
+
+def _sanitize_raw_ics_line(raw_line: str) -> str | None:
+    """Bereinigt eine entfaltete RFC-5545-Zeile gegen CR/LF-Injektion und prueft Grundstruktur."""
+    if not isinstance(raw_line, str):
+        return None
+    clean = raw_line.replace("\r", "").replace("\n", "").strip()
+    if not clean:
+        return None
+    parsed = _split_content_line(clean)
+    if not parsed or not parsed[0]:
+        return None
+    return clean
+
+
+def _append_extra_ics_lines(
+    lines: list[str], extra_lines: Any, managed_props: frozenset[str]
+) -> None:
+    if not isinstance(extra_lines, list):
+        return
+    for raw in extra_lines:
+        clean = _sanitize_raw_ics_line(raw)
+        if not clean:
+            continue
+        parsed = _split_content_line(clean)
+        if not parsed:
+            continue
+        prop_name = parsed[0]
+        if prop_name in ("BEGIN", "END") or prop_name in managed_props:
+            continue
+        lines.append(_fold_ics_line(clean))
+
+
+def _append_extra_ics_blocks(lines: list[str], blocks: Any) -> None:
+    if not isinstance(blocks, list):
+        return
+    for block in blocks:
+        if not isinstance(block, list) or len(block) < 2:
+            continue
+        cleaned_block: list[str] = []
+        for raw in block:
+            clean = _sanitize_raw_ics_line(raw)
+            if clean:
+                cleaned_block.append(clean)
+        if (
+            len(cleaned_block) >= 2
+            and cleaned_block[0].upper().startswith("BEGIN:")
+            and cleaned_block[-1].upper().startswith("END:")
+        ):
+            for cl in cleaned_block:
+                lines.append(_fold_ics_line(cl))
+
+
+def _try_extract_simple_valarm_minutes(block: list[str]) -> int | None:
+    """Prueft, ob ein VALARM verlustfrei auf reminder_minutes abbildbar ist."""
+    if len(block) < 3:
+        return None
+    if block[0].upper() != "BEGIN:VALARM" or block[-1].upper() != "END:VALARM":
+        return None
+
+    action = ""
+    trigger_minutes: int | None = None
+    for raw in block[1:-1]:
+        parsed = _split_content_line(raw)
+        if not parsed:
+            return None
+        pname, params, pval = parsed
+        if pname in ("BEGIN", "END") or pname not in _SIMPLE_VALARM_PROPS:
+            return None
+        if pname == "ACTION":
+            action = pval.strip().upper()
+            if action != "DISPLAY":
+                return None
+        elif pname == "TRIGGER":
+            if trigger_minutes is not None:
+                return None
+            val_type = params.get("VALUE", "").upper()
+            related = params.get("RELATED", "").upper()
+            if val_type not in ("", "DURATION") or related not in ("", "START"):
+                return None
+            dur = parse_ics_duration(pval)
+            if dur is None or dur.total_seconds() > 0:
+                return None
+            trigger_minutes = int(abs(dur.total_seconds()) // 60)
+
+    if action not in ("", "DISPLAY"):
+        return None
+    return trigger_minutes
+
+
 def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_utc: bool = False) -> None:
     start = parse_dt(ev["start"])
     end = parse_dt(ev["end"])
@@ -783,6 +907,9 @@ def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_u
         lines.append(_fold_ics_line(f"LOCATION:{_escape(str(ev['location']))}"))
     if ev.get("description"):
         lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(str(ev['description']))}"))
+    status_val = str(ev.get("status") or "").strip().upper()
+    if status_val:
+        lines.append(f"STATUS:{status_val}")
 
     rrule_out = str(ev.get("rrule") or "").strip()
     if not rrule_out:
@@ -825,17 +952,99 @@ def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_u
             ]
             lines.append(_fold_ics_line(f"RDATE:{','.join(formatted)}"))
 
+    _append_extra_ics_lines(lines, ev.get("extra_ics_lines"), _MANAGED_VEVENT_PROPS)
+
     reminder_minutes = ev.get("reminder_minutes")
-    if isinstance(reminder_minutes, int) and reminder_minutes >= 0:
+    if isinstance(reminder_minutes, int) and not isinstance(reminder_minutes, bool) and reminder_minutes >= 0:
         lines.append("BEGIN:VALARM")
         lines.append("ACTION:DISPLAY")
         lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(str(ev.get('title', 'Erinnerung')))}"))
         lines.append(f"TRIGGER:-PT{reminder_minutes}M")
         lines.append("END:VALARM")
+
+    _append_extra_ics_blocks(lines, ev.get("extra_ics_subcomponents"))
     lines.append("END:VEVENT")
 
 
-def export_ics(events: list[dict[str, Any]], cal_name: str = "clockenstein-ng") -> str:
+_TASK_PRIORITY_TO_ICS = {"high": 1, "medium": 5, "low": 9}
+
+
+def _ics_priority_to_task(raw: str) -> str:
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return "medium"
+    if 1 <= val <= 4:
+        return "high"
+    if val == 5 or val == 0:
+        return "medium"
+    if 6 <= val <= 9:
+        return "low"
+    return "medium"
+
+
+def _append_vtodo_lines(
+    lines: list[str],
+    task: dict[str, Any],
+    stamp: str,
+    use_utc: bool = False,
+) -> None:
+    uid = str(task.get("remote_uid") or f"{task['id']}@clockenstein-ng.local").strip()
+    lines.append("BEGIN:VTODO")
+    lines.append(_fold_ics_line(f"UID:{uid}"))
+    lines.append(f"DTSTAMP:{stamp}")
+    lines.append(_fold_ics_line(f"SUMMARY:{_escape(str(task.get('title', 'Aufgabe')))}"))
+
+    notes = str(task.get("notes") or "").strip()
+    if notes:
+        lines.append(_fold_ics_line(f"DESCRIPTION:{_escape(notes)}"))
+
+    prio_num = _TASK_PRIORITY_TO_ICS.get(str(task.get("priority") or "medium").lower(), 5)
+    lines.append(f"PRIORITY:{prio_num}")
+
+    completed = bool(task.get("completed", False))
+    if completed:
+        lines.append("STATUS:COMPLETED")
+        lines.append("PERCENT-COMPLETE:100")
+        comp_raw = str(task.get("completed_at") or "").strip()
+        if comp_raw and re.fullmatch(r"\d{8}T\d{6}Z", comp_raw):
+            lines.append(f"COMPLETED:{comp_raw}")
+        else:
+            lines.append(f"COMPLETED:{stamp}")
+    else:
+        lines.append("STATUS:NEEDS-ACTION")
+        lines.append("PERCENT-COMPLETE:0")
+
+    due_raw = str(task.get("due_date") or "").strip()
+    if due_raw:
+        due_time = str(task.get("due_time") or "").strip()
+        try:
+            if due_time and not task.get("due_all_day", True):
+                due_dt = parse_dt(f"{due_raw[:10]}T{due_time[:5]}")
+                if use_utc:
+                    lines.append(f"DUE:{_format_local_to_utc_ics(due_dt)}")
+                else:
+                    lines.append(f"DUE:{due_dt.strftime('%Y%m%dT%H%M%S')}")
+            else:
+                due_dt = parse_dt(due_raw[:10])
+                lines.append(f"DUE;VALUE=DATE:{due_dt.strftime('%Y%m%d')}")
+        except Exception:
+            pass
+
+    dur_mins = task.get("duration_minutes")
+    if isinstance(dur_mins, int) and dur_mins > 0 and task.get("has_explicit_duration"):
+        lines.append(f"DURATION:PT{dur_mins}M")
+
+    _append_extra_ics_lines(lines, task.get("extra_ics_lines"), _MANAGED_VTODO_PROPS)
+    _append_extra_ics_blocks(lines, task.get("extra_ics_subcomponents"))
+    lines.append("END:VTODO")
+
+
+def export_ics(
+    events: list[dict[str, Any]],
+    cal_name: str = "clockenstein-ng",
+    tasks: list[dict[str, Any]] | None = None,
+) -> str:
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -849,13 +1058,21 @@ def export_ics(events: list[dict[str, Any]], cal_name: str = "clockenstein-ng") 
         if str(ev.get("status", "")).upper() == "CANCELLED":
             continue
         _append_vevent_lines(lines, ev, stamp, use_utc=False)
+        _append_extra_ics_blocks(lines, ev.get("extra_ics_siblings"))
+
+    for task in tasks or []:
+        if str(task.get("status", "")).upper() == "CANCELLED":
+            continue
+        _append_vtodo_lines(lines, task, stamp, use_utc=False)
 
     lines.append("END:VCALENDAR")
     return "\r\n".join(lines) + "\r\n"
 
 
-def export_single_event_ics(ev: dict[str, Any]) -> str:
-    """Exportiert einen einzelnen Termin RFC-5545-konform fuer CalDAV PUT (UTC fuer Zeitstempel)."""
+def export_single_event_ics(
+    ev: dict[str, Any], related_events: list[dict[str, Any]] | None = None
+) -> str:
+    """Exportiert einen Termin (inkl. zugehoeriger RECURRENCE-ID-Geschwister) RFC-5545-konform fuer CalDAV PUT."""
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -863,15 +1080,53 @@ def export_single_event_ics(ev: dict[str, Any]) -> str:
         "CALSCALE:GREGORIAN",
     ]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    _append_vevent_lines(lines, ev, stamp, use_utc=True)
+
+    bundle: list[dict[str, Any]] = [ev]
+    seen_ids = {ev.get("id")}
+    for rel in related_events or []:
+        if rel.get("id") in seen_ids:
+            continue
+        seen_ids.add(rel.get("id"))
+        bundle.append(rel)
+
+    # Master-VEVENT (ohne recurrence_id) stets vor RECURRENCE-ID-Ausnahmen ausgeben
+    bundle.sort(key=lambda item: (1 if item.get("recurrence_id") else 0, str(item.get("recurrence_id") or "")))
+
+    emitted_siblings: set[tuple[str, ...]] = set()
+    for item in bundle:
+        _append_vevent_lines(lines, item, stamp, use_utc=True)
+        for sib in item.get("extra_ics_siblings") or []:
+            if isinstance(sib, list):
+                key = tuple(str(x) for x in sib)
+                if key not in emitted_siblings:
+                    emitted_siblings.add(key)
+                    _append_extra_ics_blocks(lines, [sib])
+
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def export_single_task_ics(task: dict[str, Any]) -> str:
+    """Exportiert eine einzelne Aufgabe als RFC-5545-VTODO fuer CalDAV PUT (Nextcloud Tasks)."""
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//clockenstein-ng//XApp GTK3 Calendar//DE",
+        "CALSCALE:GREGORIAN",
+    ]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    _append_vtodo_lines(lines, task, stamp, use_utc=True)
     lines.append("END:VCALENDAR")
     return "\r\n".join(lines) + "\r\n"
 
 
 # ----------------------------------------------------------------------
-# RFC 5545 IMPORT (VTIMEZONE, VEVENT, VALARM, EXDATE, RDATE, RECURRENCE-ID, CANCELLED)
+# RFC 5545 IMPORT (VTIMEZONE, VEVENT, VTODO, VALARM, EXDATE, RDATE, RECURRENCE-ID, Round-Trip)
 # ----------------------------------------------------------------------
-def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
+def import_ics_components(
+    ics_text: str, target_calendar_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parst RFC-5545-iCalendar-Daten in (events, tasks) inkl. verlustfreiem Round-Trip-Puffer."""
     unfolded = re.sub(r"\r?\n[ \t]", "", ics_text)
     raw_lines = unfolded.splitlines()
 
@@ -908,10 +1163,15 @@ def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
                 if tz_obj is not None:
                     vtimezones[cur_tzid] = tz_obj
 
-    # Pass 2: Alle VEVENTs parsen (VTODO/VJOURNAL/VFREEBUSY/VTIMEZONE werden ignoriert)
+    # Pass 2: Alle VEVENTs und VTODOs parsen inkl. unbekannter Properties & Subkomponenten
     comp_stack = []
     raw_events: list[dict[str, Any]] = []
-    current: dict[str, Any] = {}
+    raw_tasks: list[dict[str, Any]] = []
+    current_event: dict[str, Any] = {}
+    current_task: dict[str, Any] = {}
+    subcomp_buffer: list[str] | None = None
+    subcomp_parent_comp: str = ""
+    subcomp_parent_depth: int = 0
 
     for raw_line in raw_lines:
         line = raw_line.strip()
@@ -920,52 +1180,123 @@ def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
         upper = line.upper()
         if upper.startswith("BEGIN:"):
             comp = upper[6:].strip()
+            if subcomp_buffer is not None:
+                comp_stack.append(comp)
+                subcomp_buffer.append(line)
+                if subcomp_parent_comp == "VEVENT" and current_event:
+                    current_event["raw_block_lines"].append(line)
+                continue
+
+            parent_comp = comp_stack[-1] if comp_stack else ""
             comp_stack.append(comp)
+            if parent_comp in ("VEVENT", "VTODO"):
+                subcomp_buffer = [line]
+                subcomp_parent_comp = parent_comp
+                subcomp_parent_depth = len(comp_stack) - 1
+                if parent_comp == "VEVENT" and current_event:
+                    current_event["raw_block_lines"].append(line)
+                continue
+
             if comp == "VEVENT":
-                current = {
+                current_event = {
                     "recurrence": "none",
                     "rrule": "",
                     "all_day": False,
-                    "reminder_minutes": 15,
+                    "reminder_minutes": None,
+                    "has_mapped_alarm": False,
                     "exdates": [],
                     "rdates": [],
                     "status": "",
+                    "extra_ics_lines": [],
+                    "extra_ics_subcomponents": [],
+                    "raw_block_lines": [line],
+                }
+            elif comp == "VTODO":
+                current_task = {
+                    "title": "",
+                    "notes": "",
+                    "priority": "medium",
+                    "duration_minutes": 30,
+                    "has_explicit_duration": False,
+                    "due_date": "",
+                    "due_all_day": True,
+                    "completed": False,
+                    "status": "",
+                    "extra_ics_lines": [],
+                    "extra_ics_subcomponents": [],
                 }
             continue
+
         if upper.startswith("END:"):
             ended = comp_stack.pop() if comp_stack else ""
+            if subcomp_buffer is not None:
+                subcomp_buffer.append(line)
+                if subcomp_parent_comp == "VEVENT" and current_event:
+                    current_event["raw_block_lines"].append(line)
+                if len(comp_stack) == subcomp_parent_depth:
+                    finished_block = subcomp_buffer
+                    parent_kind = subcomp_parent_comp
+                    subcomp_buffer = None
+                    subcomp_parent_comp = ""
+                    subcomp_parent_depth = 0
+                    if parent_kind == "VTODO" and current_task:
+                        current_task["extra_ics_subcomponents"].append(finished_block)
+                    elif parent_kind == "VEVENT" and current_event:
+                        mapped_mins = (
+                            _try_extract_simple_valarm_minutes(finished_block)
+                            if not current_event.get("has_mapped_alarm")
+                            else None
+                        )
+                        if mapped_mins is not None:
+                            current_event["reminder_minutes"] = mapped_mins
+                            current_event["has_mapped_alarm"] = True
+                        else:
+                            current_event["extra_ics_subcomponents"].append(finished_block)
+                continue
+
             if ended == "VEVENT":
-                if "start" in current:
-                    if "end" not in current:
-                        s_dt = parse_dt(current["start"])
-                        dur = current.get("duration")
+                if current_event:
+                    current_event["raw_block_lines"].append(line)
+                if "start" in current_event or (
+                    current_event.get("status") == "CANCELLED" and current_event.get("recurrence_id")
+                ):
+                    if "start" in current_event and "end" not in current_event:
+                        s_dt = parse_dt(current_event["start"])
+                        dur = current_event.get("duration")
                         if isinstance(dur, timedelta) and dur > timedelta(0):
                             e_dt = s_dt + dur
-                            if current["all_day"]:
+                            if current_event["all_day"]:
                                 e_dt = e_dt - timedelta(minutes=1)
                         else:
                             e_dt = s_dt + (
-                                timedelta(hours=23, minutes=59) if current["all_day"] else timedelta(hours=1)
+                                timedelta(hours=23, minutes=59)
+                                if current_event["all_day"]
+                                else timedelta(hours=1)
                             )
-                        current["end"] = e_dt.strftime("%Y-%m-%dT%H:%M")
-                    raw_events.append(current)
-                current = {}
+                        current_event["end"] = e_dt.strftime("%Y-%m-%dT%H:%M")
+                    raw_events.append(current_event)
+                current_event = {}
+            elif ended == "VTODO":
+                if current_task.get("title") or current_task.get("remote_uid"):
+                    raw_tasks.append(current_task)
+                current_task = {}
+            continue
+
+        if subcomp_buffer is not None:
+            subcomp_buffer.append(line)
+            if subcomp_parent_comp == "VEVENT" and current_event:
+                current_event["raw_block_lines"].append(line)
             continue
 
         if not comp_stack:
             continue
 
-        # VALARM-Trigger innerhalb eines VEVENT verarbeiten
-        if len(comp_stack) >= 2 and comp_stack[-1] == "VALARM" and comp_stack[-2] == "VEVENT":
-            parsed_line = _split_content_line(line)
-            if parsed_line and parsed_line[0] == "TRIGGER":
-                dur = parse_ics_duration(parsed_line[2])
-                if dur is not None and dur.total_seconds() <= 0:
-                    current["reminder_minutes"] = int(abs(dur.total_seconds()) // 60)
+        active_comp = comp_stack[-1]
+        if active_comp not in ("VEVENT", "VTODO"):
             continue
 
-        if comp_stack[-1] != "VEVENT":
-            continue
+        if active_comp == "VEVENT" and current_event:
+            current_event["raw_block_lines"].append(line)
 
         parsed_line = _split_content_line(line)
         if not parsed_line:
@@ -974,90 +1305,143 @@ def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
         tzid = params.get("TZID")
         val_type = params.get("VALUE", "").upper()
 
-        if base_key == "UID":
-            current["remote_uid"] = val.strip()
-        elif base_key == "SUMMARY":
-            current["title"] = _unescape(val)
-        elif base_key == "LOCATION":
-            current["location"] = _unescape(val)
-        elif base_key == "DESCRIPTION":
-            current["description"] = _unescape(val)
-        elif base_key == "STATUS":
-            current["status"] = val.strip().upper()
-        elif base_key == "DTSTART":
-            parsed = _parse_ics_dt(val, tzid, vtimezones)
-            if parsed:
-                dt, is_all_day = parsed
-                current["start"] = dt.strftime("%Y-%m-%dT%H:%M")
-                current["all_day"] = is_all_day or (val_type == "DATE")
-        elif base_key == "DTEND":
-            parsed = _parse_ics_dt(val, tzid, vtimezones)
-            if parsed:
-                dt, is_all_day = parsed
-                if current.get("all_day") or is_all_day or val_type == "DATE":
-                    dt = dt - timedelta(minutes=1)
-                current["end"] = dt.strftime("%Y-%m-%dT%H:%M")
-        elif base_key == "DURATION":
-            dur = parse_ics_duration(val)
-            if dur is not None:
-                current["duration"] = dur
-        elif base_key == "RRULE":
-            clean_rule = val.strip()
-            parsed_rule = parse_rrule(clean_rule)
-            if parsed_rule is not None:
-                current["rrule"] = clean_rule
-                current["recurrence"] = _rrule_to_simple_frequency(parsed_rule)
-        elif base_key == "RECURRENCE-ID":
-            parsed = _parse_ics_dt(val, tzid, vtimezones)
-            if parsed:
-                dt, is_all_day = parsed
-                current["recurrence_id"] = (
-                    dt.strftime("%Y-%m-%d")
-                    if (is_all_day or val_type == "DATE")
-                    else dt.strftime("%Y-%m-%dT%H:%M")
-                )
-        elif base_key == "EXDATE":
-            for item in val.split(","):
-                parsed = _parse_ics_dt(item, tzid, vtimezones)
+        if active_comp == "VEVENT":
+            if base_key == "UID":
+                current_event["remote_uid"] = val.strip()
+            elif base_key == "SUMMARY":
+                current_event["title"] = _unescape(val)
+            elif base_key == "LOCATION":
+                current_event["location"] = _unescape(val)
+            elif base_key == "DESCRIPTION":
+                current_event["description"] = _unescape(val)
+            elif base_key == "STATUS":
+                current_event["status"] = val.strip().upper()
+            elif base_key == "DTSTART":
+                parsed = _parse_ics_dt(val, tzid, vtimezones)
                 if parsed:
                     dt, is_all_day = parsed
-                    formatted = (
+                    current_event["start"] = dt.strftime("%Y-%m-%dT%H:%M")
+                    current_event["all_day"] = is_all_day or (val_type == "DATE")
+            elif base_key == "DTEND":
+                parsed = _parse_ics_dt(val, tzid, vtimezones)
+                if parsed:
+                    dt, is_all_day = parsed
+                    if current_event.get("all_day") or is_all_day or val_type == "DATE":
+                        dt = dt - timedelta(minutes=1)
+                    current_event["end"] = dt.strftime("%Y-%m-%dT%H:%M")
+            elif base_key == "DURATION":
+                dur = parse_ics_duration(val)
+                if dur is not None:
+                    current_event["duration"] = dur
+            elif base_key == "RRULE":
+                clean_rule = val.strip()
+                parsed_rule = parse_rrule(clean_rule)
+                if parsed_rule is not None:
+                    current_event["rrule"] = clean_rule
+                    current_event["recurrence"] = _rrule_to_simple_frequency(parsed_rule)
+            elif base_key == "RECURRENCE-ID":
+                parsed = _parse_ics_dt(val, tzid, vtimezones)
+                if parsed:
+                    dt, is_all_day = parsed
+                    current_event["recurrence_id"] = (
                         dt.strftime("%Y-%m-%d")
                         if (is_all_day or val_type == "DATE")
                         else dt.strftime("%Y-%m-%dT%H:%M")
                     )
-                    if formatted not in current["exdates"]:
-                        current["exdates"].append(formatted)
-        elif base_key == "RDATE":
-            for item in val.split(","):
-                parsed = _parse_ics_dt(item, tzid, vtimezones)
+            elif base_key == "EXDATE":
+                for item in val.split(","):
+                    parsed = _parse_ics_dt(item, tzid, vtimezones)
+                    if parsed:
+                        dt, is_all_day = parsed
+                        formatted = (
+                            dt.strftime("%Y-%m-%d")
+                            if (is_all_day or val_type == "DATE")
+                            else dt.strftime("%Y-%m-%dT%H:%M")
+                        )
+                        if formatted not in current_event["exdates"]:
+                            current_event["exdates"].append(formatted)
+            elif base_key == "RDATE":
+                for item in val.split(","):
+                    parsed = _parse_ics_dt(item, tzid, vtimezones)
+                    if parsed:
+                        dt, is_all_day = parsed
+                        formatted = (
+                            dt.strftime("%Y-%m-%d")
+                            if (is_all_day or val_type == "DATE")
+                            else dt.strftime("%Y-%m-%dT%H:%M")
+                        )
+                        if formatted not in current_event["rdates"]:
+                            current_event["rdates"].append(formatted)
+            elif base_key not in _MANAGED_VEVENT_PROPS:
+                clean = _sanitize_raw_ics_line(line)
+                if clean:
+                    current_event["extra_ics_lines"].append(clean)
+        else:
+            # VTODO (RFC 5545 Abschnitt 3.6.2)
+            if base_key == "UID":
+                current_task["remote_uid"] = val.strip()
+            elif base_key == "SUMMARY":
+                current_task["title"] = _unescape(val)
+            elif base_key == "DESCRIPTION":
+                current_task["notes"] = _unescape(val)
+            elif base_key == "PRIORITY":
+                current_task["priority"] = _ics_priority_to_task(val)
+            elif base_key == "STATUS":
+                st = val.strip().upper()
+                current_task["status"] = st
+                if st == "COMPLETED":
+                    current_task["completed"] = True
+            elif base_key == "PERCENT-COMPLETE":
+                try:
+                    if int(val.strip()) >= 100:
+                        current_task["completed"] = True
+                except ValueError:
+                    pass
+            elif base_key == "COMPLETED":
+                comp_clean = val.strip()
+                if comp_clean:
+                    current_task["completed"] = True
+                    current_task["completed_at"] = comp_clean
+            elif base_key == "DUE":
+                parsed = _parse_ics_dt(val, tzid, vtimezones)
                 if parsed:
                     dt, is_all_day = parsed
-                    formatted = (
-                        dt.strftime("%Y-%m-%d")
-                        if (is_all_day or val_type == "DATE")
-                        else dt.strftime("%Y-%m-%dT%H:%M")
-                    )
-                    if formatted not in current["rdates"]:
-                        current["rdates"].append(formatted)
+                    current_task["due_date"] = dt.strftime("%Y-%m-%d")
+                    due_is_all_day = is_all_day or (val_type == "DATE")
+                    current_task["due_all_day"] = due_is_all_day
+                    if not due_is_all_day:
+                        current_task["due_time"] = dt.strftime("%H:%M")
+            elif base_key == "DURATION":
+                dur = parse_ics_duration(val)
+                if dur is not None and dur.total_seconds() > 0:
+                    mins = max(5, int(round(dur.total_seconds() / 60)))
+                    current_task["duration_minutes"] = mins
+                    current_task["has_explicit_duration"] = True
+            elif base_key not in _MANAGED_VTODO_PROPS:
+                clean = _sanitize_raw_ics_line(line)
+                if clean:
+                    current_task["extra_ics_lines"].append(clean)
 
-    # Pass 3: RECURRENCE-ID-Overrides mit Master-Serien zusammenfuehren & STATUS:CANCELLED herausfiltern
+    # Pass 3: RECURRENCE-ID-Overrides mit Master-Serien zusammenfuehren & STATUS:CANCELLED-Geschwister sichern
     overrides_by_uid: dict[str, list[str]] = {}
+    cancelled_siblings_by_uid: dict[str, list[list[str]]] = {}
     for item in raw_events:
         uid = item.get("remote_uid")
         rec_id = item.get("recurrence_id")
         if uid and rec_id:
             overrides_by_uid.setdefault(uid, []).append(rec_id)
+            if item.get("status") == "CANCELLED" and item.get("raw_block_lines"):
+                cancelled_siblings_by_uid.setdefault(uid, []).append(list(item["raw_block_lines"]))
 
-    imported: list[dict[str, Any]] = []
+    imported_events: list[dict[str, Any]] = []
     for item in raw_events:
-        if item.get("status") == "CANCELLED":
-            # Abgesagte Einzeltermine oder abgesagte RECURRENCE-ID-Instanzen (bereits in overrides_by_uid erfasst) auslassen
+        if item.get("status") == "CANCELLED" or "start" not in item:
             continue
 
         exdates = list(item.get("exdates") or [])
         uid = item.get("remote_uid")
-        if uid and not item.get("recurrence_id") and uid in overrides_by_uid:
+        is_master = bool(uid and not item.get("recurrence_id"))
+        if is_master and uid in overrides_by_uid:
             for rec_id in overrides_by_uid[uid]:
                 if rec_id not in exdates:
                     exdates.append(rec_id)
@@ -1071,9 +1455,11 @@ def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
             "start": item["start"],
             "end": item["end"],
             "all_day": bool(item.get("all_day", False)),
-            "reminder_minutes": item.get("reminder_minutes", 15),
+            "reminder_minutes": item.get("reminder_minutes"),
             "recurrence": item.get("recurrence", "none"),
         }
+        if item.get("status"):
+            event_record["status"] = item["status"]
         if item.get("rrule"):
             event_record["rrule"] = item["rrule"]
         if exdates:
@@ -1084,6 +1470,57 @@ def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
             event_record["remote_uid"] = uid
         if item.get("recurrence_id"):
             event_record["recurrence_id"] = item["recurrence_id"]
-        imported.append(event_record)
+        if item.get("extra_ics_lines"):
+            event_record["extra_ics_lines"] = list(item["extra_ics_lines"])
+        if item.get("extra_ics_subcomponents"):
+            event_record["extra_ics_subcomponents"] = [
+                list(blk) for blk in item["extra_ics_subcomponents"]
+            ]
+        if is_master and uid in cancelled_siblings_by_uid:
+            event_record["extra_ics_siblings"] = [
+                list(blk) for blk in cancelled_siblings_by_uid[uid]
+            ]
+        imported_events.append(event_record)
 
-    return imported
+    imported_tasks: list[dict[str, Any]] = []
+    for t_item in raw_tasks:
+        if t_item.get("status") == "CANCELLED":
+            continue
+        task_record: dict[str, Any] = {
+            "id": f"task_{uuid.uuid4().hex[:8]}",
+            "title": t_item.get("title") or "Importierte Aufgabe",
+            "notes": t_item.get("notes", ""),
+            "priority": t_item.get("priority", "medium"),
+            "duration_minutes": int(t_item.get("duration_minutes", 30)),
+            "due_date": t_item.get("due_date", ""),
+            "calendar_id": target_calendar_id,
+            "completed": bool(t_item.get("completed", False)),
+        }
+        if t_item.get("remote_uid"):
+            task_record["remote_uid"] = t_item["remote_uid"]
+        if t_item.get("completed_at"):
+            task_record["completed_at"] = t_item["completed_at"]
+        if t_item.get("due_time"):
+            task_record["due_time"] = t_item["due_time"]
+            task_record["due_all_day"] = False
+        if t_item.get("has_explicit_duration"):
+            task_record["has_explicit_duration"] = True
+        if t_item.get("extra_ics_lines"):
+            task_record["extra_ics_lines"] = list(t_item["extra_ics_lines"])
+        if t_item.get("extra_ics_subcomponents"):
+            task_record["extra_ics_subcomponents"] = [
+                list(blk) for blk in t_item["extra_ics_subcomponents"]
+            ]
+        imported_tasks.append(task_record)
+
+    return imported_events, imported_tasks
+
+
+def import_ics(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
+    events, _tasks = import_ics_components(ics_text, target_calendar_id)
+    return events
+
+
+def import_ics_tasks(ics_text: str, target_calendar_id: str) -> list[dict[str, Any]]:
+    _events, tasks = import_ics_components(ics_text, target_calendar_id)
+    return tasks

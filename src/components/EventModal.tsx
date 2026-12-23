@@ -78,7 +78,7 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
   const [reminderMinutes, setReminderMinutes] = useState<string>(
-    event?.reminderMinutes !== undefined ? String(event.reminderMinutes) : '15'
+    event ? (event.reminderMinutes !== undefined ? String(event.reminderMinutes) : 'none') : '15'
   );
   const [frequency, setFrequency] = useState<RecurrenceFrequency>(
     event?.recurrence?.frequency || 'none'
@@ -209,6 +209,11 @@ export const EventModal: React.FC<EventModalProps> = ({
       return;
     }
 
+    const sameRecurrence =
+      frequency === (event?.recurrence?.frequency || 'none') &&
+      (until || '') === (event?.recurrence?.until || '');
+    const sameCalendar = event ? calendarId === event.calendarId : false;
+
     const payload: CalendarEvent = {
       id: event?.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       calendarId,
@@ -221,9 +226,19 @@ export const EventModal: React.FC<EventModalProps> = ({
       reminderMinutes: reminderMinutes === 'none' ? undefined : Number(reminderMinutes),
       recurrence:
         frequency !== 'none'
-          ? { frequency, until: until || undefined }
+          ? sameRecurrence && event?.recurrence
+            ? { ...event.recurrence, frequency, until: until || undefined }
+            : { frequency, until: until || undefined }
           : undefined,
+      exdates: sameRecurrence ? event?.exdates : undefined,
+      rdates: sameRecurrence ? event?.rdates : undefined,
+      remoteUid: sameCalendar ? event?.remoteUid : undefined,
+      recurrenceId: sameCalendar ? event?.recurrenceId : undefined,
+      status: sameCalendar ? event?.status : undefined,
       linkedTaskId: event?.linkedTaskId,
+      extraIcsLines: event?.extraIcsLines,
+      extraIcsSubcomponents: event?.extraIcsSubcomponents,
+      extraIcsSiblings: sameCalendar ? event?.extraIcsSiblings : undefined,
     };
     animateClose(() => onSave(payload));
   };
@@ -509,6 +524,9 @@ export const EventModal: React.FC<EventModalProps> = ({
                 <option value="30">30 Minuten vorher</option>
                 <option value="60">1 Stunde vorher</option>
                 <option value="1440">1 Tag vorher</option>
+                {!['none', '0', '5', '10', '15', '30', '60', '1440'].includes(reminderMinutes) && (
+                  <option value={reminderMinutes}>{reminderMinutes} Minuten vorher</option>
+                )}
               </select>
             </div>
           </div>

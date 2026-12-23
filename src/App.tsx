@@ -429,6 +429,9 @@ export default function App() {
       ...ev,
       id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: `${ev.title} (Kopie)`,
+      remoteUid: undefined,
+      recurrenceId: undefined,
+      extraIcsSiblings: undefined,
     };
     setEvents((prev) => [...prev, copy]);
     setEditingEventId(null);
@@ -854,6 +857,7 @@ export default function App() {
           systemPrefersDark={systemPrefersDark}
           sources={sources}
           events={events}
+          tasks={tasks}
           isSyncingAll={isSyncingAll}
           onUpdateSettings={(partial) =>
             setSettings((prev) => ({ ...prev, ...partial }))
@@ -867,10 +871,12 @@ export default function App() {
           onDeleteSource={(id) => {
             setSources((prev) => prev.filter((s) => s.id !== id));
             setEvents((prev) => prev.filter((e) => e.calendarId !== id));
+            setTasks((prev) => prev.filter((t) => t.calendarId !== id));
           }}
           onToggleOfflineMode={handleToggleOfflineMode}
           onSyncAll={handleSyncAll}
           onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
+          onImportTasks={(imported) => setTasks((prev) => [...imported, ...prev])}
           onGenerateTestEvents={(count = 12) => {
             const extra = generateRandomTestEvents(sources, count, selectedDate);
             setEvents((prev) => [...prev, ...extra]);

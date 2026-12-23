@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 from .daemon import send_desktop_notification
 from .dialogs import open_task_editor_dialog
-from .ics import export_ics, import_ics
+from .ics import export_ics, import_ics_components
 from .storage import (
     CALENDAR_PALETTE,
     GERMAN_WEEKDAYS_SHORT,
@@ -29,11 +30,17 @@ class TasksPage(Gtk.Box):
         self,
         get_store: Callable[[], dict[str, Any]],
         on_mutate: Callable[[], None],
+        on_task_upsert: Callable[[str], None] | None = None,
+        on_task_delete: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+        on_event_upsert: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.set_border_width(20)
         self.get_store = get_store
         self.on_mutate = on_mutate
+        self.on_task_upsert = on_task_upsert
+        self.on_task_delete = on_task_delete
+        self.on_event_upsert = on_event_upsert
         self.filter_mode = "open"
         self._updating_filter = False
 
@@ -133,10 +140,11 @@ class TasksPage(Gtk.Box):
         if not title:
             return
         store = self.get_store()
+        new_id = f"task_{uuid.uuid4().hex[:8]}"
         store["tasks"].insert(
             0,
             {
-                "id": f"task_{uuid.uuid4().hex[:8]}",
+                "id": new_id,
                 "title": title,
                 "notes": self.notes_entry.get_text().strip(),
                 "priority": self.prio_combo.get_active_id() or "medium",
@@ -149,6 +157,8 @@ class TasksPage(Gtk.Box):
         self.title_entry.set_text("")
         self.notes_entry.set_text("")
         self.on_mutate()
+        if self.on_task_upsert is not None:
+            self.on_task_upsert(new_id)
 
     def refresh(self) -> None:
         store = self.get_store()
@@ -250,29 +260,59 @@ class TasksPage(Gtk.Box):
         self.list_box.show_all()
 
     def _on_toggle(self, btn: Gtk.CheckButton, task_id: str) -> None:
+        done = btn.get_active()
         for t in self.get_store()["tasks"]:
             if t["id"] == task_id:
-                t["completed"] = btn.get_active()
+                t["completed"] = done
+                if done:
+                    t["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                else:
+                    t.pop("completed_at", None)
         self.on_mutate()
+        if self.on_task_upsert is not None:
+            self.on_task_upsert(task_id)
 
     def _on_edit(self, _btn: Gtk.Button, task_id: str) -> None:
         store = self.get_store()
         task = next((t for t in store["tasks"] if t["id"] == task_id), None)
         if not task:
             return
+        old_task = copy.deepcopy(task)
         toplevel = self.get_toplevel()
         parent = toplevel if isinstance(toplevel, Gtk.Window) else None
 
         def on_save(updated: dict[str, Any]) -> None:
+            old_cal_id = old_task.get("calendar_id")
+            new_cal_id = updated.get("calendar_id", old_cal_id)
+            if new_cal_id != old_cal_id:
+                old_src = next((s for s in store.get("sources", []) if s.get("id") == old_cal_id), None)
+                if old_src is not None and self.on_task_delete is not None:
+                    self.on_task_delete(copy.deepcopy(old_src), old_task)
+                for meta_key in ("remote_uid", "remote_href", "remote_etag", "sync_pending"):
+                    task.pop(meta_key, None)
             task.update(updated)
+            if task.get("completed") and not task.get("completed_at"):
+                task["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            elif not task.get("completed"):
+                task.pop("completed_at", None)
             self.on_mutate()
+            if self.on_task_upsert is not None:
+                self.on_task_upsert(task_id)
 
         open_task_editor_dialog(parent, store, task, on_save)
 
     def _on_delete(self, _btn: Gtk.Button, task_id: str) -> None:
         store = self.get_store()
+        deleted = next((t for t in store["tasks"] if t["id"] == task_id), None)
+        old_src = (
+            next((s for s in store.get("sources", []) if s.get("id") == deleted.get("calendar_id")), None)
+            if deleted is not None
+            else None
+        )
         store["tasks"] = [t for t in store["tasks"] if t["id"] != task_id]
         self.on_mutate()
+        if deleted is not None and old_src is not None and self.on_task_delete is not None:
+            self.on_task_delete(copy.deepcopy(old_src), copy.deepcopy(deleted))
 
     def _on_timebox(self, _btn: Gtk.Button, task_id: str) -> None:
         store = self.get_store()
@@ -301,6 +341,8 @@ class TasksPage(Gtk.Box):
             f"{task['title']} am {start_dt.strftime('%d.%m. %H:%M')}–{end_dt.strftime('%H:%M')}",
         )
         self.on_mutate()
+        if self.on_event_upsert is not None:
+            self.on_event_upsert(ev_id)
 
 
 class ClocksPage(Gtk.Box):
@@ -960,6 +1002,7 @@ class SourcesPage(Gtk.Box):
         store = self.get_store()
         store["sources"] = [s for s in store["sources"] if s["id"] != source_id]
         store["events"] = [e for e in store["events"] if e.get("calendar_id") != source_id]
+        store["tasks"] = [t for t in store.get("tasks", []) if t.get("calendar_id") != source_id]
         self.on_mutate()
 
     def on_export_ics(self, *_args: Any) -> None:
@@ -973,8 +1016,9 @@ class SourcesPage(Gtk.Box):
         if dialog.run() == Gtk.ResponseType.OK:
             filename = dialog.get_filename()
             if filename:
+                store = self.get_store()
                 with open(filename, "w", encoding="utf-8") as fh:
-                    fh.write(export_ics(self.get_store()["events"]))
+                    fh.write(export_ics(store["events"], tasks=store.get("tasks", [])))
         dialog.destroy()
 
     def on_import_ics(self, *_args: Any) -> None:
@@ -990,7 +1034,8 @@ class SourcesPage(Gtk.Box):
                 store = self.get_store()
                 target = next((s["id"] for s in store["sources"] if not s.get("read_only")), store["sources"][0]["id"])
                 with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
-                    imported = import_ics(fh.read(), target)
-                store["events"].extend(imported)
+                    imported_events, imported_tasks = import_ics_components(fh.read(), target)
+                store["events"].extend(imported_events)
+                store.setdefault("tasks", []).extend(imported_tasks)
                 self.on_mutate()
         dialog.destroy()

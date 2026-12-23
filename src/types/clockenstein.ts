@@ -54,6 +54,9 @@ export interface CalendarEvent {
   recurrenceId?: string;
   status?: string;
   linkedTaskId?: string;
+  extraIcsLines?: string[];
+  extraIcsSubcomponents?: string[][];
+  extraIcsSiblings?: string[][];
 }
 
 export interface ExpandedEventInstance {
@@ -85,6 +88,10 @@ export interface TaskItem {
   calendarId: string;
   scheduledEventId?: string;
   createdAt: string;
+  remoteUid?: string;
+  completedAt?: string;
+  extraIcsLines?: string[];
+  extraIcsSubcomponents?: string[][];
 }
 
 export type AlarmSoundType = 'chime' | 'bell' | 'pulse';

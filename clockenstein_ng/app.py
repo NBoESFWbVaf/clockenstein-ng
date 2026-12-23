@@ -34,8 +34,10 @@ from .storage import (
 from .sync import (
     SyncError,
     delete_caldav_event,
+    delete_caldav_task,
     is_demo_placeholder_source,
     push_caldav_event,
+    push_caldav_task,
     sync_source,
 )
 from .theme import apply_preferred_gtk3_theme, install_app_css
@@ -324,6 +326,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.tasks_page = TasksPage(
             get_store=lambda: self.store,
             on_mutate=self.persist_and_refresh,
+            on_task_upsert=self._push_task_async,
+            on_task_delete=self._delete_task_remote_async,
+            on_event_upsert=self._push_event_async,
         )
         self.clocks_page = ClocksPage(
             get_store=lambda: self.store,
@@ -615,25 +620,35 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             if any(t["id"] == src["id"] for t in target_sources):
                 src["sync_status"] = "syncing"
         events_snapshot = copy.deepcopy(self.store.get("events", []))
+        tasks_snapshot = copy.deepcopy(self.store.get("tasks", []))
 
         def _worker() -> None:
             synced_count = 0
             total_events = 0
+            total_tasks = 0
             errors: list[str] = []
             updated_sources: dict[str, dict[str, Any]] = {}
             updated_events_by_source: dict[str, list[dict[str, Any]]] = {}
+            updated_tasks_by_source: dict[str, list[dict[str, Any]]] = {}
 
             for src_copy in target_sources:
                 src_id = src_copy["id"]
                 src_events = [e for e in events_snapshot if e.get("calendar_id") == src_id]
+                src_tasks = [t for t in tasks_snapshot if t.get("calendar_id") == src_id]
                 try:
-                    merged, pulled_cnt = sync_source(src_copy, src_events)
+                    merged_evs, merged_tsks, pulled_ev_cnt, pulled_tsk_cnt = sync_source(
+                        src_copy, src_events, src_tasks
+                    )
                     updated_sources[src_id] = src_copy
                     updated_events_by_source[src_id] = [
-                        e for e in merged if e.get("calendar_id") == src_id
+                        e for e in merged_evs if e.get("calendar_id") == src_id
+                    ]
+                    updated_tasks_by_source[src_id] = [
+                        t for t in merged_tsks if t.get("calendar_id") == src_id
                     ]
                     synced_count += 1
-                    total_events += pulled_cnt
+                    total_events += pulled_ev_cnt
+                    total_tasks += pulled_tsk_cnt
                 except SyncError as exc:
                     src_copy["sync_status"] = "error" if exc.is_auth_error else "offline_readonly"
                     src_copy["error_message"] = str(exc)
@@ -663,12 +678,21 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
                 if updated_events_by_source:
                     synced_ids = set(updated_events_by_source.keys())
-                    kept = [
+                    kept_events = [
                         e for e in self.store.get("events", []) if e.get("calendar_id") not in synced_ids
                     ]
                     for sid in synced_ids:
-                        kept.extend(updated_events_by_source[sid])
-                    self.store["events"] = kept
+                        kept_events.extend(updated_events_by_source[sid])
+                    self.store["events"] = kept_events
+
+                if updated_tasks_by_source:
+                    synced_task_ids = set(updated_tasks_by_source.keys())
+                    kept_tasks = [
+                        t for t in self.store.get("tasks", []) if t.get("calendar_id") not in synced_task_ids
+                    ]
+                    for sid in synced_task_ids:
+                        kept_tasks.extend(updated_tasks_by_source[sid])
+                    self.store["tasks"] = kept_tasks
 
                 self.persist_and_refresh()
 
@@ -676,11 +700,13 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                     summary = f"Sync fehlgeschlagen: {errors[0]}"
                 elif errors:
                     summary = (
-                        f"{synced_count} Kalender synchronisiert ({total_events} Termine), "
+                        f"{synced_count} Kalender synchronisiert ({total_events} Termine, {total_tasks} Aufgaben), "
                         f"{len(errors)} im Offline-/Fehlerstatus."
                     )
                 else:
-                    summary = f"{synced_count} Kalender synchronisiert ({total_events} Termine)."
+                    summary = (
+                        f"{synced_count} Kalender synchronisiert ({total_events} Termine, {total_tasks} Aufgaben)."
+                    )
 
                 if on_done is not None:
                     on_done(summary)
@@ -714,20 +740,44 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         save_store(self.store)
         src_copy = copy.deepcopy(src)
         ev_copy = copy.deepcopy(ev)
+        ev_uid = str(ev.get("remote_uid") or "").strip()
+        related_copy = (
+            [
+                copy.deepcopy(other)
+                for other in self.store.get("events", [])
+                if other.get("id") != event_id
+                and other.get("calendar_id") == ev.get("calendar_id")
+                and str(other.get("remote_uid") or "").strip() == ev_uid
+            ]
+            if ev_uid
+            else []
+        )
 
         def _worker() -> None:
             try:
-                updated = push_caldav_event(src_copy, ev_copy)
+                updated = push_caldav_event(src_copy, ev_copy, all_events=related_copy)
 
                 def _finish_ok() -> bool:
+                    new_uid = updated.get("remote_uid", "")
+                    new_href = updated.get("remote_href", "")
+                    new_etag = updated.get("remote_etag", "")
                     for cur_ev in self.store.get("events", []):
                         if cur_ev.get("id") == event_id:
-                            cur_ev["remote_uid"] = updated.get("remote_uid", "")
-                            cur_ev["remote_href"] = updated.get("remote_href", "")
-                            if updated.get("remote_etag"):
-                                cur_ev["remote_etag"] = updated["remote_etag"]
+                            cur_ev["remote_uid"] = new_uid
+                            cur_ev["remote_href"] = new_href
+                            if new_etag:
+                                cur_ev["remote_etag"] = new_etag
                             cur_ev.pop("sync_pending", None)
-                            break
+                        elif (
+                            new_uid
+                            and cur_ev.get("calendar_id") == src_copy["id"]
+                            and str(cur_ev.get("remote_uid") or "").strip() == new_uid
+                        ):
+                            if new_href:
+                                cur_ev["remote_href"] = new_href
+                            if new_etag:
+                                cur_ev["remote_etag"] = new_etag
+                            cur_ev.pop("sync_pending", None)
                     cur_src = self._find_source(src_copy["id"])
                     if cur_src is not None:
                         cur_src["sync_status"] = "synced"
@@ -785,6 +835,97 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         threading.Thread(target=_worker, daemon=True, name="clockenstein-caldav-delete").start()
 
+    def _push_task_async(self, task_id: str) -> None:
+        task = next((t for t in self.store.get("tasks", []) if t.get("id") == task_id), None)
+        if task is None:
+            return
+        src = self._find_source(task.get("calendar_id"))
+        if (
+            src is None
+            or src.get("provider") != "caldav"
+            or src.get("read_only")
+            or is_demo_placeholder_source(src)
+        ):
+            return
+        supp = src.get("supported_components")
+        if isinstance(supp, list) and supp and "VTODO" not in [str(c).upper() for c in supp]:
+            return
+
+        task["sync_pending"] = "upsert"
+        save_store(self.store)
+        src_copy = copy.deepcopy(src)
+        task_copy = copy.deepcopy(task)
+
+        def _worker() -> None:
+            try:
+                updated = push_caldav_task(src_copy, task_copy)
+
+                def _finish_ok() -> bool:
+                    for cur_t in self.store.get("tasks", []):
+                        if cur_t.get("id") == task_id:
+                            cur_t["remote_uid"] = updated.get("remote_uid", "")
+                            cur_t["remote_href"] = updated.get("remote_href", "")
+                            if updated.get("remote_etag"):
+                                cur_t["remote_etag"] = updated["remote_etag"]
+                            cur_t.pop("sync_pending", None)
+                            break
+                    cur_src = self._find_source(src_copy["id"])
+                    if cur_src is not None:
+                        cur_src["sync_status"] = "synced"
+                        cur_src.pop("error_message", None)
+                    save_store(self.store)
+                    return False
+
+                GLib.idle_add(_finish_ok)
+            except SyncError as exc:
+                def _finish_err() -> bool:
+                    cur_src = self._find_source(src_copy["id"])
+                    if cur_src is not None:
+                        cur_src["sync_status"] = "error" if exc.is_auth_error else "offline_readonly"
+                        cur_src["error_message"] = str(exc)
+                    save_store(self.store)
+                    return False
+
+                GLib.idle_add(_finish_err)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-caldav-task-push").start()
+
+    def _delete_task_remote_async(self, src_copy: dict[str, Any], task_copy: dict[str, Any]) -> None:
+        if (
+            src_copy.get("provider") != "caldav"
+            or src_copy.get("read_only")
+            or is_demo_placeholder_source(src_copy)
+        ):
+            return
+        if not task_copy.get("remote_href") and not task_copy.get("remote_uid"):
+            return
+
+        def _worker() -> None:
+            try:
+                delete_caldav_task(src_copy, task_copy)
+            except SyncError as exc:
+                def _queue_delete() -> bool:
+                    cur_src = self._find_source(src_copy["id"])
+                    if cur_src is not None:
+                        if exc.is_network_error:
+                            cur_src.setdefault("pending_deletes", []).append(
+                                {
+                                    "remote_href": str(task_copy.get("remote_href") or ""),
+                                    "remote_uid": str(task_copy.get("remote_uid") or ""),
+                                    "remote_etag": str(task_copy.get("remote_etag") or ""),
+                                }
+                            )
+                            cur_src["sync_status"] = "offline_readonly"
+                        elif exc.is_auth_error:
+                            cur_src["sync_status"] = "error"
+                        cur_src["error_message"] = str(exc)
+                        save_store(self.store)
+                    return False
+
+                GLib.idle_add(_queue_delete)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-caldav-task-delete").start()
+
     # ------------------------------------------------------------------
     # TERMIN-DIALOGE, SCHNELLEINGABE & TIMER-BADGE
     # ------------------------------------------------------------------
@@ -815,15 +956,31 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         if old_ev is not None:
             if old_ev.get("calendar_id") == payload.get("calendar_id"):
-                for meta_key in ("remote_uid", "remote_href", "remote_etag", "recurrence_id"):
+                for meta_key in (
+                    "remote_uid",
+                    "remote_href",
+                    "remote_etag",
+                    "recurrence_id",
+                    "status",
+                    "extra_ics_siblings",
+                ):
                     if meta_key in old_ev and meta_key not in payload:
                         payload[meta_key] = old_ev[meta_key]
             else:
                 old_src = self._find_source(old_ev.get("calendar_id"))
                 if old_src is not None:
                     self._delete_event_remote_async(copy.deepcopy(old_src), old_ev)
-                for meta_key in ("remote_uid", "remote_href", "remote_etag", "recurrence_id"):
+                for meta_key in (
+                    "remote_uid",
+                    "remote_href",
+                    "remote_etag",
+                    "recurrence_id",
+                    "extra_ics_siblings",
+                ):
                     payload.pop(meta_key, None)
+            for rt_key in ("extra_ics_lines", "extra_ics_subcomponents"):
+                if rt_key in old_ev and rt_key not in payload:
+                    payload[rt_key] = old_ev[rt_key]
             if old_ev.get("recurrence") == payload.get("recurrence"):
                 for rec_key in ("rrule", "exdates", "rdates"):
                     if rec_key in old_ev and rec_key not in payload:
@@ -874,10 +1031,17 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             self._delete_event_remote_async(copy.deepcopy(old_src), copy.deepcopy(deleted_ev))
 
     def _on_duplicate_event(self, payload: dict[str, Any]) -> None:
-        cloned = dict(payload)
+        cloned = copy.deepcopy(payload)
         cloned["id"] = f"ev_{uuid.uuid4().hex[:8]}"
         cloned["title"] = f"{payload['title']} (Kopie)"
-        for meta_key in ("remote_uid", "remote_href", "remote_etag", "sync_pending"):
+        for meta_key in (
+            "remote_uid",
+            "remote_href",
+            "remote_etag",
+            "sync_pending",
+            "recurrence_id",
+            "extra_ics_siblings",
+        ):
             cloned.pop(meta_key, None)
         self.store["events"].append(cloned)
         self.persist_and_refresh()

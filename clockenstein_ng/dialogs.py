@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from .ics import export_ics, import_ics
+from .ics import export_ics, import_ics_components
 from .storage import (
     CALENDAR_PALETTE,
     GERMAN_WEEKDAYS_SHORT,
@@ -298,7 +298,7 @@ def open_event_editor_dialog(
     rec_combo.set_active_id(event.get("recurrence", "none") if event else "none")
 
     rem_combo = Gtk.ComboBoxText()
-    for key, lbl in [
+    preset_rems = [
         ("none", "Keine Erinnerung"),
         ("0", "Zum Startzeitpunkt"),
         ("5", "5 Minuten vorher"),
@@ -307,11 +307,14 @@ def open_event_editor_dialog(
         ("30", "30 Minuten vorher"),
         ("60", "1 Stunde vorher"),
         ("1440", "1 Tag vorher"),
-    ]:
+    ]
+    for key, lbl in preset_rems:
         rem_combo.append(key, lbl)
     rem_val = "none" if (event and event.get("reminder_minutes") is None) else str(
         event.get("reminder_minutes", 15) if event else 15
     )
+    if rem_val not in {k for k, _ in preset_rems}:
+        rem_combo.append(rem_val, f"{rem_val} Minuten vorher")
     rem_combo.set_active_id(rem_val)
 
     loc_entry = Gtk.Entry(placeholder_text="Ort oder Videolink")
@@ -1129,6 +1132,7 @@ def open_settings_dialog(
             "remote_url": cal_url,
             "username": username,
             "sync_backend": sync_backend,
+            "supported_components": list(cal_item.get("supported_components") or ["VEVENT", "VTODO"]),
         }
         if goa_object_path:
             new_src["goa_object_path"] = goa_object_path
@@ -1153,12 +1157,19 @@ def open_settings_dialog(
         for cal in calendars:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             dot_col = normalize_hex_color(cal.get("color"))
+            comps = {str(c).upper() for c in (cal.get("supported_components") or ["VEVENT", "VTODO"])}
+            if "VEVENT" in comps and "VTODO" in comps:
+                comp_badge = " · Termine & Aufgaben"
+            elif "VTODO" in comps:
+                comp_badge = " · Aufgaben"
+            else:
+                comp_badge = " · Termine"
             ro_badge = " · Nur-Lesen" if cal.get("read_only") else " · Voller Sync"
             lbl = Gtk.Label()
             lbl.set_xalign(0.0)
             lbl.set_markup(
                 f"<span foreground='{dot_col}'>●</span> <b>{GLib.markup_escape_text(str(cal.get('name', 'Kalender')))}</b>"
-                f"<small>{ro_badge}</small>"
+                f"<small>{comp_badge}{ro_badge}</small>"
             )
             row.pack_start(lbl, True, True, 0)
 
@@ -1519,6 +1530,7 @@ def open_settings_dialog(
         delete_source_password(source_id)
         store["sources"] = [s for s in store["sources"] if s["id"] != source_id]
         store["events"] = [e for e in store["events"] if e.get("calendar_id") != source_id]
+        store["tasks"] = [t for t in store.get("tasks", []) if t.get("calendar_id") != source_id]
         on_settings_changed()
         refresh_dialog_controls()
 
@@ -1581,9 +1593,10 @@ def open_settings_dialog(
             filename = fc.get_filename()
             if filename:
                 try:
+                    store = get_store()
                     with open(filename, "w", encoding="utf-8") as fh:
-                        fh.write(export_ics(get_store()["events"]))
-                    set_sync_status("Kalender erfolgreich als .ics exportiert.")
+                        fh.write(export_ics(store["events"], tasks=store.get("tasks", [])))
+                    set_sync_status("Kalender und Aufgaben erfolgreich als .ics exportiert.")
                 except OSError as exc:
                     set_sync_status(f"Export fehlgeschlagen: {exc}", is_error=True)
         fc.destroy()
@@ -1606,11 +1619,14 @@ def open_settings_dialog(
                     )
                     with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
                         raw_ics = fh.read(10 * 1024 * 1024)
-                    imported = import_ics(raw_ics, target)
-                    store["events"].extend(imported)
+                    imported_events, imported_tasks = import_ics_components(raw_ics, target)
+                    store["events"].extend(imported_events)
+                    store.setdefault("tasks", []).extend(imported_tasks)
                     on_settings_changed()
                     refresh_dialog_controls()
-                    set_sync_status(f"{len(imported)} Termine importiert.")
+                    set_sync_status(
+                        f"{len(imported_events)} Termine und {len(imported_tasks)} Aufgaben importiert."
+                    )
                 except OSError as exc:
                     set_sync_status(f"Import fehlgeschlagen: {exc}", is_error=True)
         fc.destroy()

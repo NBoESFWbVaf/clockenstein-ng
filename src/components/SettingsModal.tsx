@@ -27,11 +27,12 @@ import {
   CalendarProviderType,
   CalendarSource,
   ModuleSettings,
+  TaskItem,
   ThemeMode,
 } from '../types/clockenstein';
 import {
   exportEventsToIcs,
-  parseIcsToEvents,
+  parseIcsComponents,
   triggerFileDownload,
 } from '../utils/icsUtils';
 
@@ -42,6 +43,7 @@ interface SettingsModalProps {
   systemPrefersDark: boolean;
   sources: CalendarSource[];
   events: CalendarEvent[];
+  tasks: TaskItem[];
   isSyncingAll: boolean;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onToggleSourceVisibility: (sourceId: string) => void;
@@ -50,6 +52,7 @@ interface SettingsModalProps {
   onToggleOfflineMode: (sourceId: string) => void;
   onSyncAll: () => void;
   onImportEvents: (events: CalendarEvent[]) => void;
+  onImportTasks: (tasks: TaskItem[]) => void;
   onGenerateTestEvents: (count?: number) => number;
   onResetDemoData: () => void;
   onClose: () => void;
@@ -67,6 +70,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   systemPrefersDark,
   sources,
   events,
+  tasks,
   isSyncingAll,
   onUpdateSettings,
   onToggleSourceVisibility,
@@ -75,6 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleOfflineMode,
   onSyncAll,
   onImportEvents,
+  onImportTasks,
   onGenerateTestEvents,
   onResetDemoData,
   onClose,
@@ -264,9 +269,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleExportIcs = () => {
-    const ics = exportEventsToIcs(events, 'clockenstein-ng', sources);
+    const ics = exportEventsToIcs(events, 'clockenstein-ng', sources, tasks);
     triggerFileDownload('clockenstein-ng.ics', ics);
-    showStatus(`${events.length} Termine als clockenstein-ng.ics exportiert.`);
+    showStatus(`${events.length} Termine und ${tasks.length} Aufgaben als clockenstein-ng.ics exportiert.`);
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -276,12 +281,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       const targetId = sources.find((s) => !s.readOnly)?.id || sources[0]?.id || 'cal_personal';
-      const imported = parseIcsToEvents(text, targetId);
-      if (imported.length > 0) {
-        onImportEvents(imported);
-        showStatus(`${imported.length} Termine aus ${file.name} importiert.`);
+      const { events: importedEvents, tasks: importedTasks } = parseIcsComponents(text, targetId);
+      if (importedEvents.length > 0 || importedTasks.length > 0) {
+        if (importedEvents.length > 0) onImportEvents(importedEvents);
+        if (importedTasks.length > 0) onImportTasks(importedTasks);
+        showStatus(
+          `${importedEvents.length} Termine und ${importedTasks.length} Aufgaben aus ${file.name} importiert.`
+        );
       } else {
-        showStatus(`Keine gültigen Termine in ${file.name} gefunden.`);
+        showStatus(`Keine gültigen Termine oder Aufgaben in ${file.name} gefunden.`);
       }
     };
     reader.readAsText(file);

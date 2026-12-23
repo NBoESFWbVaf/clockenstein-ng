@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .ics import export_single_event_ics, import_ics
+from .ics import export_single_event_ics, export_single_task_ics, import_ics_components
 
 DAV_NS = "DAV:"
 CALDAV_NS = "urn:ietf:params:xml:ns:caldav"
@@ -555,9 +555,11 @@ def discover_mint_clockenstein_calendars() -> list[dict[str, Any]]:
 
 
 def sync_mint_clockenstein_source(
-    source: dict[str, Any], existing_events: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], int]:
-    """Synchronisiert Termine aus dem lokalen Mint-27-Clockenstein-Cache (read-only)."""
+    source: dict[str, Any],
+    existing_events: list[dict[str, Any]],
+    existing_tasks: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+    """Synchronisiert Termine und Aufgaben aus dem lokalen Mint-27-Clockenstein-Cache (read-only)."""
     info = detect_mint_clockenstein_service()
     db_path = source.get("mint_db_path") or info.get("db_path")
     if not db_path or not Path(db_path).is_file():
@@ -566,7 +568,8 @@ def sync_mint_clockenstein_source(
     notify_mint_clockenstein_refresh()
 
     target_cal_id = str(source.get("mint_calendar_id") or "")
-    pulled: list[dict[str, Any]] = []
+    pulled_events: list[dict[str, Any]] = []
+    pulled_tasks: list[dict[str, Any]] = []
     conn: sqlite3.Connection | None = None
     try:
         conn = _open_sqlite_readonly(db_path)
@@ -604,8 +607,9 @@ def sync_mint_clockenstein_source(
 
             for row in rows:
                 if ics_col and row[ics_col]:
-                    parsed_items = import_ics(str(row[ics_col]), source["id"])
-                    pulled.extend(parsed_items)
+                    evs, tsks = import_ics_components(str(row[ics_col]), source["id"])
+                    pulled_events.extend(evs)
+                    pulled_tasks.extend(tsks)
                     continue
                 if title_col and start_col and row[start_col]:
                     start_val = str(row[start_col]).strip()[:16].replace(" ", "T")
@@ -614,7 +618,7 @@ def sync_mint_clockenstein_source(
                         if end_col and row[end_col]
                         else start_val
                     )
-                    pulled.append(
+                    pulled_events.append(
                         {
                             "id": f"mint_{uuid.uuid4().hex[:8]}",
                             "calendar_id": source["id"],
@@ -630,17 +634,66 @@ def sync_mint_clockenstein_source(
                         }
                     )
             break
+
+        # Optional separate task/todo tables in Mint 27 Clockenstein SQLite
+        task_tables = [t for t in tables if "task" in t.lower() or "todo" in t.lower()]
+        for table in task_tables:
+            safe_table = table.replace('"', '""')
+            cols = [str(r[1]) for r in cur.execute(f'PRAGMA table_info("{safe_table}")').fetchall()]
+            cal_col = _pick_column(cols, ("calendar_id", "calendar_uid", "source_id"))
+            ics_col = _pick_column(cols, ("ics", "ical", "raw_ics", "icalendar", "vcalendar", "data"))
+            title_col = _pick_column(cols, ("summary", "title", "name"))
+            uid_col = _pick_column(cols, ("uid", "id", "task_uid"))
+            desc_col = _pick_column(cols, ("description", "notes", "body"))
+            due_col = _pick_column(cols, ("due", "due_date", "dtend"))
+            done_col = _pick_column(cols, ("completed", "done", "is_completed", "status"))
+            if not ics_col and not title_col:
+                continue
+            if cal_col and target_cal_id:
+                rows = cur.execute(
+                    f'SELECT * FROM "{safe_table}" WHERE "{cal_col}" = ?',
+                    (target_cal_id,),
+                ).fetchall()
+            else:
+                rows = cur.execute(f'SELECT * FROM "{safe_table}"').fetchall()
+            for row in rows:
+                if ics_col and row[ics_col]:
+                    _evs, tsks = import_ics_components(str(row[ics_col]), source["id"])
+                    pulled_tasks.extend(tsks)
+                    continue
+                if title_col and row[title_col]:
+                    raw_done = row[done_col] if done_col else False
+                    is_done = (
+                        str(raw_done).upper() in ("1", "TRUE", "COMPLETED", "DONE")
+                        if isinstance(raw_done, str)
+                        else bool(raw_done)
+                    )
+                    pulled_tasks.append(
+                        {
+                            "id": f"task_{uuid.uuid4().hex[:8]}",
+                            "calendar_id": source["id"],
+                            "remote_uid": str(row[uid_col]) if uid_col and row[uid_col] else "",
+                            "title": str(row[title_col]),
+                            "notes": str(row[desc_col] or "") if desc_col else "",
+                            "priority": "medium",
+                            "duration_minutes": 30,
+                            "due_date": str(row[due_col] or "")[:10] if due_col else "",
+                            "completed": is_done,
+                        }
+                    )
+            break
     except sqlite3.Error as exc:
         raise SyncError(f"Mint-27-Datenbank konnte nicht gelesen werden: {exc}") from exc
     finally:
         if conn is not None:
             conn.close()
 
-    merged = _merge_synced_events(source["id"], existing_events, pulled)
+    merged_events = _merge_synced_events(source["id"], existing_events, pulled_events)
+    merged_tasks = _merge_synced_tasks(source["id"], existing_tasks or [], pulled_tasks)
     source["sync_status"] = "synced"
     source["last_synced_at"] = datetime.now(timezone.utc).isoformat()
     source.pop("error_message", None)
-    return merged, len(pulled)
+    return merged_events, merged_tasks, len(pulled_events), len(pulled_tasks)
 
 
 # ----------------------------------------------------------------------
@@ -824,13 +877,14 @@ def _propfind_calendars_at(
         if rtype is None or rtype.find(f"{{{CALDAV_NS}}}calendar") is None:
             continue
 
+        comps: set[str] = set()
         comp_set = prop.find(f"{{{CALDAV_NS}}}supported-calendar-component-set")
         if comp_set is not None:
             comps = {
                 str(c.attrib.get("name", "")).upper()
                 for c in comp_set.findall(f"{{{CALDAV_NS}}}comp")
             }
-            if comps and "VEVENT" not in comps:
+            if comps and not (comps & {"VEVENT", "VTODO"}):
                 continue
 
         cal_url = _resolve_href(url, href_el.text)
@@ -875,6 +929,7 @@ def _propfind_calendars_at(
                 "color": color,
                 "ctag": ctag,
                 "read_only": read_only,
+                "supported_components": sorted(comps) if comps else ["VEVENT", "VTODO"],
             }
         )
     return found
@@ -1004,8 +1059,12 @@ def _resolve_source_credentials(source: dict[str, Any]) -> tuple[str, str]:
 # ----------------------------------------------------------------------
 # ZWEI-WEGE CALDAV PUSH (PUT / DELETE) & PULL (REPORT / FALLBACK GET)
 # ----------------------------------------------------------------------
-def push_caldav_event(source: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
-    """Schreibt einen erstellten oder geaenderten Termin per CalDAV PUT auf Nextcloud."""
+def push_caldav_event(
+    source: dict[str, Any],
+    event: dict[str, Any],
+    all_events: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Schreibt einen erstellten oder geaenderten Termin (inkl. Serien-Geschwistern) per CalDAV PUT auf Nextcloud."""
     cal_url = str(source.get("remote_url") or "").strip()
     if not cal_url or source.get("provider") != "caldav":
         return event
@@ -1024,7 +1083,14 @@ def push_caldav_event(source: dict[str, Any], event: dict[str, Any]) -> dict[str
         safe_file = re.sub(r"[^A-Za-z0-9._@-]", "_", uid)
         remote_href = urllib.parse.urljoin(base_cal, f"{safe_file}.ics")
 
-    ics_payload = export_single_event_ics(event)
+    related_events = [
+        other
+        for other in (all_events or [])
+        if other.get("id") != event.get("id")
+        and other.get("calendar_id") == source.get("id")
+        and str(other.get("remote_uid") or "").strip() == uid
+    ]
+    ics_payload = export_single_event_ics(event, related_events=related_events)
     headers: dict[str, str] = {"Content-Type": "text/calendar; charset=utf-8"}
     etag = str(event.get("remote_etag") or "").strip()
     if etag and event.get("remote_href"):
@@ -1101,8 +1167,107 @@ def delete_caldav_event(source: dict[str, Any], event: dict[str, Any]) -> None:
         raise SyncError(f"Termin konnte auf dem CalDAV-Server nicht gelöscht werden (HTTP {status}).")
 
 
-def _pull_caldav_events(cal_url: str, username: str, password: str, source_id: str) -> list[dict[str, Any]]:
-    report_body = (
+def push_caldav_task(source: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """Schreibt eine erstellte oder geaenderte Aufgabe als VTODO per CalDAV PUT auf Nextcloud."""
+    cal_url = str(source.get("remote_url") or "").strip()
+    if not cal_url or source.get("provider") != "caldav":
+        return task
+    if source.get("read_only") or is_demo_placeholder_source(source):
+        return task
+    supp = source.get("supported_components")
+    if isinstance(supp, list) and supp and "VTODO" not in [str(c).upper() for c in supp]:
+        task.pop("sync_pending", None)
+        return task
+
+    username, password = _resolve_source_credentials(source)
+    uid = str(task.get("remote_uid") or f"{task['id']}@clockenstein-ng.local").strip()
+    task["remote_uid"] = uid
+
+    remote_href = str(task.get("remote_href") or "").strip()
+    if not remote_href:
+        base_cal = _http_url(cal_url)
+        if not base_cal.endswith("/"):
+            base_cal += "/"
+        safe_file = re.sub(r"[^A-Za-z0-9._@-]", "_", uid)
+        remote_href = urllib.parse.urljoin(base_cal, f"{safe_file}.ics")
+
+    ics_payload = export_single_task_ics(task)
+    headers: dict[str, str] = {"Content-Type": "text/calendar; charset=utf-8"}
+    etag = str(task.get("remote_etag") or "").strip()
+    if etag and task.get("remote_href"):
+        headers["If-Match"] = etag
+
+    status, resp_headers, _body = _dav_request(
+        "PUT",
+        remote_href,
+        username,
+        password,
+        body=ics_payload,
+        headers=headers,
+    )
+    if status == 412 and "If-Match" in headers:
+        headers.pop("If-Match", None)
+        status, resp_headers, _body = _dav_request(
+            "PUT",
+            remote_href,
+            username,
+            password,
+            body=ics_payload,
+            headers=headers,
+        )
+
+    if status not in (200, 201, 204):
+        raise SyncError(f"Aufgabe konnte nicht auf dem CalDAV-Server gespeichert werden (HTTP {status}).")
+
+    task["remote_href"] = remote_href
+    new_etag = resp_headers.get("etag", "").strip()
+    if new_etag:
+        task["remote_etag"] = new_etag
+    task.pop("sync_pending", None)
+    return task
+
+
+def delete_caldav_task(source: dict[str, Any], task: dict[str, Any]) -> None:
+    """Loescht eine Aufgabe (VTODO) per CalDAV DELETE auf Nextcloud."""
+    delete_caldav_event(source, task)
+
+
+def _extract_multistatus_calendar_items(
+    cal_url: str, payload: bytes, source_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    events: list[dict[str, Any]] = []
+    tasks: list[dict[str, Any]] = []
+    for resp_el in _parse_multistatus_responses(payload):
+        href_el = resp_el.find(f"{{{DAV_NS}}}href")
+        prop = _extract_ok_prop(resp_el)
+        if prop is None:
+            continue
+        cal_data_el = prop.find(f"{{{CALDAV_NS}}}calendar-data")
+        if cal_data_el is None or not cal_data_el.text:
+            continue
+        etag_el = prop.find(f"{{{DAV_NS}}}getetag")
+        etag = (etag_el.text or "").strip() if etag_el is not None else ""
+        full_href = _resolve_href(cal_url, href_el.text) if (href_el is not None and href_el.text) else ""
+
+        parsed_events, parsed_tasks = import_ics_components(cal_data_el.text, source_id)
+        for ev in parsed_events:
+            if full_href:
+                ev["remote_href"] = full_href
+            if etag:
+                ev["remote_etag"] = etag
+            events.append(ev)
+        for tsk in parsed_tasks:
+            if full_href:
+                tsk["remote_href"] = full_href
+            if etag:
+                tsk["remote_etag"] = etag
+            tasks.append(tsk)
+    return events, tasks
+
+
+def _build_caldav_report_xml(comp_name: str | None = None) -> str:
+    inner = f'<C:comp-filter name="{comp_name}"/>' if comp_name else ""
+    return (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">'
         "<D:prop>"
@@ -1110,45 +1275,58 @@ def _pull_caldav_events(cal_url: str, username: str, password: str, source_id: s
         "<C:calendar-data/>"
         "</D:prop>"
         "<C:filter>"
-        '<C:comp-filter name="VCALENDAR">'
-        '<C:comp-filter name="VEVENT"/>'
-        "</C:comp-filter>"
+        f'<C:comp-filter name="VCALENDAR">{inner}</C:comp-filter>'
         "</C:filter>"
         "</C:calendar-query>"
     )
+
+
+def _pull_caldav_items(
+    cal_url: str,
+    username: str,
+    password: str,
+    source_id: str,
+    supported_components: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Ruft sowohl VEVENT-Termine als auch VTODO-Aufgaben ueber CalDAV REPORT (mit Fallbacks) ab."""
     status, _headers, payload = _dav_request(
         "REPORT",
         cal_url,
         username,
         password,
-        body=report_body,
+        body=_build_caldav_report_xml(None),
         headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
     )
 
-    events: list[dict[str, Any]] = []
     if status in (200, 207):
-        for resp_el in _parse_multistatus_responses(payload):
-            href_el = resp_el.find(f"{{{DAV_NS}}}href")
-            prop = _extract_ok_prop(resp_el)
-            if prop is None:
-                continue
-            cal_data_el = prop.find(f"{{{CALDAV_NS}}}calendar-data")
-            if cal_data_el is None or not cal_data_el.text:
-                continue
-            etag_el = prop.find(f"{{{DAV_NS}}}getetag")
-            etag = (etag_el.text or "").strip() if etag_el is not None else ""
-            full_href = _resolve_href(cal_url, href_el.text) if (href_el is not None and href_el.text) else ""
+        return _extract_multistatus_calendar_items(cal_url, payload, source_id)
 
-            parsed = import_ics(cal_data_el.text, source_id)
-            for ev in parsed:
-                if full_href:
-                    ev["remote_href"] = full_href
-                if etag:
-                    ev["remote_etag"] = etag
-                events.append(ev)
-        return events
+    # Fallback 1: Strenge Server, die ein konkretes comp-filter (VEVENT / VTODO) verlangen
+    if status in (400, 403, 415, 500):
+        want_comps = [str(c).upper() for c in (supported_components or ["VEVENT", "VTODO"]) if str(c).upper() in ("VEVENT", "VTODO")]
+        if not want_comps:
+            want_comps = ["VEVENT", "VTODO"]
+        all_events: list[dict[str, Any]] = []
+        all_tasks: list[dict[str, Any]] = []
+        any_ok = False
+        for comp_name in want_comps:
+            c_status, _ch, c_payload = _dav_request(
+                "REPORT",
+                cal_url,
+                username,
+                password,
+                body=_build_caldav_report_xml(comp_name),
+                headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            )
+            if c_status in (200, 207):
+                any_ok = True
+                evs, tsks = _extract_multistatus_calendar_items(cal_url, c_payload, source_id)
+                all_events.extend(evs)
+                all_tasks.extend(tsks)
+        if any_ok:
+            return all_events, all_tasks
 
-    # Fallback fuer Server ohne REPORT calendar-query: PROPFIND + GET fuer .ics-Ressourcen
+    # Fallback 2: Server ohne REPORT calendar-query -> PROPFIND + GET fuer .ics-Ressourcen
     if status in (400, 405, 501):
         prop_body = (
             '<?xml version="1.0" encoding="utf-8"?>'
@@ -1164,6 +1342,8 @@ def _pull_caldav_events(cal_url: str, username: str, password: str, source_id: s
         )
         if p_status not in (200, 207):
             raise SyncError(f"CalDAV-Abruf fehlgeschlagen (HTTP {p_status}).")
+        events: list[dict[str, Any]] = []
+        tasks: list[dict[str, Any]] = []
         for resp_el in _parse_multistatus_responses(p_payload):
             href_el = resp_el.find(f"{{{DAV_NS}}}href")
             if href_el is None or not href_el.text or not href_el.text.strip().lower().endswith(".ics"):
@@ -1172,12 +1352,18 @@ def _pull_caldav_events(cal_url: str, username: str, password: str, source_id: s
             g_status, g_hdrs, g_body = _dav_request("GET", full_href, username, password)
             if g_status == 200:
                 etag = g_hdrs.get("etag", "").strip()
-                for ev in import_ics(g_body.decode("utf-8", errors="replace"), source_id):
+                evs, tsks = import_ics_components(g_body.decode("utf-8", errors="replace"), source_id)
+                for ev in evs:
                     ev["remote_href"] = full_href
                     if etag:
                         ev["remote_etag"] = etag
                     events.append(ev)
-        return events
+                for tsk in tsks:
+                    tsk["remote_href"] = full_href
+                    if etag:
+                        tsk["remote_etag"] = etag
+                    tasks.append(tsk)
+        return events, tasks
 
     raise SyncError(f"CalDAV-Synchronisation fehlgeschlagen (HTTP {status}).")
 
@@ -1210,8 +1396,6 @@ def _merge_synced_events(
             match = by_href_rec[(str(item["remote_href"]), rec_key)]
         if match is not None:
             item["id"] = match["id"]
-            if "reminder_minutes" in match:
-                item["reminder_minutes"] = match["reminder_minutes"]
             if match.get("linked_task_id"):
                 item["linked_task_id"] = match["linked_task_id"]
         merged_for_cal.append(item)
@@ -1219,17 +1403,61 @@ def _merge_synced_events(
     return other_events + merged_for_cal
 
 
+def _merge_synced_tasks(
+    source_id: str,
+    existing_tasks: list[dict[str, Any]],
+    pulled_tasks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Fuehrt abgerufene Remote-Aufgaben (VTODO) stabil mit lokalen IDs zusammen."""
+    other_tasks = [t for t in existing_tasks if t.get("calendar_id") != source_id]
+    prev_for_cal = [t for t in existing_tasks if t.get("calendar_id") == source_id]
+
+    by_uid: dict[str, dict[str, Any]] = {}
+    by_href: dict[str, dict[str, Any]] = {}
+    for old in prev_for_cal:
+        if old.get("remote_uid"):
+            by_uid[str(old["remote_uid"])] = old
+        if old.get("remote_href"):
+            by_href[str(old["remote_href"])] = old
+
+    merged_for_cal: list[dict[str, Any]] = []
+    seen_uids: set[str] = set()
+    for item in pulled_tasks:
+        uid = str(item.get("remote_uid") or "")
+        if uid:
+            if uid in seen_uids:
+                continue
+            seen_uids.add(uid)
+        match = None
+        if uid and uid in by_uid:
+            match = by_uid[uid]
+        elif item.get("remote_href") and str(item["remote_href"]) in by_href:
+            match = by_href[str(item["remote_href"])]
+        if match is not None:
+            item["id"] = match["id"]
+            if match.get("scheduled_event_id"):
+                item["scheduled_event_id"] = match["scheduled_event_id"]
+            if not item.get("has_explicit_duration") and match.get("duration_minutes"):
+                item["duration_minutes"] = match["duration_minutes"]
+        merged_for_cal.append(item)
+
+    return other_tasks + merged_for_cal
+
+
 def sync_caldav_source(
-    source: dict[str, Any], existing_events: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], int]:
-    """Fuehrt einen vollstaendigen Zwei-Wege-Sync fuer eine CalDAV/Nextcloud-Quelle durch."""
+    source: dict[str, Any],
+    existing_events: list[dict[str, Any]],
+    existing_tasks: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+    """Fuehrt einen vollstaendigen Zwei-Wege-Sync (VEVENT + VTODO) fuer eine CalDAV/Nextcloud-Quelle durch."""
     cal_url = str(source.get("remote_url") or "").strip()
     if not cal_url:
         raise SyncError("Keine CalDAV-Kalender-URL hinterlegt.")
 
     username, password = _resolve_source_credentials(source)
+    tasks_in = existing_tasks if existing_tasks is not None else []
 
-    # 1. Ausstehende lokale Loeschungen zuerst auf Server uebertragen
+    # 1. Ausstehende lokale Loeschungen (Termine & Aufgaben) zuerst auf Server uebertragen
     pending_deletes = list(source.get("pending_deletes") or [])
     remaining_deletes: list[dict[str, str]] = []
     for del_item in pending_deletes:
@@ -1239,40 +1467,60 @@ def sync_caldav_source(
             if exc.is_network_error:
                 remaining_deletes.append(del_item)
                 raise
-            # Bei nicht-Netzwerkfehlern (z. B. bereits entfernt) verwerfen
     source["pending_deletes"] = remaining_deletes
 
-    # 2. Ausstehende lokale Aenderungen/Neuanlagen zuerst hochladen
+    # 2. Ausstehende lokale Aenderungen/Neuanlagen (Termine & Aufgaben) zuerst hochladen
+    pushed_event_uids: set[str] = set()
     for ev in existing_events:
         if ev.get("calendar_id") == source["id"] and ev.get("sync_pending") == "upsert":
-            push_caldav_event(source, ev)
+            ev_uid = str(ev.get("remote_uid") or "").strip()
+            if ev_uid and ev_uid in pushed_event_uids:
+                ev.pop("sync_pending", None)
+                continue
+            push_caldav_event(source, ev, all_events=existing_events)
+            if ev.get("remote_uid"):
+                pushed_event_uids.add(str(ev["remote_uid"]).strip())
 
-    # 3. Aktuellen Stand vom Server abrufen und sauber zusammenfuehren
-    pulled = _pull_caldav_events(cal_url, username, password, source["id"])
-    merged = _merge_synced_events(source["id"], existing_events, pulled)
+    for task in tasks_in:
+        if task.get("calendar_id") == source["id"] and task.get("sync_pending") == "upsert":
+            push_caldav_task(source, task)
+
+    # 3. Aktuellen Stand (VEVENT + VTODO) vom Server abrufen und zusammenfuehren
+    pulled_events, pulled_tasks = _pull_caldav_items(
+        cal_url,
+        username,
+        password,
+        source["id"],
+        supported_components=source.get("supported_components"),
+    )
+    merged_events = _merge_synced_events(source["id"], existing_events, pulled_events)
+    merged_tasks = _merge_synced_tasks(source["id"], tasks_in, pulled_tasks)
 
     source["sync_status"] = "synced"
     source["last_synced_at"] = datetime.now(timezone.utc).isoformat()
     source.pop("error_message", None)
-    return merged, len(pulled)
+    return merged_events, merged_tasks, len(pulled_events), len(pulled_tasks)
 
 
 def sync_webcal_source(
-    source: dict[str, Any], existing_events: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], int]:
-    """Synchronisiert ein Nur-Lesen WebCal/.ics-Abonnement ueber HTTPS/HTTP."""
+    source: dict[str, Any],
+    existing_events: list[dict[str, Any]],
+    existing_tasks: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+    """Synchronisiert ein Nur-Lesen WebCal/.ics-Abonnement ueber HTTPS/HTTP (inkl. VTODO)."""
     feed_url = str(source.get("remote_url") or "").strip()
     if not feed_url:
         raise SyncError("Keine WebCal-URL hinterlegt.")
     status, _headers, payload = _dav_request("GET", feed_url)
     if status != 200:
         raise SyncError(f"WebCal-Feed konnte nicht geladen werden (HTTP {status}).")
-    pulled = import_ics(payload.decode("utf-8", errors="replace"), source["id"])
-    merged = _merge_synced_events(source["id"], existing_events, pulled)
+    pulled_events, pulled_tasks = import_ics_components(payload.decode("utf-8", errors="replace"), source["id"])
+    merged_events = _merge_synced_events(source["id"], existing_events, pulled_events)
+    merged_tasks = _merge_synced_tasks(source["id"], existing_tasks or [], pulled_tasks)
     source["sync_status"] = "synced"
     source["last_synced_at"] = datetime.now(timezone.utc).isoformat()
     source.pop("error_message", None)
-    return merged, len(pulled)
+    return merged_events, merged_tasks, len(pulled_events), len(pulled_tasks)
 
 
 def is_demo_placeholder_source(source: dict[str, Any]) -> bool:
@@ -1291,20 +1539,23 @@ def is_demo_placeholder_source(source: dict[str, Any]) -> bool:
 
 
 def sync_source(
-    source: dict[str, Any], existing_events: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], int]:
+    source: dict[str, Any],
+    existing_events: list[dict[str, Any]],
+    existing_tasks: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
     """Waehlt das passende Sync-Backend (CalDAV/GOA, Mint 27 Clockenstein oder WebCal)."""
+    tasks_in = existing_tasks if existing_tasks is not None else []
     provider = str(source.get("provider") or "local").lower()
     if provider == "local":
-        return existing_events, 0
+        return existing_events, tasks_in, 0, 0
 
     backend = str(source.get("sync_backend") or "").lower()
     if backend == "mint_clockenstein" and not source.get("remote_url"):
-        return sync_mint_clockenstein_source(source, existing_events)
+        return sync_mint_clockenstein_source(source, existing_events, tasks_in)
     if is_demo_placeholder_source(source):
-        return existing_events, 0
+        return existing_events, tasks_in, 0, 0
     if provider == "webcal":
-        return sync_webcal_source(source, existing_events)
+        return sync_webcal_source(source, existing_events, tasks_in)
     if provider == "caldav":
-        return sync_caldav_source(source, existing_events)
-    return existing_events, 0
+        return sync_caldav_source(source, existing_events, tasks_in)
+    return existing_events, tasks_in, 0, 0
