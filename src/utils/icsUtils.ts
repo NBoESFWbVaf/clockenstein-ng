@@ -3,6 +3,8 @@ import { pad2, parseLocalDateTime, toLocalDateTimeInput } from './dateUtils';
 
 function escapeIcsText(text: string): string {
   return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')

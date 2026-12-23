@@ -16,6 +16,7 @@ py_inst.install_sources(
     'clockenstein_ng/dialogs.py',
     'clockenstein_ng/ics.py',
     'clockenstein_ng/storage.py',
+    'clockenstein_ng/sync.py',
     'clockenstein_ng/theme.py',
     'clockenstein_ng/workspaces.py',
   ],

@@ -81,9 +81,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('modules');
   const [newName, setNewName] = useState('');
-  const [newProvider, setNewProvider] = useState<CalendarProviderType>('local');
+  const [newProvider, setNewProvider] = useState<CalendarProviderType>('caldav');
   const [newColor, setNewColor] = useState(CALENDAR_COLOR_PALETTE[0].hex);
   const [newUrl, setNewUrl] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [isDiscovering, setIsDiscovering] = useState(false);
+  const [discoveredCalendars, setDiscoveredCalendars] = useState<
+    { name: string; url: string; color: string; readOnly: boolean }[]
+  >([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [closing, setClosing] = useState(false);
@@ -135,11 +141,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
+  const validateRemoteUrl = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const normalized = trimmed.toLowerCase().startsWith('webcal://')
+        ? `https://${trimmed.slice('webcal://'.length)}`
+        : trimmed;
+      const parsed = new URL(normalized);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return null;
+      }
+      return trimmed;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleDiscoverCaldav = async () => {
+    const validUrl = validateRemoteUrl(newUrl);
+    if (!validUrl) {
+      showStatus('Ungültige Server-URL: Bitte https:// oder http:// angeben.');
+      return;
+    }
+    setIsDiscovering(true);
+    setDiscoveredCalendars([]);
+    try {
+      const target = validUrl.replace(/\/+$/, '') + '/';
+      const headers: Record<string, string> = {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+      };
+      if (newUsername.trim() || newPassword) {
+        const bytes = new TextEncoder().encode(`${newUsername.trim()}:${newPassword}`);
+        let bin = '';
+        bytes.forEach((b) => {
+          bin += String.fromCharCode(b);
+        });
+        headers.Authorization = `Basic ${btoa(bin)}`;
+      }
+      const resp = await fetch(target, {
+        method: 'PROPFIND',
+        headers,
+        body:
+          '<?xml version="1.0" encoding="utf-8"?>' +
+          '<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/">' +
+          '<D:prop><D:resourcetype/><D:displayname/><A:calendar-color/></D:prop></D:propfind>',
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        showStatus('Anmeldung fehlgeschlagen (HTTP 401/403). Bitte Benutzername & App-Passwort prüfen.');
+        return;
+      }
+      if (!resp.ok && resp.status !== 207) {
+        showStatus(`CalDAV-Server antwortete mit HTTP ${resp.status}.`);
+        return;
+      }
+      const xmlText = await resp.text();
+      const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+      const responses = Array.from(doc.getElementsByTagNameNS('DAV:', 'response'));
+      const found: { name: string; url: string; color: string; readOnly: boolean }[] = [];
+      for (const r of responses) {
+        const hasCal = r.getElementsByTagNameNS('urn:ietf:params:xml:ns:caldav', 'calendar').length > 0;
+        if (!hasCal) continue;
+        const href = r.getElementsByTagNameNS('DAV:', 'href')[0]?.textContent?.trim();
+        if (!href) continue;
+        const absUrl = new URL(href, target).toString();
+        const name =
+          r.getElementsByTagNameNS('DAV:', 'displayname')[0]?.textContent?.trim() ||
+          decodeURIComponent(absUrl.replace(/\/+$/, '').split('/').pop() || 'Nextcloud');
+        const rawColor = r.getElementsByTagNameNS('http://apple.com/ns/ical/', 'calendar-color')[0]?.textContent?.trim();
+        const color = rawColor && /^#[0-9A-Fa-f]{6}/.test(rawColor) ? rawColor.slice(0, 7) : newColor;
+        found.push({ name, url: absUrl, color, readOnly: false });
+      }
+      if (found.length === 0) {
+        showStatus('Keine CalDAV-Kalender unter dieser Adresse gefunden.');
+      } else {
+        setDiscoveredCalendars(found);
+        showStatus(`${found.length} Kalender auf dem Server gefunden.`);
+      }
+    } catch {
+      showStatus(
+        'Direkter Browser-Abruf durch Nextcloud-CORS blockiert. In der nativen Linux-GTK3-App (Mint 22.3 / 27) funktioniert der volle CalDAV- & GOA-Sync direkt ohne CORS.'
+      );
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
   const handleAddSource = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
     const isWebcal = newProvider === 'webcal';
     const isLocal = newProvider === 'local';
+    let validUrl: string | undefined;
+    if (newProvider === 'caldav' || newProvider === 'webcal') {
+      const checked = validateRemoteUrl(newUrl);
+      if (!checked) {
+        showStatus('Ungültige URL: Nur https://, http:// oder webcal:// zulässig.');
+        return;
+      }
+      validUrl = checked;
+    }
     onAddSource({
       id: `cal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newName.trim(),
@@ -149,10 +251,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       readOnly: isWebcal,
       syncStatus: isLocal ? 'local' : 'synced',
       lastSyncedAt: isLocal ? undefined : new Date().toISOString(),
-      remoteUrl: newUrl.trim() || undefined,
+      remoteUrl: validUrl,
+      username: newProvider === 'caldav' && newUsername.trim() ? newUsername.trim() : undefined,
+      syncBackend: newProvider === 'caldav' ? 'direct' : undefined,
     });
     setNewName('');
     setNewUrl('');
+    setNewUsername('');
+    setNewPassword('');
+    setDiscoveredCalendars([]);
     showStatus(`Kalender „${newName.trim()}“ wurde angelegt.`);
   };
 
@@ -790,20 +897,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </section>
 
-                {/* Neuen Kalender anlegen */}
+                {/* System-Schnittstellen (Mint 27 Clockenstein & GOA) */}
+                <section className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0D131B] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      System-Schnittstellen (Mint 27 Clockenstein &amp; GNOME Online Accounts)
+                    </h4>
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Nativ unter Linux GTK3
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    In der nativen Desktop-App erkennt <span className="font-medium">clockenstein-ng</span>{' '}
+                    automatisch konfigurierte Nextcloud-Konten aus <em>GNOME Online Accounts</em> (Linux Mint 22.x / älter)
+                    sowie die native <em>Clockenstein</em>-Schnittstelle unter Linux Mint 27 und synchronisiert bidirektional per CalDAV mit Linux-Schlüsselbund.
+                  </p>
+                </section>
+
+                {/* Neuen Kalender anlegen (Nextcloud / CalDAV / WebCal / Lokal) */}
                 <form
                   onSubmit={handleAddSource}
                   className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] space-y-3"
                 >
                   <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Neue Kalenderquelle hinzufügen
+                    Neue Kalenderquelle hinzufügen (Nextcloud / CalDAV / WebCal / Lokal)
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <input
                       type="text"
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Kalendername (z. B. Verein, Nextcloud)"
+                      placeholder="Kalendername (z. B. Nextcloud Privat)"
                       className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
                     />
                     <select
@@ -812,12 +936,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => setNewProvider(e.target.value as CalendarProviderType)}
                       className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
                     >
-                      <option value="local">Lokal (Offline)</option>
                       <option value="caldav">CalDAV / Nextcloud</option>
-                      <option value="google">Google Kalender</option>
+                      <option value="local">Lokal (Offline)</option>
                       <option value="webcal">WebCal-Abo (Nur-Lesen)</option>
+                      <option value="google">Google Kalender</option>
                     </select>
                   </div>
+
+                  {(newProvider === 'caldav' || newProvider === 'webcal') && (
+                    <input
+                      type="url"
+                      value={newUrl}
+                      onChange={(e) => setNewUrl(e.target.value)}
+                      placeholder={
+                        newProvider === 'webcal'
+                          ? 'WebCal- / .ics-Feed-URL (z. B. https://…/kalender.ics)'
+                          : 'Nextcloud-Server-URL (z. B. https://cloud.beispiel.de) oder direkte CalDAV-URL'
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  )}
+
+                  {newProvider === 'caldav' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                        <input
+                          type="text"
+                          value={newUsername}
+                          onChange={(e) => setNewUsername(e.target.value)}
+                          placeholder="Nextcloud-Benutzername"
+                          autoComplete="username"
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
+                        />
+                        <input
+                          type="password"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Nextcloud-App-Passwort"
+                          autoComplete="current-password"
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleDiscoverCaldav}
+                          disabled={isDiscovering || !newUrl.trim()}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                        >
+                          {isDiscovering ? 'Suche…' : 'Kalender laden'}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Passwörter werden in der Web-Vorschau niemals gespeichert und unter Linux sicher im System-Schlüsselbund (libsecret) abgelegt.
+                      </p>
+
+                      {discoveredCalendars.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          {discoveredCalendars.map((cal) => (
+                            <div
+                              key={cal.url}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: cal.color }}
+                                />
+                                <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                                  {cal.name}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onAddSource({
+                                    id: `cal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                    name: cal.name,
+                                    provider: 'caldav',
+                                    color: cal.color,
+                                    visible: true,
+                                    readOnly: cal.readOnly,
+                                    syncStatus: 'synced',
+                                    lastSyncedAt: new Date().toISOString(),
+                                    remoteUrl: cal.url,
+                                    username: newUsername.trim() || undefined,
+                                    syncBackend: 'direct',
+                                  });
+                                  showStatus(`Nextcloud-Kalender „${cal.name}“ eingebunden.`);
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                              >
+                                + Einbinden
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex items-center gap-1.5">
                       {CALENDAR_COLOR_PALETTE.map((c) => (
@@ -841,7 +1057,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Kalender anlegen</span>
+                      <span>Einzeln anlegen</span>
                     </button>
                   </div>
                 </form>

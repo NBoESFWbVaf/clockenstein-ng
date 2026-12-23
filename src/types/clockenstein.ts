@@ -30,6 +30,8 @@ export interface CalendarSource {
   syncStatus: SyncStatus;
   lastSyncedAt?: string; // ISO string
   remoteUrl?: string;
+  username?: string;
+  syncBackend?: 'direct' | 'goa' | 'mint_clockenstein';
   accountEmail?: string;
   errorMessage?: string;
 }

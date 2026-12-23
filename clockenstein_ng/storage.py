@@ -71,7 +71,11 @@ WORLD_CLOCK_DIRECTORY = [
 def get_data_path() -> Path:
     xdg_data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     data_dir = Path(xdg_data) / "clockenstein-ng"
-    data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(data_dir, 0o700)
+    except OSError:
+        pass
     return data_dir / "store.json"
 
 
@@ -608,10 +612,20 @@ def load_store() -> dict[str, Any]:
 
 def save_store(data: dict[str, Any]) -> None:
     path = get_data_path()
-    tmp_path = path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, path)
+    tmp_path = path.with_name(f".store.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def parse_dt(value: str) -> datetime:

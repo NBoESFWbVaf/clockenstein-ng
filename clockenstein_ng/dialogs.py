@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -20,6 +21,19 @@ from .storage import (
     generate_random_test_events,
     parse_dt,
     parse_german_quick_add,
+)
+from .sync import (
+    SyncError,
+    delete_source_password,
+    detect_mint_clockenstein_service,
+    discover_caldav_calendars,
+    discover_goa_accounts,
+    discover_mint_clockenstein_calendars,
+    get_goa_password,
+    get_secret_backend_label,
+    normalize_hex_color,
+    store_source_password,
+    validate_remote_url,
 )
 
 GERMAN_MONTHS_SHORT = [
@@ -583,7 +597,7 @@ def open_settings_dialog(
     get_store: Callable[[], dict[str, Any]],
     on_settings_changed: Callable[[], None],
     on_theme_changed: Callable[[], None],
-    on_sync_calendars: Callable[[], None],
+    on_sync_calendars: Callable[..., None],
     on_reset_demo: Callable[[], None],
 ) -> None:
     """Einstellungsfenster mit Reitern fuer Module, Theme & Darstellung sowie Kalenderauswahl."""
@@ -592,7 +606,7 @@ def open_settings_dialog(
         transient_for=parent,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(680, 540)
+    dialog.set_default_size(740, 600)
     dialog.add_button("Schließen", Gtk.ResponseType.CLOSE)
 
     content = dialog.get_content_area()
@@ -894,14 +908,19 @@ def open_settings_dialog(
     notebook.append_page(theme_scrolled, Gtk.Label(label="Theme & Darstellung"))
 
     # ------------------------------------------------------------------
-    # REITER 3: KALENDERAUSWAHL, QUELLEN & ICS
+    # REITER 3: KALENDERAUSWAHL, NEXTCLOUD / CALDAV, GOA & MINT-27-BRIDGE
     # ------------------------------------------------------------------
+    dialog_alive = {"ok": True}
+    cal_scroll_wrap = Gtk.ScrolledWindow()
+    cal_scroll_wrap.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
     cal_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     cal_page.set_border_width(14)
+    cal_scroll_wrap.add(cal_page)
 
     cal_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     cal_hdr = Gtk.Label()
-    cal_hdr.set_markup("<b>Aktive Kalender auswählen &amp; verwalten</b>")
+    cal_hdr.set_markup("<b>Aktive Kalender auswählen &amp; synchronisieren</b>")
     cal_hdr.set_xalign(0.0)
     cal_top.pack_start(cal_hdr, True, True, 0)
 
@@ -909,44 +928,123 @@ def open_settings_dialog(
     cal_top.pack_end(sync_btn, False, False, 0)
     cal_page.pack_start(cal_top, False, False, 0)
 
+    sync_status_lbl = Gtk.Label()
+    sync_status_lbl.set_xalign(0.0)
+    sync_status_lbl.set_line_wrap(True)
+    sync_status_lbl.set_no_show_all(True)
+    cal_page.pack_start(sync_status_lbl, False, False, 0)
+
+    def set_sync_status(message: str, is_error: bool = False) -> None:
+        if not dialog_alive["ok"]:
+            return
+        if not message:
+            sync_status_lbl.hide()
+            return
+        color = "#DC2626" if is_error else "#1E8E5A"
+        sync_status_lbl.set_markup(
+            f"<small><span foreground='{color}'><b>{GLib.markup_escape_text(message)}</b></span></small>"
+        )
+        sync_status_lbl.show()
+
     src_scrolled = Gtk.ScrolledWindow()
     src_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    src_scrolled.set_min_content_height(180)
+    src_scrolled.set_min_content_height(145)
     sources_list = Gtk.ListBox()
     sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
     src_scrolled.add(sources_list)
-    cal_page.pack_start(src_scrolled, True, True, 0)
+    cal_page.pack_start(src_scrolled, False, False, 0)
 
-    # Neue Kalenderquelle anlegen
+    # ------------------------------------------------------------------
+    # SYSTEM-SCHNITTSTELLEN: LINUX MINT 27 CLOCKENSTEIN & GNOME ONLINE ACCOUNTS
+    # ------------------------------------------------------------------
+    sys_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    sys_panel.get_style_context().add_class("cn-panel")
+    sys_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    sys_hdr = Gtk.Label()
+    sys_hdr.set_markup(
+        "<small><b>System-Schnittstellen (Mint 27 Clockenstein &amp; GNOME Online Accounts)</b></small>"
+    )
+    sys_hdr.set_xalign(0.0)
+    sys_top.pack_start(sys_hdr, True, True, 0)
+
+    scan_sys_btn = Gtk.Button.new_with_label("Systemkonten erkennen")
+    sys_top.pack_end(scan_sys_btn, False, False, 0)
+    sys_panel.pack_start(sys_top, False, False, 0)
+
+    sys_info_lbl = Gtk.Label()
+    sys_info_lbl.set_xalign(0.0)
+    sys_info_lbl.set_line_wrap(True)
+    sys_info_lbl.set_markup(
+        "<small>Erkennt automatisch Nextcloud-Konten aus <i>Online-Konten</i> (Linux Mint 22.x / älter) "
+        "sowie die native <i>Clockenstein</i>-Schnittstelle unter Linux Mint 27.</small>"
+    )
+    sys_panel.pack_start(sys_info_lbl, False, False, 0)
+
+    sys_results_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    sys_panel.pack_start(sys_results_box, False, False, 0)
+    cal_page.pack_start(sys_panel, False, False, 0)
+
+    # ------------------------------------------------------------------
+    # DIREKTE KALENDERQUELLE (NEXTCLOUD / CALDAV / WEBCAL / LOKAL)
+    # ------------------------------------------------------------------
     add_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     add_panel.get_style_context().add_class("cn-panel")
     ah = Gtk.Label()
-    ah.set_markup("<small><b>Neue Kalenderquelle hinzufügen</b></small>")
+    ah.set_markup("<small><b>Neue Kalenderquelle hinzufügen (Nextcloud / CalDAV / WebCal / Lokal)</b></small>")
     ah.set_xalign(0.0)
     add_panel.pack_start(ah, False, False, 0)
 
     add_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    src_name_entry = Gtk.Entry(placeholder_text="Kalendername (z. B. Verein, Nextcloud)")
+    src_name_entry = Gtk.Entry(placeholder_text="Kalendername (z. B. Nextcloud Privat)")
     src_provider = Gtk.ComboBoxText()
-    src_provider.append("local", "Lokal (Offline)")
     src_provider.append("caldav", "CalDAV / Nextcloud")
-    src_provider.append("google", "Google Kalender")
+    src_provider.append("local", "Lokal (Offline)")
     src_provider.append("webcal", "WebCal-Abo (Nur-Lesen)")
-    src_provider.set_active_id("local")
+    src_provider.append("google", "Google Kalender")
+    src_provider.set_active_id("caldav")
     add_row1.pack_start(src_name_entry, True, True, 0)
     add_row1.pack_start(src_provider, False, False, 0)
     add_panel.pack_start(add_row1, False, False, 0)
+
+    url_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    src_url_entry = Gtk.Entry(
+        placeholder_text="Nextcloud-Server-URL (z. B. https://cloud.beispiel.de) oder direkte CalDAV-URL"
+    )
+    url_row.pack_start(src_url_entry, True, True, 0)
+    add_panel.pack_start(url_row, False, False, 0)
+
+    cred_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    src_user_entry = Gtk.Entry(placeholder_text="Nextcloud-Benutzername")
+    src_pass_entry = Gtk.Entry(placeholder_text="Nextcloud-App-Passwort")
+    src_pass_entry.set_visibility(False)
+    src_pass_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    discover_btn = Gtk.Button.new_with_label("Kalender laden")
+    discover_btn.set_tooltip_text("Verfügbare Kalender automatisch vom Nextcloud-/CalDAV-Server abrufen")
+    cred_row.pack_start(src_user_entry, True, True, 0)
+    cred_row.pack_start(src_pass_entry, True, True, 0)
+    cred_row.pack_end(discover_btn, False, False, 0)
+    add_panel.pack_start(cred_row, False, False, 0)
+
+    keyring_hint_lbl = Gtk.Label()
+    keyring_hint_lbl.set_xalign(0.0)
+    keyring_hint_lbl.set_line_wrap(True)
+    keyring_hint_lbl.set_markup(
+        f"<small>Passwortschutz: {GLib.markup_escape_text(get_secret_backend_label())} "
+        "(niemals im Klartext in store.json).</small>"
+    )
+    add_panel.pack_start(keyring_hint_lbl, False, False, 0)
+
+    discovered_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    add_panel.pack_start(discovered_box, False, False, 0)
 
     add_row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     src_color = Gtk.ComboBoxText()
     for cname, chex in CALENDAR_PALETTE:
         src_color.append(chex, f"{cname} ({chex})")
     src_color.set_active(0)
-    src_url_entry = Gtk.Entry(placeholder_text="Optionale Server- / Feed-URL")
-    add_src_btn = Gtk.Button.new_with_label("+ Anlegen")
+    add_src_btn = Gtk.Button.new_with_label("+ Einzeln anlegen")
     add_src_btn.get_style_context().add_class("cn-primary-btn")
     add_row2.pack_start(src_color, False, False, 0)
-    add_row2.pack_start(src_url_entry, True, True, 0)
     add_row2.pack_end(add_src_btn, False, False, 0)
     add_panel.pack_start(add_row2, False, False, 0)
     cal_page.pack_start(add_panel, False, False, 0)
@@ -963,7 +1061,338 @@ def open_settings_dialog(
     bottom_actions.pack_end(gen_test_btn, False, False, 0)
     cal_page.pack_start(bottom_actions, False, False, 0)
 
+    def _update_add_form_fields(*_args: Any) -> None:
+        prov = src_provider.get_active_id() or "caldav"
+        is_caldav = prov == "caldav"
+        is_webcal = prov == "webcal"
+        url_row.set_visible(is_caldav or is_webcal)
+        cred_row.set_visible(is_caldav)
+        keyring_hint_lbl.set_visible(is_caldav)
+        if is_webcal:
+            src_url_entry.set_placeholder_text("WebCal- / .ics-Feed-URL (z. B. https://…/kalender.ics)")
+        else:
+            src_url_entry.set_placeholder_text(
+                "Nextcloud-Server-URL (z. B. https://cloud.beispiel.de) oder direkte CalDAV-URL"
+            )
+
+    def _clear_box(box: Gtk.Box) -> None:
+        for child in box.get_children():
+            box.remove(child)
+
+    def _source_already_exists(remote_url: str, mint_cal_id: str = "") -> bool:
+        norm_url = remote_url.strip().rstrip("/")
+        for s in get_store().get("sources", []):
+            if norm_url and str(s.get("remote_url") or "").strip().rstrip("/") == norm_url:
+                return True
+            if mint_cal_id and str(s.get("mint_calendar_id") or "") == mint_cal_id:
+                return True
+        return False
+
+    def _trigger_sync_and_refresh(source_ids: set[str] | None = None) -> None:
+        sync_btn.set_sensitive(False)
+        set_sync_status("Synchronisiere Kalender…")
+
+        def _done(summary: str) -> None:
+            if not dialog_alive["ok"]:
+                return
+            sync_btn.set_sensitive(True)
+            is_err = "fehlgeschlagen" in summary.lower()
+            set_sync_status(summary, is_error=is_err)
+            refresh_dialog_controls()
+
+        on_sync_calendars(on_done=_done, silent=False, source_ids=source_ids)
+
+    def _add_discovered_caldav_source(
+        cal_item: dict[str, Any],
+        *,
+        username: str,
+        password: str,
+        sync_backend: str,
+        goa_object_path: str = "",
+    ) -> None:
+        cal_url = str(cal_item.get("url") or "").strip()
+        if not cal_url:
+            return
+        if _source_already_exists(cal_url):
+            set_sync_status(f"Kalender „{cal_item.get('name', cal_url)}“ ist bereits eingebunden.")
+            return
+
+        new_id = f"cal_{uuid.uuid4().hex[:8]}"
+        new_src: dict[str, Any] = {
+            "id": new_id,
+            "name": str(cal_item.get("name") or "Nextcloud"),
+            "provider": "caldav",
+            "color": normalize_hex_color(cal_item.get("color")),
+            "visible": True,
+            "read_only": bool(cal_item.get("read_only", False)),
+            "sync_status": "syncing",
+            "remote_url": cal_url,
+            "username": username,
+            "sync_backend": sync_backend,
+        }
+        if goa_object_path:
+            new_src["goa_object_path"] = goa_object_path
+        elif password:
+            store_source_password(new_id, password, label=new_src["name"])
+
+        get_store()["sources"].append(new_src)
+        on_settings_changed()
+        refresh_dialog_controls()
+        _trigger_sync_and_refresh(source_ids={new_id})
+
+    def _render_discovered_caldav_list(
+        target_box: Gtk.Box,
+        calendars: list[dict[str, Any]],
+        *,
+        username: str,
+        password: str,
+        sync_backend: str,
+        goa_object_path: str = "",
+    ) -> None:
+        _clear_box(target_box)
+        for cal in calendars:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            dot_col = normalize_hex_color(cal.get("color"))
+            ro_badge = " · Nur-Lesen" if cal.get("read_only") else " · Voller Sync"
+            lbl = Gtk.Label()
+            lbl.set_xalign(0.0)
+            lbl.set_markup(
+                f"<span foreground='{dot_col}'>●</span> <b>{GLib.markup_escape_text(str(cal.get('name', 'Kalender')))}</b>"
+                f"<small>{ro_badge}</small>"
+            )
+            row.pack_start(lbl, True, True, 0)
+
+            already = _source_already_exists(str(cal.get("url") or ""))
+            btn = Gtk.Button.new_with_label("Eingebunden" if already else "+ Einbinden")
+            btn.set_sensitive(not already)
+            if not already:
+                btn.get_style_context().add_class("cn-primary-btn")
+
+                def _on_bind(b: Gtk.Button, item: dict[str, Any] = cal) -> None:
+                    _add_discovered_caldav_source(
+                        item,
+                        username=username,
+                        password=password,
+                        sync_backend=sync_backend,
+                        goa_object_path=goa_object_path,
+                    )
+                    b.set_label("Eingebunden")
+                    b.set_sensitive(False)
+
+                btn.connect("clicked", _on_bind)
+            row.pack_end(btn, False, False, 0)
+            target_box.pack_start(row, False, False, 0)
+        target_box.show_all()
+
+    def on_discover_direct_clicked(*_args: Any) -> None:
+        raw_url = src_url_entry.get_text().strip()
+        username = src_user_entry.get_text().strip()
+        password = src_pass_entry.get_text()
+        try:
+            clean_url = validate_remote_url(raw_url)
+        except SyncError as exc:
+            set_sync_status(str(exc), is_error=True)
+            return
+
+        discover_btn.set_sensitive(False)
+        set_sync_status("Suche Nextcloud-/CalDAV-Kalender…")
+
+        def _worker() -> None:
+            try:
+                found = discover_caldav_calendars(clean_url, username, password)
+
+                def _ok() -> bool:
+                    if not dialog_alive["ok"]:
+                        return False
+                    discover_btn.set_sensitive(True)
+                    _render_discovered_caldav_list(
+                        discovered_box,
+                        found,
+                        username=username,
+                        password=password,
+                        sync_backend="direct",
+                    )
+                    set_sync_status(f"{len(found)} Kalender auf dem Server gefunden.")
+                    return False
+
+                GLib.idle_add(_ok)
+            except SyncError as exc:
+                err_msg = str(exc)
+
+                def _err() -> bool:
+                    if not dialog_alive["ok"]:
+                        return False
+                    discover_btn.set_sensitive(True)
+                    set_sync_status(err_msg, is_error=True)
+                    return False
+
+                GLib.idle_add(_err)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-caldav-discover").start()
+
+    def on_scan_system_clicked(*_args: Any) -> None:
+        scan_sys_btn.set_sensitive(False)
+        set_sync_status("Prüfe Mint-27-Clockenstein-Schnittstelle & GNOME Online Accounts…")
+
+        def _worker() -> None:
+            mint_info = detect_mint_clockenstein_service()
+            mint_cals = discover_mint_clockenstein_calendars() if mint_info.get("available") else []
+            goa_accounts = discover_goa_accounts()
+
+            def _render_sys() -> bool:
+                if not dialog_alive["ok"]:
+                    return False
+                scan_sys_btn.set_sensitive(True)
+                _clear_box(sys_results_box)
+
+                status_parts: list[str] = []
+                if mint_info.get("available"):
+                    bus_txt = ", ".join(mint_info.get("bus_names") or []) or "Lokaler Speicher"
+                    status_parts.append(f"Mint 27 Clockenstein erkannt ({bus_txt})")
+                else:
+                    status_parts.append("Mint 27 Clockenstein: nicht auf diesem System aktiv")
+
+                if goa_accounts:
+                    status_parts.append(f"GNOME Online Accounts: {len(goa_accounts)} Konto/Konten gefunden")
+                else:
+                    status_parts.append("GNOME Online Accounts: kein Nextcloud-/CalDAV-Konto gefunden")
+
+                sys_info_lbl.set_markup(
+                    f"<small>{GLib.markup_escape_text(' · '.join(status_parts))}</small>"
+                )
+
+                # 1. Mint-27-Clockenstein-Kalender anzeigen
+                for mcal in mint_cals:
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    dot_col = normalize_hex_color(mcal.get("color"))
+                    lbl = Gtk.Label()
+                    lbl.set_xalign(0.0)
+                    lbl.set_markup(
+                        f"<span foreground='{dot_col}'>●</span> <b>{GLib.markup_escape_text(mcal['name'])}</b> "
+                        "<small>(Mint 27 Clockenstein)</small>"
+                    )
+                    row.pack_start(lbl, True, True, 0)
+                    already = _source_already_exists(mcal.get("url", ""), mcal.get("remote_calendar_id", ""))
+                    btn = Gtk.Button.new_with_label("Eingebunden" if already else "+ Übernehmen")
+                    btn.set_sensitive(not already)
+                    if not already:
+                        btn.get_style_context().add_class("cn-primary-btn")
+
+                        def _bind_mint(b: Gtk.Button, mc: dict[str, Any] = mcal) -> None:
+                            new_id = f"cal_{uuid.uuid4().hex[:8]}"
+                            has_url = bool(mc.get("url"))
+                            new_src: dict[str, Any] = {
+                                "id": new_id,
+                                "name": mc["name"],
+                                "provider": "caldav" if has_url else mc.get("provider", "caldav"),
+                                "color": normalize_hex_color(mc.get("color")),
+                                "visible": True,
+                                "read_only": not has_url,
+                                "sync_status": "syncing",
+                                "remote_url": mc.get("url", ""),
+                                "username": mc.get("username", ""),
+                                "sync_backend": "mint_clockenstein",
+                                "mint_db_path": mc.get("db_path", ""),
+                                "mint_calendar_id": mc.get("remote_calendar_id", ""),
+                            }
+                            get_store()["sources"].append(new_src)
+                            on_settings_changed()
+                            refresh_dialog_controls()
+                            b.set_label("Eingebunden")
+                            b.set_sensitive(False)
+                            _trigger_sync_and_refresh(source_ids={new_id})
+
+                        btn.connect("clicked", _bind_mint)
+                    row.pack_end(btn, False, False, 0)
+                    sys_results_box.pack_start(row, False, False, 0)
+
+                # 2. GNOME-Online-Accounts (Nextcloud/ownCloud/CalDAV) anzeigen
+                for acc in goa_accounts:
+                    acc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                    acc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    acc_lbl = Gtk.Label()
+                    acc_lbl.set_xalign(0.0)
+                    acc_lbl.set_markup(
+                        f"<b>{GLib.markup_escape_text(acc['provider_name'])}</b> · "
+                        f"<small>{GLib.markup_escape_text(acc['presentation_identity'])} (GOA)</small>"
+                    )
+                    acc_row.pack_start(acc_lbl, True, True, 0)
+
+                    load_goa_btn = Gtk.Button.new_with_label("Kalender laden")
+                    goa_cals_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                    goa_cals_box.set_margin_start(14)
+
+                    def _on_load_goa(
+                        btn_ref: Gtk.Button,
+                        account: dict[str, Any] = acc,
+                        target_box: Gtk.Box = goa_cals_box,
+                    ) -> None:
+                        uri = account.get("caldav_uri", "")
+                        if not uri:
+                            set_sync_status(
+                                "Dieses GOA-Konto stellt keine CalDAV-Adresse bereit.",
+                                is_error=True,
+                            )
+                            return
+                        btn_ref.set_sensitive(False)
+                        set_sync_status(f"Lade Kalender aus GOA-Konto {account['presentation_identity']}…")
+
+                        def _goa_worker() -> None:
+                            try:
+                                pwd = get_goa_password(account["goa_object_path"])
+                                cals = discover_caldav_calendars(uri, account["username"], pwd)
+
+                                def _goa_ok() -> bool:
+                                    if not dialog_alive["ok"]:
+                                        return False
+                                    btn_ref.set_sensitive(True)
+                                    _render_discovered_caldav_list(
+                                        target_box,
+                                        cals,
+                                        username=account["username"],
+                                        password="",
+                                        sync_backend="goa",
+                                        goa_object_path=account["goa_object_path"],
+                                    )
+                                    set_sync_status(
+                                        f"{len(cals)} Nextcloud-Kalender über GNOME Online Accounts geladen."
+                                    )
+                                    return False
+
+                                GLib.idle_add(_goa_ok)
+                            except SyncError as exc:
+                                err_txt = str(exc)
+
+                                def _goa_err() -> bool:
+                                    if not dialog_alive["ok"]:
+                                        return False
+                                    btn_ref.set_sensitive(True)
+                                    set_sync_status(err_txt, is_error=True)
+                                    return False
+
+                                GLib.idle_add(_goa_err)
+
+                        threading.Thread(
+                            target=_goa_worker, daemon=True, name="clockenstein-goa-discover"
+                        ).start()
+
+                    load_goa_btn.connect("clicked", _on_load_goa)
+                    acc_row.pack_end(load_goa_btn, False, False, 0)
+                    acc_box.pack_start(acc_row, False, False, 0)
+                    acc_box.pack_start(goa_cals_box, False, False, 0)
+                    sys_results_box.pack_start(acc_box, False, False, 0)
+
+                sys_results_box.show_all()
+                set_sync_status("System-Schnittstellen geprüft.")
+                return False
+
+            GLib.idle_add(_render_sys)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-sys-scan").start()
+
     def refresh_dialog_controls() -> None:
+        if not dialog_alive["ok"]:
+            return
         updating["flag"] = True
         try:
             store = get_store()
@@ -988,9 +1417,14 @@ def open_settings_dialog(
 
             events = store.get("events", [])
             sources = store.get("sources", [])
+            backend_labels = {
+                "goa": "GOA",
+                "mint_clockenstein": "Mint 27",
+                "direct": "CalDAV",
+            }
             for src in sources:
                 count = sum(1 for e in events if e.get("calendar_id") == src["id"])
-                status = src.get("sync_status", "local")
+                status = str(src.get("sync_status", "local"))
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
                 row.set_border_width(8)
 
@@ -1000,28 +1434,49 @@ def open_settings_dialog(
                 row.pack_start(vis_cb, False, False, 0)
 
                 info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                dot_col = normalize_hex_color(src.get("color"))
                 n_lbl = Gtk.Label()
                 n_lbl.set_markup(
-                    f"<span foreground='{src.get('color', '#1E8E5A')}'>●</span> <b>{GLib.markup_escape_text(src['name'])}</b>"
+                    f"<span foreground='{dot_col}'>●</span> <b>{GLib.markup_escape_text(str(src.get('name', 'Kalender')))}</b>"
                 )
                 n_lbl.set_xalign(0.0)
-                status_txt = (
-                    "<span foreground='#D97706'>Offline · Nur-Lesen-Cache</span>"
-                    if status == "offline_readonly"
-                    else ("Lokal" if status == "local" else "<span foreground='#1E8E5A'>Verbunden</span>")
-                )
+                if status == "offline_readonly":
+                    status_txt = "<span foreground='#D97706'>Offline · Nur-Lesen-Cache</span>"
+                elif status == "error":
+                    status_txt = "<span foreground='#DC2626'>Fehler / Anmeldung prüfen</span>"
+                elif status == "syncing":
+                    status_txt = "<span foreground='#2563EB'>Synchronisiere…</span>"
+                elif status == "local":
+                    status_txt = "Lokal"
+                else:
+                    status_txt = "<span foreground='#1E8E5A'>Verbunden</span>"
+
+                prov_txt = GLib.markup_escape_text(str(src.get("provider", "local")))
+                b_tag = backend_labels.get(str(src.get("sync_backend") or ""), "")
+                via_txt = f" ({b_tag})" if b_tag else ""
                 m_lbl = Gtk.Label()
                 m_lbl.set_markup(
-                    f"<small>{src.get('provider', 'local')} · <tt>{count} Termine</tt> · {status_txt}</small>"
+                    f"<small>{prov_txt}{via_txt} · <tt>{count} Termine</tt> · {status_txt}</small>"
                 )
                 m_lbl.set_xalign(0.0)
                 info.pack_start(n_lbl, False, False, 0)
                 info.pack_start(m_lbl, False, False, 0)
+
+                err_detail = str(src.get("error_message") or "").strip()
+                if err_detail:
+                    err_lbl = Gtk.Label()
+                    err_lbl.set_xalign(0.0)
+                    err_lbl.set_line_wrap(True)
+                    err_lbl.set_markup(
+                        f"<small><span foreground='#DC2626'>{GLib.markup_escape_text(err_detail)}</span></small>"
+                    )
+                    info.pack_start(err_lbl, False, False, 0)
+
                 row.pack_start(info, True, True, 0)
 
                 if src.get("provider") != "local":
                     off_btn = Gtk.Button.new_with_label(
-                        "Verbinden" if status == "offline_readonly" else "Offline-Cache"
+                        "Verbinden" if status in ("offline_readonly", "error") else "Offline-Cache"
                     )
                     off_btn.connect("clicked", on_toggle_offline, src["id"])
                     row.pack_start(off_btn, False, False, 0)
@@ -1045,16 +1500,23 @@ def open_settings_dialog(
         on_settings_changed()
 
     def on_toggle_offline(_btn: Gtk.Button, source_id: str) -> None:
+        going_online = False
         for src in get_store()["sources"]:
             if src["id"] == source_id:
-                src["sync_status"] = (
-                    "synced" if src.get("sync_status") == "offline_readonly" else "offline_readonly"
-                )
+                if src.get("sync_status") in ("offline_readonly", "error"):
+                    src["sync_status"] = "syncing"
+                    src.pop("error_message", None)
+                    going_online = True
+                else:
+                    src["sync_status"] = "offline_readonly"
         on_settings_changed()
         refresh_dialog_controls()
+        if going_online:
+            _trigger_sync_and_refresh(source_ids={source_id})
 
     def on_delete_source(_btn: Gtk.Button, source_id: str) -> None:
         store = get_store()
+        delete_source_password(source_id)
         store["sources"] = [s for s in store["sources"] if s["id"] != source_id]
         store["events"] = [e for e in store["events"] if e.get("calendar_id") != source_id]
         on_settings_changed()
@@ -1063,24 +1525,49 @@ def open_settings_dialog(
     def on_add_source(*_args: Any) -> None:
         name = src_name_entry.get_text().strip()
         if not name:
+            set_sync_status("Bitte einen Kalendernamen eingeben.", is_error=True)
             return
         prov = src_provider.get_active_id() or "local"
-        get_store()["sources"].append(
-            {
-                "id": f"cal_{uuid.uuid4().hex[:8]}",
-                "name": name,
-                "provider": prov,
-                "color": src_color.get_active_id() or "#1E8E5A",
-                "visible": True,
-                "read_only": prov == "webcal",
-                "sync_status": "local" if prov == "local" else "synced",
-                "remote_url": src_url_entry.get_text().strip(),
-            }
-        )
+        raw_url = src_url_entry.get_text().strip()
+        username = src_user_entry.get_text().strip()
+        password = src_pass_entry.get_text()
+
+        clean_url = ""
+        if prov in ("caldav", "webcal"):
+            try:
+                clean_url = validate_remote_url(raw_url)
+            except SyncError as exc:
+                set_sync_status(str(exc), is_error=True)
+                return
+
+        new_id = f"cal_{uuid.uuid4().hex[:8]}"
+        new_src: dict[str, Any] = {
+            "id": new_id,
+            "name": name,
+            "provider": prov,
+            "color": normalize_hex_color(src_color.get_active_id()),
+            "visible": True,
+            "read_only": prov == "webcal",
+            "sync_status": "local" if prov == "local" else "syncing",
+            "remote_url": clean_url,
+        }
+        if prov == "caldav":
+            new_src["username"] = username
+            new_src["sync_backend"] = "direct"
+            if password:
+                store_source_password(new_id, password, label=name)
+
+        get_store()["sources"].append(new_src)
         src_name_entry.set_text("")
         src_url_entry.set_text("")
+        src_user_entry.set_text("")
+        src_pass_entry.set_text("")
         on_settings_changed()
         refresh_dialog_controls()
+        if prov in ("caldav", "webcal"):
+            _trigger_sync_and_refresh(source_ids={new_id})
+        else:
+            set_sync_status(f"Kalender „{name}“ angelegt.")
 
     def on_export_ics(*_args: Any) -> None:
         fc = Gtk.FileChooserDialog(
@@ -1093,8 +1580,12 @@ def open_settings_dialog(
         if fc.run() == Gtk.ResponseType.OK:
             filename = fc.get_filename()
             if filename:
-                with open(filename, "w", encoding="utf-8") as fh:
-                    fh.write(export_ics(get_store()["events"]))
+                try:
+                    with open(filename, "w", encoding="utf-8") as fh:
+                        fh.write(export_ics(get_store()["events"]))
+                    set_sync_status("Kalender erfolgreich als .ics exportiert.")
+                except OSError as exc:
+                    set_sync_status(f"Export fehlgeschlagen: {exc}", is_error=True)
         fc.destroy()
 
     def on_import_ics(*_args: Any) -> None:
@@ -1107,21 +1598,25 @@ def open_settings_dialog(
         if fc.run() == Gtk.ResponseType.OK:
             filename = fc.get_filename()
             if filename:
-                store = get_store()
-                target = next(
-                    (s["id"] for s in store["sources"] if not s.get("read_only")),
-                    store["sources"][0]["id"],
-                )
-                with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
-                    imported = import_ics(fh.read(), target)
-                store["events"].extend(imported)
-                on_settings_changed()
-                refresh_dialog_controls()
+                try:
+                    store = get_store()
+                    target = next(
+                        (s["id"] for s in store["sources"] if not s.get("read_only")),
+                        store["sources"][0]["id"],
+                    )
+                    with open(filename, "r", encoding="utf-8", errors="ignore") as fh:
+                        raw_ics = fh.read(10 * 1024 * 1024)
+                    imported = import_ics(raw_ics, target)
+                    store["events"].extend(imported)
+                    on_settings_changed()
+                    refresh_dialog_controls()
+                    set_sync_status(f"{len(imported)} Termine importiert.")
+                except OSError as exc:
+                    set_sync_status(f"Import fehlgeschlagen: {exc}", is_error=True)
         fc.destroy()
 
     def on_sync_clicked(*_args: Any) -> None:
-        on_sync_calendars()
-        refresh_dialog_controls()
+        _trigger_sync_and_refresh()
 
     def on_generate_test_events(*_args: Any) -> None:
         store = get_store()
@@ -1134,6 +1629,9 @@ def open_settings_dialog(
         on_reset_demo()
         refresh_dialog_controls()
 
+    src_provider.connect("changed", _update_add_form_fields)
+    discover_btn.connect("clicked", on_discover_direct_clicked)
+    scan_sys_btn.connect("clicked", on_scan_system_clicked)
     sync_btn.connect("clicked", on_sync_clicked)
     add_src_btn.connect("clicked", on_add_source)
     exp_btn.connect("clicked", on_export_ics)
@@ -1141,11 +1639,13 @@ def open_settings_dialog(
     gen_test_btn.connect("clicked", on_generate_test_events)
     reset_btn.connect("clicked", on_reset_clicked)
 
-    notebook.append_page(cal_page, Gtk.Label(label="Kalenderauswahl"))
+    notebook.append_page(cal_scroll_wrap, Gtk.Label(label="Kalenderauswahl"))
 
     refresh_dialog_controls()
     dialog.show_all()
+    _update_add_form_fields()
     dialog.run()
+    dialog_alive["ok"] = False
     dialog.destroy()
 
 
