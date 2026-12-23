@@ -77,18 +77,24 @@ export interface ExpandedEventInstance {
 
 export type TaskPriority = 'high' | 'medium' | 'low';
 
+export type TaskStatus = 'NEEDS-ACTION' | 'IN-PROCESS' | 'COMPLETED';
+
 export interface TaskItem {
   id: string;
   title: string;
   notes?: string;
   completed: boolean;
+  status?: TaskStatus;
+  percentComplete?: number;
   priority: TaskPriority;
+  startDate?: string; // YYYY-MM-DD (VTODO DTSTART)
   dueDate?: string; // YYYY-MM-DD
   durationMinutes: number;
   calendarId: string;
   scheduledEventId?: string;
   createdAt: string;
   remoteUid?: string;
+  parentUid?: string; // RELATED-TO;RELTYPE=PARENT
   completedAt?: string;
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];

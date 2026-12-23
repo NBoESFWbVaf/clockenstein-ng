@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-23
+
+### Hinzugefügt
+- **Native `VTODO`-Kernfelder für Nextcloud Tasks (GTK3 & Web-Vorschau):**
+  - **Startdatum (`DTSTART`):** Aufgaben können nun ein eigenes Startdatum (ganztägig oder mit Uhrzeit beim Import/Export) verwalten und direkt im Aufgaben-Editor setzen.
+  - **Dreistufiger Status (`STATUS:IN-PROCESS` & `PERCENT-COMPLETE`):** Neben „Offen“ (`NEEDS-ACTION`) und „Erledigt“ (`COMPLETED`) wird nun „In Bearbeitung“ (`IN-PROCESS`) inklusive `PERCENT-COMPLETE` (`1..99`, Standard `50`) nativ in der Aufgabenliste, im Editor sowie bei CalDAV- und `.ics`-Sync unterstützt.
+  - **Unteraufgaben (`RELATED-TO;RELTYPE=PARENT`):** Aufgaben lassen sich innerhalb desselben Kalenders einer übergeordneten Aufgabe zuordnen (inklusive Zyklusschutz) und werden hierarchisch eingerückt unter ihrer Elternaufgabe dargestellt; weitere Relationstypen (`RELTYPE=CHILD`/`SIBLING`) bleiben verlustfrei erhalten.
+
 ## [1.11.0] - 2026-12-23
 
 ### Hinzugefügt & Verbessert

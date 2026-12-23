@@ -5,6 +5,7 @@ import {
   RecurrenceRule,
   TaskItem,
   TaskPriority,
+  TaskStatus,
 } from '../types/clockenstein';
 import { pad2, parseLocalDateTime, parseRruleString, toDateKey, toLocalDateTimeInput } from './dateUtils';
 
@@ -223,6 +224,7 @@ const MANAGED_VTODO_PROPS = new Set([
   'STATUS',
   'PERCENT-COMPLETE',
   'COMPLETED',
+  'DTSTART',
   'DUE',
   'DURATION',
 ]);
@@ -250,7 +252,8 @@ function hasExtraProperty(extraLines: string[] | undefined, propName: string): b
 function appendExtraIcsLines(
   lines: string[],
   extraLines: string[] | undefined,
-  managedProps: Set<string>
+  managedProps: Set<string>,
+  skipParentRelatedTo = false
 ): void {
   if (!extraLines || extraLines.length === 0) return;
   for (const raw of extraLines) {
@@ -259,6 +262,13 @@ function appendExtraIcsLines(
     const parsed = splitContentLine(clean);
     if (!parsed) continue;
     if (parsed.name === 'BEGIN' || parsed.name === 'END' || managedProps.has(parsed.name)) {
+      continue;
+    }
+    if (
+      skipParentRelatedTo &&
+      parsed.name === 'RELATED-TO' &&
+      (parsed.params.RELTYPE || 'PARENT').toUpperCase() === 'PARENT'
+    ) {
       continue;
     }
     lines.push(foldIcsLine(clean));
@@ -417,19 +427,33 @@ export function exportEventsToIcs(
       lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(task.notes)}`));
     }
     lines.push(`PRIORITY:${TASK_PRIORITY_TO_ICS[task.priority] ?? 5}`);
-    if (task.completed) {
+    if (task.completed || task.status === 'COMPLETED') {
       lines.push('STATUS:COMPLETED');
       lines.push('PERCENT-COMPLETE:100');
       lines.push(
         `COMPLETED:${task.completedAt && /^\d{8}T\d{6}Z$/.test(task.completedAt) ? task.completedAt : stamp}`
       );
+    } else if (task.status === 'IN-PROCESS') {
+      lines.push('STATUS:IN-PROCESS');
+      const pct =
+        typeof task.percentComplete === 'number' && task.percentComplete >= 1 && task.percentComplete <= 99
+          ? Math.round(task.percentComplete)
+          : 50;
+      lines.push(`PERCENT-COMPLETE:${pct}`);
     } else {
       lines.push('STATUS:NEEDS-ACTION');
       lines.push('PERCENT-COMPLETE:0');
     }
+    if (task.startDate) {
+      const startDt = parseLocalDateTime(task.startDate);
+      lines.push(`DTSTART;VALUE=DATE:${formatIcsDateTime(startDt, true)}`);
+    }
     if (task.dueDate) {
       const dueDt = parseLocalDateTime(task.dueDate);
       lines.push(`DUE;VALUE=DATE:${formatIcsDateTime(dueDt, true)}`);
+    }
+    if (task.parentUid && task.parentUid.trim()) {
+      lines.push(foldIcsLine(`RELATED-TO;RELTYPE=PARENT:${task.parentUid.trim()}`));
     }
     if (task.durationMinutes > 0) {
       lines.push(`DURATION:PT${task.durationMinutes}M`);
@@ -438,7 +462,7 @@ export function exportEventsToIcs(
     if (calLabel && !hasExtraProperty(task.extraIcsLines, 'CATEGORIES')) {
       lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
     }
-    appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS);
+    appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS, true);
     appendExtraIcsBlocks(lines, task.extraIcsSubcomponents);
     lines.push('END:VTODO');
   }
@@ -604,11 +628,14 @@ interface RawParsedVTodo {
   summary: string;
   notes: string;
   priority: TaskPriority;
+  startDate?: string;
   dueDate?: string;
   durationMinutes: number;
   completed: boolean;
   completedAt?: string;
   status: string;
+  percentComplete?: number;
+  parentUid?: string;
   extraIcsLines: string[];
   extraIcsSubcomponents: string[][];
 }
@@ -859,17 +886,35 @@ export function parseIcsComponents(
         if (st === 'COMPLETED') curTask.completed = true;
       } else if (name === 'PERCENT-COMPLETE') {
         const pct = Number.parseInt(value.trim(), 10);
-        if (!Number.isNaN(pct) && pct >= 100) curTask.completed = true;
+        if (!Number.isNaN(pct)) {
+          const clamped = Math.max(0, Math.min(100, pct));
+          curTask.percentComplete = clamped;
+          if (clamped >= 100) curTask.completed = true;
+        }
       } else if (name === 'COMPLETED') {
         const clean = value.trim();
         if (clean) {
           curTask.completed = true;
           curTask.completedAt = clean;
         }
+      } else if (name === 'DTSTART') {
+        const parsed = parseIcsDate(value, tzid, vtimezones);
+        if (parsed) {
+          curTask.startDate = toDateKey(parsed.date);
+        }
       } else if (name === 'DUE') {
         const parsed = parseIcsDate(value, tzid, vtimezones);
         if (parsed) {
           curTask.dueDate = toDateKey(parsed.date);
+        }
+      } else if (name === 'RELATED-TO') {
+        const reltype = (params.RELTYPE || 'PARENT').toUpperCase();
+        const relVal = value.trim();
+        if (reltype === 'PARENT' && relVal && !curTask.parentUid) {
+          curTask.parentUid = relVal;
+        } else {
+          const clean = sanitizeRawIcsLine(line);
+          if (clean) curTask.extraIcsLines.push(clean);
         }
       } else if (name === 'DURATION') {
         const durMs = parseIcsDurationMs(value);
@@ -956,17 +1001,32 @@ export function parseIcsComponents(
   const importedTasks: TaskItem[] = [];
   for (const t of rawTasks) {
     if (t.status === 'CANCELLED') continue;
+    let isCompleted = t.completed;
+    let normStatus: TaskStatus = 'NEEDS-ACTION';
+    if (isCompleted || t.status === 'COMPLETED') {
+      normStatus = 'COMPLETED';
+      isCompleted = true;
+    } else if (
+      t.status === 'IN-PROCESS' ||
+      (t.percentComplete !== undefined && t.percentComplete >= 1 && t.percentComplete < 100 && !t.status)
+    ) {
+      normStatus = 'IN-PROCESS';
+    }
     importedTasks.push({
       id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       title: t.summary || 'Importierte Aufgabe',
       notes: t.notes || undefined,
-      completed: t.completed,
+      completed: isCompleted,
+      status: normStatus,
+      percentComplete: t.percentComplete,
       priority: t.priority,
+      startDate: t.startDate,
       dueDate: t.dueDate,
       durationMinutes: t.durationMinutes,
       calendarId: targetCalendarId,
       createdAt: nowIso,
       remoteUid: t.uid,
+      parentUid: t.parentUid,
       completedAt: t.completedAt,
       extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
       extraIcsSubcomponents:

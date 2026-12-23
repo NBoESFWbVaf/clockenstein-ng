@@ -756,7 +756,21 @@ export default function App() {
               }
               onToggleTask={(taskId) =>
                 setTasks((prev) =>
-                  prev.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t))
+                  prev.map((t) => {
+                    if (t.id !== taskId) return t;
+                    const nextCompleted = !t.completed;
+                    const nowUtc = new Date()
+                      .toISOString()
+                      .replace(/[-:]/g, '')
+                      .replace(/\.\d{3}Z$/, 'Z');
+                    return {
+                      ...t,
+                      completed: nextCompleted,
+                      status: nextCompleted ? 'COMPLETED' : 'NEEDS-ACTION',
+                      percentComplete: nextCompleted ? 100 : 0,
+                      completedAt: nextCompleted ? nowUtc : undefined,
+                    };
+                  })
                 )
               }
               onDeleteTask={(taskId) =>

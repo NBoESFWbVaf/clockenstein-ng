@@ -3,6 +3,7 @@ import {
   CalendarPlus,
   Check,
   Clock,
+  CornerDownRight,
   Pencil,
   Plus,
   Trash2,
@@ -13,6 +14,7 @@ import {
   CalendarSource,
   TaskItem,
   TaskPriority,
+  TaskStatus,
 } from '../types/clockenstein';
 import {
   findNextFreeSlots,
@@ -78,14 +80,26 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [editNotes, setEditNotes] = useState('');
   const [editPriority, setEditPriority] = useState<TaskPriority>('medium');
   const [editDurationMinutes, setEditDurationMinutes] = useState(45);
+  const [editStartDate, setEditStartDate] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
   const [editCalendarId, setEditCalendarId] = useState('');
+  const [editStatus, setEditStatus] = useState<TaskStatus>('NEEDS-ACTION');
+  const [editParentUid, setEditParentUid] = useState('');
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
 
-  const filteredTasks = useMemo(() => {
-    return tasks
+  const getTaskUid = (t: TaskItem): string =>
+    (t.remoteUid || `${t.id}@clockenstein-ng.local`).trim();
+
+  const allTasksByUid = useMemo(() => {
+    const map = new Map<string, TaskItem>();
+    for (const t of tasks) map.set(getTaskUid(t), t);
+    return map;
+  }, [tasks]);
+
+  const orderedTaskRows = useMemo(() => {
+    const filtered = tasks
       .filter((t) => {
         if (filter === 'open') return !t.completed;
         if (filter === 'done') return t.completed;
@@ -96,6 +110,38 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         const pOrder = { high: 0, medium: 1, low: 2 };
         return pOrder[a.priority] - pOrder[b.priority];
       });
+
+    const filteredByUid = new Map<string, TaskItem>();
+    for (const t of filtered) filteredByUid.set(getTaskUid(t), t);
+
+    const childrenMap = new Map<string, TaskItem[]>();
+    const roots: TaskItem[] = [];
+    for (const t of filtered) {
+      const pUid = (t.parentUid || '').trim();
+      if (pUid && filteredByUid.has(pUid) && pUid !== getTaskUid(t)) {
+        const list = childrenMap.get(pUid) || [];
+        list.push(t);
+        childrenMap.set(pUid, list);
+      } else {
+        roots.push(t);
+      }
+    }
+
+    const rows: Array<{ task: TaskItem; depth: number }> = [];
+    const visited = new Set<string>();
+    const visit = (node: TaskItem, depth: number) => {
+      if (visited.has(node.id)) return;
+      visited.add(node.id);
+      rows.push({ task: node, depth: Math.min(depth, 4) });
+      for (const child of childrenMap.get(getTaskUid(node)) || []) {
+        visit(child, depth + 1);
+      }
+    };
+    for (const root of roots) visit(root, 0);
+    for (const leftover of filtered) {
+      if (!visited.has(leftover.id)) visit(leftover, 0);
+    }
+    return rows;
   }, [tasks, filter]);
 
   const openCount = tasks.filter((t) => !t.completed).length;
@@ -109,6 +155,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       title: title.trim(),
       notes: notes.trim() || undefined,
       completed: false,
+      status: 'NEEDS-ACTION',
+      percentComplete: 0,
       priority,
       dueDate: dueDate || undefined,
       durationMinutes,
@@ -126,8 +174,17 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     setEditNotes(task.notes || '');
     setEditPriority(task.priority);
     setEditDurationMinutes(task.durationMinutes);
+    setEditStartDate(task.startDate || '');
     setEditDueDate(task.dueDate || '');
     setEditCalendarId(task.calendarId || writableSources[0]?.id || sources[0]?.id || '');
+    setEditStatus(
+      task.completed
+        ? 'COMPLETED'
+        : task.status === 'IN-PROCESS'
+          ? 'IN-PROCESS'
+          : 'NEEDS-ACTION'
+    );
+    setEditParentUid(task.parentUid || '');
   };
 
   const finishCloseEdit = (after?: () => void) => {
@@ -152,6 +209,18 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     e.preventDefault();
     const trimmed = editTitle.trim();
     if (!trimmed) return;
+    const isCompleted = editStatus === 'COMPLETED';
+    const nowUtcStamp = new Date()
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+    const nextPercent = isCompleted
+      ? 100
+      : editStatus === 'IN-PROCESS'
+        ? task.percentComplete && task.percentComplete >= 1 && task.percentComplete <= 99
+          ? task.percentComplete
+          : 50
+        : 0;
     finishCloseEdit(() =>
       onUpdateTask({
         ...task,
@@ -159,8 +228,14 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         notes: editNotes.trim() || undefined,
         priority: editPriority,
         durationMinutes: editDurationMinutes,
+        startDate: editStartDate || undefined,
         dueDate: editDueDate || undefined,
         calendarId: editCalendarId || task.calendarId,
+        completed: isCompleted,
+        status: editStatus,
+        percentComplete: nextPercent,
+        completedAt: isCompleted ? task.completedAt || nowUtcStamp : undefined,
+        parentUid: editParentUid.trim() || undefined,
       })
     );
   };
@@ -329,7 +404,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         </form>
 
         {/* Task List */}
-        {filteredTasks.length === 0 ? (
+        {orderedTaskRows.length === 0 ? (
           <div className="py-12 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
             <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
               Keine Aufgaben in dieser Ansicht
@@ -340,7 +415,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
-            {filteredTasks.map((task) => {
+            {orderedTaskRows.map(({ task, depth }) => {
               const src = sourceMap.get(task.calendarId);
               const isEditing = editingTaskId === task.id;
 
@@ -349,6 +424,31 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                   editCalendarId && !writableSources.some((s) => s.id === editCalendarId)
                     ? sourceMap.get(editCalendarId)
                     : undefined;
+
+                // Cycle-safe parent candidates within the selected calendar
+                const selfUid = getTaskUid(task);
+                const forbidden = new Set<string>([selfUid]);
+                let grew = true;
+                while (grew) {
+                  grew = false;
+                  for (const cand of tasks) {
+                    const cUid = getTaskUid(cand);
+                    const cParent = (cand.parentUid || '').trim();
+                    if (cParent && forbidden.has(cParent) && !forbidden.has(cUid)) {
+                      forbidden.add(cUid);
+                      grew = true;
+                    }
+                  }
+                }
+                const parentOptions = tasks.filter(
+                  (cand) =>
+                    cand.id !== task.id &&
+                    cand.calendarId === (editCalendarId || task.calendarId) &&
+                    !forbidden.has(getTaskUid(cand))
+                );
+                const hasCustomParent =
+                  Boolean(editParentUid) &&
+                  !parentOptions.some((cand) => getTaskUid(cand) === editParentUid);
 
                 return (
                   <form
@@ -387,7 +487,18 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
                     />
 
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        aria-label="Status bearbeiten"
+                        value={editStatus}
+                        onChange={(e) => setEditStatus(e.target.value as TaskStatus)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="NEEDS-ACTION">Status: Offen</option>
+                        <option value="IN-PROCESS">Status: In Bearbeitung</option>
+                        <option value="COMPLETED">Status: Erledigt</option>
+                      </select>
+
                       <select
                         aria-label="Priorität bearbeiten"
                         value={editPriority}
@@ -412,20 +523,53 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         <option value={90}>90 Min. Zeitblock</option>
                         <option value={120}>120 Min. Zeitblock</option>
                       </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <ModernDatePicker
+                        compact
+                        allowClear
+                        value={editStartDate}
+                        onChange={setEditStartDate}
+                        placeholder="Startdatum…"
+                        ariaLabel="Startdatum bearbeiten"
+                      />
 
                       <ModernDatePicker
                         compact
                         allowClear
                         value={editDueDate}
                         onChange={setEditDueDate}
-                        placeholder="Kein Datum"
+                        placeholder="Fällig am…"
                         ariaLabel="Fälligkeitsdatum bearbeiten"
                       />
 
                       <select
+                        aria-label="Übergeordnete Aufgabe bearbeiten"
+                        value={editParentUid}
+                        onChange={(e) => setEditParentUid(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="">Keine (Hauptaufgabe)</option>
+                        {parentOptions.map((cand) => (
+                          <option key={cand.id} value={getTaskUid(cand)}>
+                            Unteraufgabe von: {cand.title}
+                          </option>
+                        ))}
+                        {hasCustomParent && (
+                          <option value={editParentUid}>
+                            Verknüpfte Aufgabe ({editParentUid.slice(0, 16)}…)
+                          </option>
+                        )}
+                      </select>
+
+                      <select
                         aria-label="Kalender bearbeiten"
                         value={editCalendarId}
-                        onChange={(e) => setEditCalendarId(e.target.value)}
+                        onChange={(e) => {
+                          setEditCalendarId(e.target.value);
+                          setEditParentUid('');
+                        }}
                         className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
                       >
                         {currentCalOption && (
@@ -468,10 +612,21 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 );
               }
 
+              const parentTask =
+                depth === 0 && task.parentUid ? allTasksByUid.get(task.parentUid.trim()) : undefined;
+              const indentClass =
+                depth === 1
+                  ? 'pl-6 border-l-2 border-slate-200 dark:border-slate-700 ml-3'
+                  : depth === 2
+                    ? 'pl-10 border-l-2 border-slate-200 dark:border-slate-700 ml-6'
+                    : depth >= 3
+                      ? 'pl-12 border-l-2 border-slate-200 dark:border-slate-700 ml-9'
+                      : '';
+
               return (
                 <div
                   key={task.id}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${indentClass}`}
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <button
@@ -489,13 +644,19 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
 
                     <div className="min-w-0">
                       <div
-                        className={`text-sm font-medium ${
+                        className={`text-sm font-medium flex items-center gap-1.5 ${
                           task.completed
                             ? 'line-through text-slate-400 dark:text-slate-500'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {task.title}
+                        {depth > 0 && (
+                          <CornerDownRight
+                            className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{task.title}</span>
                       </div>
                       {task.notes && (
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -506,15 +667,35 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         <span className={`font-medium ${PRIORITY_TEXT_CLASS[task.priority]}`}>
                           {PRIORITY_LABELS[task.priority]}
                         </span>
+                        {!task.completed && task.status === 'IN-PROCESS' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-sky-700 dark:text-sky-400">
+                              In Bearbeitung
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                           <Clock className="w-3 h-3" />
                           {task.durationMinutes} Min.
                         </span>
+                        {task.startDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">Start {task.startDate}</span>
+                          </>
+                        )}
                         {task.dueDate && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono tabular-nums">Fällig {task.dueDate}</span>
+                          </>
+                        )}
+                        {parentTask && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Unteraufgabe von „{parentTask.title}“</span>
                           </>
                         )}
                         {src && (

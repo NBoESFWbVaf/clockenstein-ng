@@ -1676,7 +1676,7 @@ def open_task_editor_dialog(
         transient_for=parent if isinstance(parent, Gtk.Window) else None,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(480, 410)
+    dialog.set_default_size(500, 480)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     body.set_border_width(18)
@@ -1715,12 +1715,19 @@ def open_task_editor_dialog(
     dur_combo.set_active_id(str(current_dur))
     add_row(2, "Dauer", dur_combo)
 
+    start_picker = DatePickerButton(
+        initial_iso=str(task.get("start_date") or ""),
+        allow_clear=True,
+        placeholder="Kein Startdatum",
+    )
+    add_row(3, "Startdatum", start_picker)
+
     due_picker = DatePickerButton(
         initial_iso=str(task.get("due_date") or ""),
         allow_clear=True,
         placeholder="Kein Fälligkeitsdatum",
     )
-    add_row(3, "Fällig am", due_picker)
+    add_row(4, "Fällig am", due_picker)
 
     cal_combo = Gtk.ComboBoxText()
     sources = store.get("sources", [])
@@ -1743,22 +1750,82 @@ def open_task_editor_dialog(
         cal_combo.set_active_id(current_cal_id)
     if cal_combo.get_active_id() is None:
         cal_combo.set_active(0)
-    add_row(4, "Kalender", cal_combo)
+    add_row(5, "Kalender", cal_combo)
 
-    completed_cb = Gtk.CheckButton.new_with_label("Aufgabe erledigt")
-    completed_cb.set_active(bool(task.get("completed")))
-    add_row(5, "Status", completed_cb)
+    status_combo = Gtk.ComboBoxText()
+    status_combo.append("NEEDS-ACTION", "Offen")
+    status_combo.append("IN-PROCESS", "In Bearbeitung")
+    status_combo.append("COMPLETED", "Erledigt")
+    init_status = (
+        "COMPLETED"
+        if task.get("completed")
+        else (
+            "IN-PROCESS"
+            if str(task.get("status") or "").upper() == "IN-PROCESS"
+            else "NEEDS-ACTION"
+        )
+    )
+    status_combo.set_active_id(init_status)
+    add_row(6, "Status", status_combo)
+
+    # Uebergeordnete Aufgabe (RELATED-TO;RELTYPE=PARENT) innerhalb desselben Kalenders, zyklusfrei
+    def _task_uid(t: dict[str, Any]) -> str:
+        return str(t.get("remote_uid") or f"{t['id']}@clockenstein-ng.local").strip()
+
+    all_tasks = store.get("tasks", [])
+    self_uid = _task_uid(task)
+    descendant_uids: set[str] = {self_uid}
+    changed = True
+    while changed:
+        changed = False
+        for cand in all_tasks:
+            c_uid = _task_uid(cand)
+            c_parent = str(cand.get("parent_uid") or "").strip()
+            if c_parent in descendant_uids and c_uid not in descendant_uids:
+                descendant_uids.add(c_uid)
+                changed = True
+
+    parent_combo = Gtk.ComboBoxText()
+    initial_parent_uid = str(task.get("parent_uid") or "").strip()
+
+    def _populate_parents(*_args: Any) -> None:
+        prev_sel = parent_combo.get_active_id() or initial_parent_uid
+        selected_cal = cal_combo.get_active_id() or current_cal_id
+        parent_combo.remove_all()
+        parent_combo.append("", "Keine (Hauptaufgabe)")
+        seen_uids: set[str] = {""}
+        for cand in all_tasks:
+            if cand.get("id") == task.get("id"):
+                continue
+            if cand.get("calendar_id") != selected_cal:
+                continue
+            c_uid = _task_uid(cand)
+            if c_uid in descendant_uids or c_uid in seen_uids:
+                continue
+            seen_uids.add(c_uid)
+            parent_combo.append(c_uid, str(cand.get("title") or "Aufgabe"))
+        if prev_sel and prev_sel in seen_uids:
+            parent_combo.set_active_id(prev_sel)
+        elif prev_sel and prev_sel == initial_parent_uid and selected_cal == current_cal_id:
+            parent_combo.append(prev_sel, f"Verknüpfte Aufgabe ({prev_sel[:18]}…)")
+            parent_combo.set_active_id(prev_sel)
+        else:
+            parent_combo.set_active_id("")
+
+    _populate_parents()
+    cal_combo.connect("changed", _populate_parents)
+    add_row(7, "Übergeordnet", parent_combo)
 
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     notes_buf = notes_view.get_buffer()
     notes_buf.set_text(str(task.get("notes") or ""))
     notes_scroll = Gtk.ScrolledWindow()
-    notes_scroll.set_min_content_height(96)
+    notes_scroll.set_min_content_height(88)
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
-    add_row(6, "Notizen", notes_scroll)
+    add_row(8, "Notizen", notes_scroll)
 
     body.pack_start(grid, True, True, 0)
 
@@ -1790,15 +1857,22 @@ def open_task_editor_dialog(
         if new_title:
             start_it, end_it = notes_buf.get_bounds()
             new_notes = notes_buf.get_text(start_it, end_it, True).strip()
+            chosen_status = status_combo.get_active_id() or "NEEDS-ACTION"
+            chosen_parent = (parent_combo.get_active_id() or "").strip()
+            new_start = start_picker.get_iso_date()
+            new_due = due_picker.get_iso_date()
             on_save(
                 {
                     "title": new_title,
                     "notes": new_notes,
                     "priority": prio_combo.get_active_id() or "medium",
                     "duration_minutes": int(dur_combo.get_active_id() or str(current_dur)),
-                    "due_date": due_picker.get_iso_date(),
+                    "start_date": new_start,
+                    "due_date": new_due,
                     "calendar_id": cal_combo.get_active_id() or current_cal_id,
-                    "completed": completed_cb.get_active(),
+                    "completed": chosen_status == "COMPLETED",
+                    "status": chosen_status,
+                    "parent_uid": chosen_parent,
                 }
             )
     dialog.destroy()

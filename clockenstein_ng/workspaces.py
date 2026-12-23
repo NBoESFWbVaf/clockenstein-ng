@@ -195,15 +195,49 @@ class TasksPage(Gtk.Box):
         ]
         filtered.sort(key=lambda t: (1 if t.get("completed") else 0, prio_order.get(t.get("priority", "medium"), 1)))
 
-        if not filtered:
+        def _task_uid(t: dict[str, Any]) -> str:
+            return str(t.get("remote_uid") or f"{t['id']}@clockenstein-ng.local").strip()
+
+        all_by_uid = {_task_uid(t): t for t in tasks}
+        filtered_by_uid = {_task_uid(t): t for t in filtered}
+        children_map: dict[str, list[dict[str, Any]]] = {}
+        roots: list[dict[str, Any]] = []
+        for t in filtered:
+            p_uid = str(t.get("parent_uid") or "").strip()
+            if p_uid and p_uid in filtered_by_uid and p_uid != _task_uid(t):
+                children_map.setdefault(p_uid, []).append(t)
+            else:
+                roots.append(t)
+
+        ordered_rows: list[tuple[dict[str, Any], int]] = []
+        visited_ids: set[str] = set()
+
+        def _visit(node: dict[str, Any], depth: int) -> None:
+            nid = str(node.get("id") or "")
+            if nid in visited_ids:
+                return
+            visited_ids.add(nid)
+            ordered_rows.append((node, min(depth, 4)))
+            for child in children_map.get(_task_uid(node), []):
+                _visit(child, depth + 1)
+
+        for root in roots:
+            _visit(root, 0)
+        for leftover in filtered:
+            if str(leftover.get("id") or "") not in visited_ids:
+                _visit(leftover, 0)
+
+        if not ordered_rows:
             empty = Gtk.Label(label="Keine Aufgaben in dieser Ansicht.")
             empty.set_margin_top(28)
             empty.get_style_context().add_class("dim-label")
             self.list_box.add(empty)
         else:
-            for task in filtered:
+            for task, depth in ordered_rows:
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                 row.set_border_width(10)
+                if depth > 0:
+                    row.set_margin_start(depth * 24)
 
                 cb = Gtk.CheckButton()
                 cb.set_active(bool(task.get("completed")))
@@ -211,7 +245,8 @@ class TasksPage(Gtk.Box):
                 row.pack_start(cb, False, False, 0)
 
                 info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                title_esc = GLib.markup_escape_text(task["title"])
+                prefix = "↳ " if depth > 0 else ""
+                title_esc = GLib.markup_escape_text(f"{prefix}{task['title']}")
                 t_lbl = Gtk.Label()
                 if task.get("completed"):
                     t_lbl.set_markup(f"<s>{title_esc}</s>")
@@ -230,9 +265,18 @@ class TasksPage(Gtk.Box):
 
                 p_txt, p_col = prio_labels.get(task.get("priority", "medium"), ("Mittel", "#D97706"))
                 src = source_map.get(task.get("calendar_id"), {})
-                meta = f"<span foreground='{p_col}'><b>{p_txt}</b></span> · <tt>{task.get('duration_minutes', 30)} Min.</tt>"
+                meta = f"<span foreground='{p_col}'><b>{p_txt}</b></span>"
+                if not task.get("completed") and str(task.get("status") or "").upper() == "IN-PROCESS":
+                    meta += " · <span foreground='#0284C7'><b>In Bearbeitung</b></span>"
+                meta += f" · <tt>{task.get('duration_minutes', 30)} Min.</tt>"
+                if task.get("start_date"):
+                    meta += f" · Start <tt>{GLib.markup_escape_text(str(task['start_date']))}</tt>"
                 if task.get("due_date"):
-                    meta += f" · Fällig <tt>{task['due_date']}</tt>"
+                    meta += f" · Fällig <tt>{GLib.markup_escape_text(str(task['due_date']))}</tt>"
+                p_uid = str(task.get("parent_uid") or "").strip()
+                if p_uid and depth == 0 and p_uid in all_by_uid:
+                    p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
+                    meta += f" · Unteraufgabe von „{p_title}“"
                 if src:
                     meta += f" · <span foreground='{src.get('color', '#1E8E5A')}'>●</span> {GLib.markup_escape_text(src['name'])}"
                 if task.get("scheduled_event_id"):
@@ -265,8 +309,12 @@ class TasksPage(Gtk.Box):
             if t["id"] == task_id:
                 t["completed"] = done
                 if done:
+                    t["status"] = "COMPLETED"
+                    t["percent_complete"] = 100
                     t["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 else:
+                    t["status"] = "NEEDS-ACTION"
+                    t["percent_complete"] = 0
                     t.pop("completed_at", None)
         self.on_mutate()
         if self.on_task_upsert is not None:
@@ -290,10 +338,42 @@ class TasksPage(Gtk.Box):
                     self.on_task_delete(copy.deepcopy(old_src), old_task)
                 for meta_key in ("remote_uid", "remote_href", "remote_etag", "sync_pending"):
                     task.pop(meta_key, None)
+            if not updated.get("start_date"):
+                task.pop("start_date", None)
+                task.pop("start_time", None)
+                task.pop("start_all_day", None)
+            if not updated.get("due_date"):
+                task.pop("due_time", None)
+                task.pop("due_all_day", None)
+            if not updated.get("parent_uid"):
+                task.pop("parent_uid", None)
+            else:
+                # Sicherstellen, dass die verknuepfte Elternaufgabe dieselbe UID beim CalDAV-Push nutzt
+                p_uid = str(updated["parent_uid"]).strip()
+                for cand in store.get("tasks", []):
+                    cand_uid = str(cand.get("remote_uid") or f"{cand['id']}@clockenstein-ng.local").strip()
+                    if cand_uid == p_uid and not cand.get("remote_uid"):
+                        cand["remote_uid"] = p_uid
+                        break
             task.update(updated)
-            if task.get("completed") and not task.get("completed_at"):
-                task["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            elif not task.get("completed"):
+            if not task.get("start_date"):
+                task.pop("start_date", None)
+            if not task.get("parent_uid"):
+                task.pop("parent_uid", None)
+            st = str(task.get("status") or ("COMPLETED" if task.get("completed") else "NEEDS-ACTION")).upper()
+            task["status"] = st
+            task["completed"] = st == "COMPLETED"
+            if task["completed"]:
+                task["percent_complete"] = 100
+                if not task.get("completed_at"):
+                    task["completed_at"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            elif st == "IN-PROCESS":
+                pct = task.get("percent_complete")
+                if not isinstance(pct, int) or not (1 <= pct <= 99):
+                    task["percent_complete"] = 50
+                task.pop("completed_at", None)
+            else:
+                task["percent_complete"] = 0
                 task.pop("completed_at", None)
             self.on_mutate()
             if self.on_task_upsert is not None:

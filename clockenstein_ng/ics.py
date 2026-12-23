@@ -778,6 +778,7 @@ _MANAGED_VTODO_PROPS = frozenset(
         "STATUS",
         "PERCENT-COMPLETE",
         "COMPLETED",
+        "DTSTART",
         "DUE",
         "DURATION",
     }
@@ -800,7 +801,11 @@ def _sanitize_raw_ics_line(raw_line: str) -> str | None:
 
 
 def _append_extra_ics_lines(
-    lines: list[str], extra_lines: Any, managed_props: frozenset[str]
+    lines: list[str],
+    extra_lines: Any,
+    managed_props: frozenset[str],
+    *,
+    skip_parent_related_to: bool = False,
 ) -> None:
     if not isinstance(extra_lines, list):
         return
@@ -811,8 +816,14 @@ def _append_extra_ics_lines(
         parsed = _split_content_line(clean)
         if not parsed:
             continue
-        prop_name = parsed[0]
+        prop_name, params, _pval = parsed
         if prop_name in ("BEGIN", "END") or prop_name in managed_props:
+            continue
+        if (
+            skip_parent_related_to
+            and prop_name == "RELATED-TO"
+            and params.get("RELTYPE", "PARENT").upper() == "PARENT"
+        ):
             continue
         lines.append(_fold_ics_line(clean))
 
@@ -1003,7 +1014,8 @@ def _append_vtodo_lines(
     lines.append(f"PRIORITY:{prio_num}")
 
     completed = bool(task.get("completed", False))
-    if completed:
+    raw_status = str(task.get("status") or "").strip().upper()
+    if completed or raw_status == "COMPLETED":
         lines.append("STATUS:COMPLETED")
         lines.append("PERCENT-COMPLETE:100")
         comp_raw = str(task.get("completed_at") or "").strip()
@@ -1011,9 +1023,30 @@ def _append_vtodo_lines(
             lines.append(f"COMPLETED:{comp_raw}")
         else:
             lines.append(f"COMPLETED:{stamp}")
+    elif raw_status == "IN-PROCESS":
+        lines.append("STATUS:IN-PROCESS")
+        pct = task.get("percent_complete")
+        pct_val = int(pct) if isinstance(pct, int) and 1 <= pct <= 99 else 50
+        lines.append(f"PERCENT-COMPLETE:{pct_val}")
     else:
         lines.append("STATUS:NEEDS-ACTION")
         lines.append("PERCENT-COMPLETE:0")
+
+    start_raw = str(task.get("start_date") or "").strip()
+    if start_raw:
+        start_time = str(task.get("start_time") or "").strip()
+        try:
+            if start_time and not task.get("start_all_day", True):
+                start_dt = parse_dt(f"{start_raw[:10]}T{start_time[:5]}")
+                if use_utc:
+                    lines.append(f"DTSTART:{_format_local_to_utc_ics(start_dt)}")
+                else:
+                    lines.append(f"DTSTART:{start_dt.strftime('%Y%m%dT%H%M%S')}")
+            else:
+                start_dt = parse_dt(start_raw[:10])
+                lines.append(f"DTSTART;VALUE=DATE:{start_dt.strftime('%Y%m%d')}")
+        except Exception:
+            pass
 
     due_raw = str(task.get("due_date") or "").strip()
     if due_raw:
@@ -1031,11 +1064,20 @@ def _append_vtodo_lines(
         except Exception:
             pass
 
+    parent_uid = str(task.get("parent_uid") or "").strip()
+    if parent_uid:
+        lines.append(_fold_ics_line(f"RELATED-TO;RELTYPE=PARENT:{parent_uid}"))
+
     dur_mins = task.get("duration_minutes")
     if isinstance(dur_mins, int) and dur_mins > 0 and task.get("has_explicit_duration"):
         lines.append(f"DURATION:PT{dur_mins}M")
 
-    _append_extra_ics_lines(lines, task.get("extra_ics_lines"), _MANAGED_VTODO_PROPS)
+    _append_extra_ics_lines(
+        lines,
+        task.get("extra_ics_lines"),
+        _MANAGED_VTODO_PROPS,
+        skip_parent_related_to=True,
+    )
     _append_extra_ics_blocks(lines, task.get("extra_ics_subcomponents"))
     lines.append("END:VTODO")
 
@@ -1218,10 +1260,14 @@ def import_ics_components(
                     "priority": "medium",
                     "duration_minutes": 30,
                     "has_explicit_duration": False,
+                    "start_date": "",
+                    "start_all_day": True,
                     "due_date": "",
                     "due_all_day": True,
                     "completed": False,
                     "status": "",
+                    "percent_complete": None,
+                    "parent_uid": "",
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                 }
@@ -1393,7 +1439,9 @@ def import_ics_components(
                     current_task["completed"] = True
             elif base_key == "PERCENT-COMPLETE":
                 try:
-                    if int(val.strip()) >= 100:
+                    pct_val = max(0, min(100, int(val.strip())))
+                    current_task["percent_complete"] = pct_val
+                    if pct_val >= 100:
                         current_task["completed"] = True
                 except ValueError:
                     pass
@@ -1402,6 +1450,15 @@ def import_ics_components(
                 if comp_clean:
                     current_task["completed"] = True
                     current_task["completed_at"] = comp_clean
+            elif base_key == "DTSTART":
+                parsed = _parse_ics_dt(val, tzid, vtimezones)
+                if parsed:
+                    dt, is_all_day = parsed
+                    current_task["start_date"] = dt.strftime("%Y-%m-%d")
+                    start_is_all_day = is_all_day or (val_type == "DATE")
+                    current_task["start_all_day"] = start_is_all_day
+                    if not start_is_all_day:
+                        current_task["start_time"] = dt.strftime("%H:%M")
             elif base_key == "DUE":
                 parsed = _parse_ics_dt(val, tzid, vtimezones)
                 if parsed:
@@ -1411,6 +1468,15 @@ def import_ics_components(
                     current_task["due_all_day"] = due_is_all_day
                     if not due_is_all_day:
                         current_task["due_time"] = dt.strftime("%H:%M")
+            elif base_key == "RELATED-TO":
+                reltype = params.get("RELTYPE", "PARENT").upper()
+                rel_val = val.strip()
+                if reltype == "PARENT" and rel_val and not current_task.get("parent_uid"):
+                    current_task["parent_uid"] = rel_val
+                else:
+                    clean = _sanitize_raw_ics_line(line)
+                    if clean:
+                        current_task["extra_ics_lines"].append(clean)
             elif base_key == "DURATION":
                 dur = parse_ics_duration(val)
                 if dur is not None and dur.total_seconds() > 0:
@@ -1486,6 +1552,17 @@ def import_ics_components(
     for t_item in raw_tasks:
         if t_item.get("status") == "CANCELLED":
             continue
+        is_completed = bool(t_item.get("completed", False))
+        raw_st = str(t_item.get("status") or "").upper()
+        pct = t_item.get("percent_complete")
+        if is_completed or raw_st == "COMPLETED":
+            norm_status = "COMPLETED"
+            is_completed = True
+        elif raw_st == "IN-PROCESS" or (isinstance(pct, int) and 1 <= pct < 100 and not raw_st):
+            norm_status = "IN-PROCESS"
+        else:
+            norm_status = "NEEDS-ACTION"
+
         task_record: dict[str, Any] = {
             "id": f"task_{uuid.uuid4().hex[:8]}",
             "title": t_item.get("title") or "Importierte Aufgabe",
@@ -1494,10 +1571,20 @@ def import_ics_components(
             "duration_minutes": int(t_item.get("duration_minutes", 30)),
             "due_date": t_item.get("due_date", ""),
             "calendar_id": target_calendar_id,
-            "completed": bool(t_item.get("completed", False)),
+            "completed": is_completed,
+            "status": norm_status,
         }
+        if t_item.get("start_date"):
+            task_record["start_date"] = t_item["start_date"]
+        if t_item.get("start_time"):
+            task_record["start_time"] = t_item["start_time"]
+            task_record["start_all_day"] = False
         if t_item.get("remote_uid"):
             task_record["remote_uid"] = t_item["remote_uid"]
+        if t_item.get("parent_uid"):
+            task_record["parent_uid"] = t_item["parent_uid"]
+        if isinstance(pct, int):
+            task_record["percent_complete"] = pct
         if t_item.get("completed_at"):
             task_record["completed_at"] = t_item["completed_at"]
         if t_item.get("due_time"):

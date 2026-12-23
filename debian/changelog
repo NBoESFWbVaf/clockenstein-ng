@@ -1,3 +1,14 @@
+clockenstein-ng (1.12.0-1) unstable; urgency=medium
+
+  * Native VTODO-Kernfelder nach RFC 5545 fuer Nextcloud Tasks in GTK3 und
+    Web-Vorschau: Startdatum (DTSTART), dreistufiger Aufgabenstatus
+    (STATUS:NEEDS-ACTION, STATUS:IN-PROCESS inkl. PERCENT-COMPLETE,
+    STATUS:COMPLETED) sowie hierarchische Unteraufgaben ueber
+    RELATED-TO;RELTYPE=PARENT inklusive Zyklusschutz, eingerueckter
+    Baumdarstellung und verlustfreiem Erhalt von CHILD/SIBLING-Relationen.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 09:51:00 +0100
+
 clockenstein-ng (1.11.0-1) unstable; urgency=medium
 
   * Verlustfreier RFC-5545-Round-Trip fuer Nextcloud/CalDAV und .ics in GTK3
