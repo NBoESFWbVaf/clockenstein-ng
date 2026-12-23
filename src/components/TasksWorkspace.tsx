@@ -21,6 +21,7 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
+import { ModernDatePicker } from './ModernDatePicker';
 
 interface TasksWorkspaceProps {
   tasks: TaskItem[];
@@ -72,6 +73,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [closingEdit, setClosingEdit] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editPriority, setEditPriority] = useState<TaskPriority>('medium');
@@ -118,6 +120,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   };
 
   const startEdit = (task: TaskItem) => {
+    setClosingEdit(false);
     setEditingTaskId(task.id);
     setEditTitle(task.title);
     setEditNotes(task.notes || '');
@@ -127,24 +130,39 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     setEditCalendarId(task.calendarId || writableSources[0]?.id || sources[0]?.id || '');
   };
 
+  const finishCloseEdit = (after?: () => void) => {
+    if (closingEdit) return;
+    setClosingEdit(true);
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.setTimeout(() => {
+      if (after) after();
+      setEditingTaskId(null);
+      setClosingEdit(false);
+    }, reduced ? 0 : 500);
+  };
+
   const cancelEdit = () => {
-    setEditingTaskId(null);
+    finishCloseEdit();
   };
 
   const handleSaveEdit = (e: React.FormEvent, task: TaskItem) => {
     e.preventDefault();
     const trimmed = editTitle.trim();
     if (!trimmed) return;
-    onUpdateTask({
-      ...task,
-      title: trimmed,
-      notes: editNotes.trim() || undefined,
-      priority: editPriority,
-      durationMinutes: editDurationMinutes,
-      dueDate: editDueDate || undefined,
-      calendarId: editCalendarId || task.calendarId,
-    });
-    setEditingTaskId(null);
+    finishCloseEdit(() =>
+      onUpdateTask({
+        ...task,
+        title: trimmed,
+        notes: editNotes.trim() || undefined,
+        priority: editPriority,
+        durationMinutes: editDurationMinutes,
+        dueDate: editDueDate || undefined,
+        calendarId: editCalendarId || task.calendarId,
+      })
+    );
   };
 
   const handleTimebox = (task: TaskItem) => {
@@ -278,12 +296,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
               <option value={120}>120 Min. Zeitblock</option>
             </select>
 
-            <input
-              type="date"
-              aria-label="Fälligkeitsdatum"
+            <ModernDatePicker
+              compact
+              allowClear
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+              onChange={setDueDate}
+              placeholder="Fällig am…"
+              ariaLabel="Fälligkeitsdatum"
             />
 
             <select
@@ -341,7 +360,9 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         cancelEdit();
                       }
                     }}
-                    className="cn-inline-slide my-2.5 p-3.5 rounded-xl border border-emerald-600/50 dark:border-emerald-500/50 bg-slate-50/90 dark:bg-[#111821] space-y-2.5"
+                    className={`${
+                      closingEdit ? 'cn-inline-slide-out' : 'cn-inline-slide'
+                    } my-2.5 p-3.5 rounded-xl border border-emerald-600/50 dark:border-emerald-500/50 bg-slate-50/90 dark:bg-[#111821] space-y-2.5`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -392,12 +413,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         <option value={120}>120 Min. Zeitblock</option>
                       </select>
 
-                      <input
-                        type="date"
-                        aria-label="Fälligkeitsdatum bearbeiten"
+                      <ModernDatePicker
+                        compact
+                        allowClear
                         value={editDueDate}
-                        onChange={(e) => setEditDueDate(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                        onChange={setEditDueDate}
+                        placeholder="Kein Datum"
+                        ariaLabel="Fälligkeitsdatum bearbeiten"
                       />
 
                       <select

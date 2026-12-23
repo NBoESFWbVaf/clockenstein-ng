@@ -86,15 +86,13 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [until, setUntil] = useState(event?.recurrence?.until || '');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  // 500ms smooth slide-in & slide-out state
-  const [visible, setVisible] = useState(false);
+  // 500ms smooth slide-in & slide-out state (CSS keyframes ensure frame 1 never skips)
+  const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => setVisible(true));
     return () => {
-      window.cancelAnimationFrame(raf);
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
@@ -105,7 +103,7 @@ export const EventModal: React.FC<EventModalProps> = ({
     (afterClose?: () => void) => {
       if (closingRef.current) return;
       closingRef.current = true;
-      setVisible(false);
+      setClosing(true);
       const reduced =
         typeof window !== 'undefined' &&
         window.matchMedia &&
@@ -235,16 +233,16 @@ export const EventModal: React.FC<EventModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) animateClose();
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px] transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        visible ? 'opacity-100' : 'opacity-0'
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px] ${
+        closing ? 'cn-modal-backdrop-out' : 'cn-modal-backdrop-in'
       }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="event-modal-title"
     >
       <div
-        className={`w-full max-w-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          visible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-12 scale-[0.98] opacity-0'
+        className={`w-full max-w-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] ${
+          closing ? 'cn-modal-slide-out' : 'cn-modal-slide-in'
         }`}
       >
         {/* Header */}

@@ -29,14 +29,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [input, setInput] = useState('');
   const [calendarId, setCalendarId] = useState(writableSources[0]?.id || sources[0]?.id || '');
 
-  const [visible, setVisible] = useState(false);
+  const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => setVisible(true));
     return () => {
-      window.cancelAnimationFrame(raf);
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
@@ -47,7 +45,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     (afterClose?: () => void) => {
       if (closingRef.current) return;
       closingRef.current = true;
-      setVisible(false);
+      setClosing(true);
       const reduced =
         typeof window !== 'undefined' &&
         window.matchMedia &&
@@ -92,16 +90,16 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) animateClose();
       }}
-      className={`fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-slate-950/50 backdrop-blur-[1px] transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        visible ? 'opacity-100' : 'opacity-0'
+      className={`fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-slate-950/50 backdrop-blur-[1px] ${
+        closing ? 'cn-modal-backdrop-out' : 'cn-modal-backdrop-in'
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="Schnelleingabe"
     >
       <div
-        className={`w-full max-w-lg bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          visible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-12 scale-[0.98] opacity-0'
+        className={`w-full max-w-lg bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden ${
+          closing ? 'cn-modal-slide-out' : 'cn-modal-slide-in'
         }`}
       >
         <form onSubmit={handleSubmit}>

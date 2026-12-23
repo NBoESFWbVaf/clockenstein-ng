@@ -67,10 +67,50 @@
   }
 }
 
+@keyframes cnModalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cnModalBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes cnModalSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cnModalSlideOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.97);
+  }
+}
+
 @keyframes cnInlineSlide {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-16px);
   }
   to {
     opacity: 1;
@@ -78,12 +118,43 @@
   }
 }
 
+@keyframes cnInlineSlideOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+
 .cn-popover-slide {
-  animation: cnPopoverSlide 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cnPopoverSlide 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cn-modal-backdrop-in {
+  animation: cnModalBackdropIn 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cn-modal-backdrop-out {
+  animation: cnModalBackdropOut 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cn-modal-slide-in {
+  animation: cnModalSlideIn 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cn-modal-slide-out {
+  animation: cnModalSlideOut 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .cn-inline-slide {
   animation: cnInlineSlide 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cn-inline-slide-out {
+  animation: cnInlineSlideOut 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

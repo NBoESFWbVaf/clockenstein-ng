@@ -138,7 +138,9 @@ class TimelineCanvas(Gtk.DrawingArea):
             return min(24.0 * 60.0, we_min + ((y - early_h - core_total_h) / off_h) * 60.0)
         return we_min
 
-    def animate_collapse(self, collapse: bool, duration_ms: int = 500) -> None:
+    def animate_collapse(
+        self, collapse: bool, duration_ms: int = 500, anchor: str = "default"
+    ) -> None:
         if self._anim_source_id:
             GLib.source_remove(self._anim_source_id)
             self._anim_source_id = 0
@@ -156,7 +158,19 @@ class TimelineCanvas(Gtk.DrawingArea):
         duration_s = max(0.05, duration_ms / 1000.0)
         vadj = self.scrolled_window.get_vadjustment() if self.scrolled_window is not None else None
         start_scroll = vadj.get_value() if vadj is not None else 0.0
-        target_scroll = 0.0 if collapse else float(max(0, (self.work_start - 1) * HOUR_HEIGHT))
+        if collapse:
+            target_scroll = 0.0
+        elif anchor == "top":
+            target_scroll = 0.0
+        elif anchor == "bottom":
+            viewport_h = (
+                float(self.scrolled_window.get_allocated_height())
+                if self.scrolled_window is not None
+                else 600.0
+            )
+            target_scroll = max(0.0, float(24 * HOUR_HEIGHT) - viewport_h)
+        else:
+            target_scroll = float(max(0, (self.work_start - 1) * HOUR_HEIGHT))
 
         def _tick() -> bool:
             elapsed = time.monotonic() - start_t
@@ -1269,7 +1283,9 @@ class CalendarViewsWidget(Gtk.Box):
         else:
             bot_btn = None
 
-        def _toggle_off_hours_animated(_btn: Gtk.Button, collapse_now: bool) -> None:
+        def _toggle_off_hours_animated(
+            _btn: Gtk.Button, collapse_now: bool, anchor: str = "default"
+        ) -> None:
             self._off_hours_collapsed = collapse_now
             recollapse_revealer.set_reveal_child(not collapse_now and collapse_setting)
             if top_btn is not None:
@@ -1280,13 +1296,13 @@ class CalendarViewsWidget(Gtk.Box):
                 Gtk.PolicyType.NEVER,
                 Gtk.PolicyType.AUTOMATIC if collapse_now else Gtk.PolicyType.ALWAYS,
             )
-            canvas.animate_collapse(collapse_now, duration_ms=500)
+            canvas.animate_collapse(collapse_now, duration_ms=500, anchor=anchor)
 
-        recollapse_btn.connect("clicked", _toggle_off_hours_animated, True)
+        recollapse_btn.connect("clicked", _toggle_off_hours_animated, True, "default")
         if top_btn is not None:
-            top_btn.connect("clicked", _toggle_off_hours_animated, False)
+            top_btn.connect("clicked", _toggle_off_hours_animated, False, "top")
         if bot_btn is not None:
-            bot_btn.connect("clicked", _toggle_off_hours_animated, False)
+            bot_btn.connect("clicked", _toggle_off_hours_animated, False, "bottom")
 
         scrolled.add(scroll_body)
         timeline_col.pack_start(scrolled, True, True, 0)

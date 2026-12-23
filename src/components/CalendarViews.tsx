@@ -105,6 +105,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
   const [collapseProgress, setCollapseProgress] = useState<number>(collapseOffHours ? 1 : 0);
   const collapseProgressRef = useRef<number>(collapseOffHours ? 1 : 0);
+  const collapseAnchorRef = useRef<'top' | 'bottom' | 'default'>('default');
   const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null);
   const [dragOverAllDayKey, setDragOverAllDayKey] = useState<string | null>(null);
   const [timelineDrag, setTimelineDrag] = useState<TimelineDragState | null>(null);
@@ -126,6 +127,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   });
 
   useEffect(() => {
+    collapseAnchorRef.current = 'default';
     setOffHoursCollapsed(collapseOffHours);
   }, [collapseOffHours]);
 
@@ -153,16 +155,29 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     const startTs = performance.now();
     const scrollEl = scrollContainerRef.current;
     const startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
-    const targetScrollTop = offHoursCollapsed
-      ? 0
-      : Math.max(0, (Math.max(0, Math.min(22, workdayStartHour)) - 1) * HOUR_HEIGHT);
+    const anchor = collapseAnchorRef.current;
+    let targetScrollTop = 0;
+    if (!offHoursCollapsed) {
+      if (anchor === 'top') {
+        targetScrollTop = 0;
+      } else if (anchor === 'bottom') {
+        const fullHeight = 24 * HOUR_HEIGHT;
+        const viewportH = scrollEl ? scrollEl.clientHeight : 600;
+        targetScrollTop = Math.max(0, fullHeight - viewportH);
+      } else {
+        targetScrollTop = Math.max(
+          0,
+          (Math.max(0, Math.min(22, workdayStartHour)) - 1) * HOUR_HEIGHT
+        );
+      }
+    }
     let rafId = 0;
 
     const easeInOutCubic = (t: number) =>
       t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
     const step = (nowTs: number) => {
-      const elapsed = nowTs - startTs;
+      const elapsed = Math.max(0, nowTs - startTs);
       const rawT = Math.min(1, elapsed / durationMs);
       const eased = easeInOutCubic(rawT);
       const nextProgress = from + (target - from) * eased;
@@ -1136,7 +1151,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             <button
               type="button"
               tabIndex={!offHoursCollapsed ? 0 : -1}
-              onClick={() => setOffHoursCollapsed(true)}
+              onClick={() => {
+                collapseAnchorRef.current = 'default';
+                setOffHoursCollapsed(true);
+              }}
               className="w-full px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111821] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
             >
               <ChevronDown className="w-3.5 h-3.5" />
@@ -1158,7 +1176,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             {safeStart > 0 && topBarHeight > 0.5 && (
               <button
                 type="button"
-                onClick={() => setOffHoursCollapsed(false)}
+                onClick={() => {
+                  collapseAnchorRef.current = 'top';
+                  setOffHoursCollapsed(false);
+                }}
                 style={{ height: `${topBarHeight}px`, opacity: p }}
                 className="w-full shrink-0 overflow-hidden px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
               >
@@ -1454,7 +1475,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             {safeEnd < 24 && bottomBarHeight > 0.5 && (
               <button
                 type="button"
-                onClick={() => setOffHoursCollapsed(false)}
+                onClick={() => {
+                  collapseAnchorRef.current = 'bottom';
+                  setOffHoursCollapsed(false);
+                }}
                 style={{ height: `${bottomBarHeight}px`, opacity: p }}
                 className="w-full shrink-0 mt-auto overflow-hidden px-3 border-t border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1117] hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
               >
