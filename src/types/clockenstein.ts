@@ -23,6 +23,8 @@ export interface RecurrenceRule {
 
 export type AlarmAction = 'DISPLAY' | 'EMAIL' | 'AUDIO';
 
+export type EventTransparency = 'OPAQUE' | 'TRANSPARENT';
+
 export interface CalendarAlarm {
   id: string;
   action: AlarmAction;
@@ -71,6 +73,14 @@ export interface CalendarEvent {
   remoteUid?: string;
   recurrenceId?: string;
   status?: string;
+  categories?: string[];
+  classification?: string; // RFC 5545 CLASS (PUBLIC / PRIVATE / CONFIDENTIAL)
+  transp?: EventTransparency; // RFC 5545 TRANSP (OPAQUE / TRANSPARENT)
+  url?: string; // RFC 5545 URL
+  resources?: string[]; // RFC 5545 RESOURCES
+  sequence?: number; // RFC 5545 SEQUENCE
+  createdAt?: string; // RFC 5545 CREATED (UTC ICS or ISO)
+  lastModified?: string; // RFC 5545 LAST-MODIFIED (UTC ICS or ISO)
   linkedTaskId?: string;
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
@@ -91,6 +101,10 @@ export interface ExpandedEventInstance {
   alarms?: CalendarAlarm[];
   isRecurring: boolean;
   recurrence?: RecurrenceRule;
+  transp?: EventTransparency;
+  categories?: string[];
+  classification?: string;
+  url?: string;
   linkedTaskId?: string;
 }
 
@@ -119,6 +133,12 @@ export interface TaskItem {
   exdates?: string[];
   rdates?: string[];
   alarms?: CalendarAlarm[];
+  categories?: string[];
+  classification?: string;
+  url?: string;
+  resources?: string[];
+  sequence?: number;
+  lastModified?: string;
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
 }

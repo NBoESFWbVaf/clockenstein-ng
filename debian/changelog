@@ -1,3 +1,13 @@
+clockenstein-ng (1.15.0-1) unstable; urgency=medium
+
+  * RFC-5545-Metadaten und Sync-Hygiene fuer Nextcloud in GTK3 und Web-Vorschau:
+    Native Unterstuetzung fuer CATEGORIES (Tags), CLASS (PUBLIC/PRIVATE/CONFIDENTIAL),
+    TRANSP (OPAQUE/TRANSPARENT inkl. Ignorieren freier Termine bei Konfliktpruefung
+    und Zeitblockung), sichere http(s)-URL-Links, RESOURCES sowie automatische
+    Pflege von SEQUENCE (Auto-Inkrement), CREATED und LAST-MODIFIED (UTC).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 11:05:00 +0100
+
 clockenstein-ng (1.14.0-1) unstable; urgency=medium
 
   * Erweiterte RFC-5545-VALARM-Engine fuer Termine (VEVENT) und Aufgaben

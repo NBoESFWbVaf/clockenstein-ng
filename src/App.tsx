@@ -56,7 +56,7 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from './utils/dateUtils';
-import { getEffectiveAlarms } from './utils/icsUtils';
+import { getEffectiveAlarms, touchSyncMetadata } from './utils/icsUtils';
 import { playNotificationSound } from './utils/soundUtils';
 
 const STORAGE_KEYS = {
@@ -518,25 +518,34 @@ export default function App() {
         const src = sources.find((s) => s.id === ev.calendarId);
         if (src?.readOnly || src?.syncStatus === 'offline_readonly') return ev;
         const allDay = newAllDay !== undefined ? newAllDay : ev.allDay;
-        return {
-          ...ev,
-          allDay,
-          start: allDay ? `${toDateKey(newStart)}T00:00` : toLocalDateTimeInput(newStart),
-          end: allDay ? `${toDateKey(newEnd)}T23:59` : toLocalDateTimeInput(newEnd),
-        };
+        return touchSyncMetadata(
+          {
+            ...ev,
+            allDay,
+            start: allDay ? `${toDateKey(newStart)}T00:00` : toLocalDateTimeInput(newStart),
+            end: allDay ? `${toDateKey(newEnd)}T23:59` : toLocalDateTimeInput(newEnd),
+          },
+          { isNew: false, prev: ev, isTask: false }
+        );
       })
     );
   };
 
   const handleDuplicateEvent = (ev: CalendarEvent) => {
-    const copy: CalendarEvent = {
-      ...ev,
-      id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      title: `${ev.title} (Kopie)`,
-      remoteUid: undefined,
-      recurrenceId: undefined,
-      extraIcsSiblings: undefined,
-    };
+    const copy: CalendarEvent = touchSyncMetadata(
+      {
+        ...ev,
+        id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: `${ev.title} (Kopie)`,
+        remoteUid: undefined,
+        recurrenceId: undefined,
+        extraIcsSiblings: undefined,
+        sequence: undefined,
+        createdAt: undefined,
+        lastModified: undefined,
+      },
+      { isNew: true, isTask: false }
+    );
     setEvents((prev) => [...prev, copy]);
     setEditingEventId(null);
   };
@@ -866,20 +875,29 @@ export default function App() {
                     if (nextCompleted) {
                       const res = advanceRecurringTask(t);
                       if (res.advanced) {
-                        return res.updatedTask;
+                        return touchSyncMetadata(res.updatedTask, {
+                          isNew: false,
+                          prev: t,
+                          isTask: true,
+                        });
                       }
                     }
                     const nowUtc = new Date()
                       .toISOString()
                       .replace(/[-:]/g, '')
                       .replace(/\.\d{3}Z$/, 'Z');
-                    return {
-                      ...t,
-                      completed: nextCompleted,
-                      status: nextCompleted ? 'COMPLETED' : 'NEEDS-ACTION',
-                      percentComplete: nextCompleted ? 100 : 0,
-                      completedAt: nextCompleted ? nowUtc : undefined,
-                    };
+                    return touchSyncMetadata(
+                      {
+                        ...t,
+                        completed: nextCompleted,
+                        status: (nextCompleted
+                          ? 'COMPLETED'
+                          : 'NEEDS-ACTION') as typeof t.status,
+                        percentComplete: nextCompleted ? 100 : 0,
+                        completedAt: nextCompleted ? nowUtc : undefined,
+                      },
+                      { isNew: false, prev: t, isTask: true }
+                    );
                   })
                 )
               }
@@ -1034,8 +1052,9 @@ export default function App() {
           sources={sources}
           selectedDate={selectedDate}
           onCreate={(ev) => {
-            setEvents((prev) => [...prev, ev]);
-            setSelectedDate(parseLocalDateTime(ev.start));
+            const stamped = touchSyncMetadata(ev, { isNew: true, isTask: false });
+            setEvents((prev) => [...prev, stamped]);
+            setSelectedDate(parseLocalDateTime(stamped.start));
           }}
           onClose={() => setQuickAddOpen(false)}
         />

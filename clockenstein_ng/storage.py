@@ -674,6 +674,8 @@ def find_conflicts(
     for inst_start, inst_end, ev in get_day_instances(store, start_dt.date(), only_visible=False):
         if ev.get("all_day"):
             continue
+        if str(ev.get("transp") or "").strip().upper() == "TRANSPARENT":
+            continue
         if exclude_event_id and ev.get("id") == exclude_event_id:
             continue
         if inst_start < end_dt and inst_end > start_dt:

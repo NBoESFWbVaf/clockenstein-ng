@@ -22,6 +22,7 @@ from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget, SidebarMiniCalendar
 from .daemon import send_desktop_notification
 from .dialogs import open_event_editor_dialog, open_quick_add_dialog, open_settings_dialog
+from .ics import touch_sync_metadata
 from .storage import (
     GERMAN_MONTHS,
     default_store,
@@ -995,8 +996,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 for rec_key in ("rrule", "exdates", "rdates"):
                     if rec_key in old_ev and rec_key not in payload:
                         payload[rec_key] = old_ev[rec_key]
+            touch_sync_metadata(payload, is_new=False, prev=old_ev, is_task=False)
             events[idx] = payload
         else:
+            touch_sync_metadata(payload, is_new=True, is_task=False)
             events.append(payload)
 
         self.persist_and_refresh()
@@ -1023,6 +1026,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             else:
                 ev["start"] = new_start.strftime("%Y-%m-%dT%H:%M")
                 ev["end"] = new_end.strftime("%Y-%m-%dT%H:%M")
+            touch_sync_metadata(ev, is_new=False, prev=ev, is_task=False)
             self.persist_and_refresh()
             self._push_event_async(event_id)
             return
@@ -1051,8 +1055,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             "sync_pending",
             "recurrence_id",
             "extra_ics_siblings",
+            "sequence",
+            "created_at",
+            "last_modified",
         ):
             cloned.pop(meta_key, None)
+        touch_sync_metadata(cloned, is_new=True, is_task=False)
         self.store["events"].append(cloned)
         self.persist_and_refresh()
         self._push_event_async(cloned["id"])

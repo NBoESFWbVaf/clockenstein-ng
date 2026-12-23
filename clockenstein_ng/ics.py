@@ -980,6 +980,14 @@ _MANAGED_VEVENT_PROPS = frozenset(
         "RECURRENCE-ID",
         "EXDATE",
         "RDATE",
+        "CATEGORIES",
+        "CLASS",
+        "TRANSP",
+        "URL",
+        "RESOURCES",
+        "SEQUENCE",
+        "CREATED",
+        "LAST-MODIFIED",
     }
 )
 
@@ -999,10 +1007,219 @@ _MANAGED_VTODO_PROPS = frozenset(
         "RRULE",
         "EXDATE",
         "RDATE",
+        "CATEGORIES",
+        "CLASS",
+        "URL",
+        "RESOURCES",
+        "SEQUENCE",
+        "CREATED",
+        "LAST-MODIFIED",
     }
 )
 
 _SIMPLE_VALARM_PROPS = frozenset({"ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY"})
+
+
+def now_utc_ics_stamp() -> str:
+    """Aktueller UTC-Zeitstempel im RFC-5545-Format YYYYMMDDTHHMMSSZ."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _to_utc_ics_stamp(raw: Any) -> str:
+    """Normalisiert RFC-5545- oder ISO-Zeitstempel zu YYYYMMDDTHHMMSSZ."""
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if re.fullmatch(r"\d{8}T\d{6}Z", val):
+        return val
+    parsed_ics = _parse_ics_dt(val)
+    if parsed_ics is not None:
+        return _format_local_to_utc_ics(parsed_ics[0])
+    try:
+        iso_clean = val[:-1] + "+00:00" if val.endswith("Z") else val
+        dt = datetime.fromisoformat(iso_clean)
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return _format_local_to_utc_ics(dt)
+    except ValueError:
+        return ""
+
+
+def _split_escaped_list(raw: str) -> list[str]:
+    """Trennt kommagetrennte RFC-5545-Textlisten (CATEGORIES, RESOURCES) unter Beachtung von \\,-Escapes."""
+    tokens: list[str] = []
+    buf: list[str] = []
+    idx = 0
+    length = len(raw)
+    while idx < length:
+        ch = raw[idx]
+        if ch == "\\" and idx + 1 < length:
+            buf.append(ch)
+            buf.append(raw[idx + 1])
+            idx += 2
+            continue
+        if ch == ",":
+            tokens.append("".join(buf))
+            buf = []
+            idx += 1
+            continue
+        buf.append(ch)
+        idx += 1
+    tokens.append("".join(buf))
+
+    out: list[str] = []
+    seen_lower: set[str] = set()
+    for tok in tokens:
+        clean = _unescape(tok).strip()
+        if clean and clean.lower() not in seen_lower:
+            seen_lower.add(clean.lower())
+            out.append(clean)
+    return out
+
+
+def parse_tag_list_input(raw: str) -> list[str]:
+    """Parst Benutzereingaben ('Arbeit, Projekt') zu einer deduplizierten Liste."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in str(raw or "").split(","):
+        clean = part.strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            out.append(clean)
+    return out
+
+
+def is_safe_http_url(raw: str) -> bool:
+    """Prueft, ob eine URL ein sicheres http(s)-Schema fuer anklickbare Links nutzt."""
+    val = str(raw or "").strip().lower()
+    return val.startswith("https://") or val.startswith("http://")
+
+
+def get_effective_metadata(item: dict[str, Any], is_task: bool = False) -> dict[str, Any]:
+    """Liest native Metadaten (CATEGORIES, CLASS, TRANSP, URL, RESOURCES, SEQUENCE, CREATED, LAST-MODIFIED) inkl. Migration aus extra_ics_lines."""
+    categories: list[str] = []
+    has_native_cats = "categories" in item and isinstance(item.get("categories"), list)
+    if has_native_cats:
+        seen_c: set[str] = set()
+        for c in item["categories"]:
+            cs = str(c).strip()
+            if cs and cs.lower() not in seen_c:
+                seen_c.add(cs.lower())
+                categories.append(cs)
+
+    resources: list[str] = []
+    has_native_res = "resources" in item and isinstance(item.get("resources"), list)
+    if has_native_res:
+        seen_r: set[str] = set()
+        for r in item["resources"]:
+            rs = str(r).strip()
+            if rs and rs.lower() not in seen_r:
+                seen_r.add(rs.lower())
+                resources.append(rs)
+
+    classification = str(item.get("classification") or "").strip().upper()
+    transp = "" if is_task else str(item.get("transp") or "").strip().upper()
+    url = str(item.get("url") or "").strip()
+    sequence: int | None = (
+        int(item["sequence"])
+        if isinstance(item.get("sequence"), int) and not isinstance(item.get("sequence"), bool) and item["sequence"] >= 0
+        else None
+    )
+    created_at = _to_utc_ics_stamp(item.get("created_at"))
+    last_modified = _to_utc_ics_stamp(item.get("last_modified"))
+
+    # Migration aelterer Store-Eintraege (v1.11-v1.14), die diese Properties noch in extra_ics_lines trugen
+    for raw in item.get("extra_ics_lines") or []:
+        if not isinstance(raw, str):
+            continue
+        parsed = _split_content_line(raw.strip())
+        if not parsed:
+            continue
+        pname, _params, pval = parsed
+        if pname == "CATEGORIES" and not has_native_cats:
+            for c in _split_escaped_list(pval):
+                if c.lower() not in {x.lower() for x in categories}:
+                    categories.append(c)
+        elif pname == "RESOURCES" and not has_native_res:
+            for r in _split_escaped_list(pval):
+                if r.lower() not in {x.lower() for x in resources}:
+                    resources.append(r)
+        elif pname == "CLASS" and not classification and "classification" not in item:
+            classification = pval.strip().upper()
+        elif pname == "TRANSP" and not is_task and not transp and "transp" not in item:
+            t_up = pval.strip().upper()
+            if t_up in ("OPAQUE", "TRANSPARENT"):
+                transp = t_up
+        elif pname == "URL" and not url and "url" not in item:
+            url = pval.strip()
+        elif pname == "SEQUENCE" and sequence is None:
+            try:
+                sv = int(pval.strip())
+                if sv >= 0:
+                    sequence = sv
+            except ValueError:
+                pass
+        elif pname == "CREATED" and not created_at:
+            created_at = _to_utc_ics_stamp(pval)
+        elif pname == "LAST-MODIFIED" and not last_modified:
+            last_modified = _to_utc_ics_stamp(pval)
+
+    return {
+        "categories": categories,
+        "classification": classification,
+        "transp": transp,
+        "url": url,
+        "resources": resources,
+        "sequence": sequence,
+        "created_at": created_at,
+        "last_modified": last_modified,
+    }
+
+
+def strip_managed_extra_lines(extra_lines: Any, is_task: bool = False) -> list[str]:
+    """Entfernt Properties aus extra_ics_lines, die nun nativ verwaltet werden."""
+    if not isinstance(extra_lines, list):
+        return []
+    managed = _MANAGED_VTODO_PROPS if is_task else _MANAGED_VEVENT_PROPS
+    kept: list[str] = []
+    for raw in extra_lines:
+        clean = _sanitize_raw_ics_line(raw)
+        if not clean:
+            continue
+        parsed = _split_content_line(clean)
+        if not parsed or parsed[0] in managed:
+            continue
+        kept.append(clean)
+    return kept
+
+
+def touch_sync_metadata(
+    item: dict[str, Any],
+    *,
+    is_new: bool = False,
+    prev: dict[str, Any] | None = None,
+    is_task: bool = False,
+) -> None:
+    """Aktualisiert SEQUENCE, CREATED und LAST-MODIFIED automatisch fuer saubere CalDAV-Sync-Hygiene."""
+    now_stamp = now_utc_ics_stamp()
+    if is_new:
+        item["sequence"] = 0
+        if not _to_utc_ics_stamp(item.get("created_at")):
+            item["created_at"] = now_stamp
+        item["last_modified"] = now_stamp
+    else:
+        base_meta = get_effective_metadata(prev if prev is not None else item, is_task=is_task)
+        prev_seq = base_meta["sequence"] if isinstance(base_meta["sequence"], int) else 0
+        item["sequence"] = prev_seq + 1
+        item["created_at"] = base_meta["created_at"] or _to_utc_ics_stamp(item.get("created_at")) or now_stamp
+        item["last_modified"] = now_stamp
+
+    if isinstance(item.get("extra_ics_lines"), list):
+        cleaned = strip_managed_extra_lines(item["extra_ics_lines"], is_task=is_task)
+        if cleaned:
+            item["extra_ics_lines"] = cleaned
+        else:
+            item.pop("extra_ics_lines", None)
 
 
 def _sanitize_raw_ics_line(raw_line: str) -> str | None:
@@ -1481,6 +1698,24 @@ def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_u
             ]
             lines.append(_fold_ics_line(f"RDATE:{','.join(formatted)}"))
 
+    meta = get_effective_metadata(ev, is_task=False)
+    if meta["categories"]:
+        lines.append(_fold_ics_line(f"CATEGORIES:{','.join(_escape(c) for c in meta['categories'])}"))
+    if meta["classification"]:
+        lines.append(f"CLASS:{meta['classification']}")
+    if meta["transp"] in ("OPAQUE", "TRANSPARENT"):
+        lines.append(f"TRANSP:{meta['transp']}")
+    if meta["url"]:
+        lines.append(_fold_ics_line(f"URL:{meta['url']}"))
+    if meta["resources"]:
+        lines.append(_fold_ics_line(f"RESOURCES:{','.join(_escape(r) for r in meta['resources'])}"))
+    if isinstance(meta["sequence"], int):
+        lines.append(f"SEQUENCE:{meta['sequence']}")
+    if meta["created_at"]:
+        lines.append(f"CREATED:{meta['created_at']}")
+    if meta["last_modified"]:
+        lines.append(f"LAST-MODIFIED:{meta['last_modified']}")
+
     _append_extra_ics_lines(lines, ev.get("extra_ics_lines"), _MANAGED_VEVENT_PROPS)
 
     ev_title = str(ev.get("title") or "Erinnerung")
@@ -1641,6 +1876,22 @@ def _append_vtodo_lines(
 
     _format_task_date_list("EXDATE", task.get("exdates"))
     _format_task_date_list("RDATE", task.get("rdates"))
+
+    tmeta = get_effective_metadata(task, is_task=True)
+    if tmeta["categories"]:
+        lines.append(_fold_ics_line(f"CATEGORIES:{','.join(_escape(c) for c in tmeta['categories'])}"))
+    if tmeta["classification"]:
+        lines.append(f"CLASS:{tmeta['classification']}")
+    if tmeta["url"]:
+        lines.append(_fold_ics_line(f"URL:{tmeta['url']}"))
+    if tmeta["resources"]:
+        lines.append(_fold_ics_line(f"RESOURCES:{','.join(_escape(r) for r in tmeta['resources'])}"))
+    if isinstance(tmeta["sequence"], int):
+        lines.append(f"SEQUENCE:{tmeta['sequence']}")
+    if tmeta["created_at"]:
+        lines.append(f"CREATED:{tmeta['created_at']}")
+    if tmeta["last_modified"]:
+        lines.append(f"LAST-MODIFIED:{tmeta['last_modified']}")
 
     _append_extra_ics_lines(
         lines,
@@ -1822,6 +2073,14 @@ def import_ics_components(
                     "exdates": [],
                     "rdates": [],
                     "status": "",
+                    "categories": [],
+                    "classification": "",
+                    "transp": "",
+                    "url": "",
+                    "resources": [],
+                    "sequence": None,
+                    "created_at": "",
+                    "last_modified": "",
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                     "raw_block_lines": [line],
@@ -1846,6 +2105,13 @@ def import_ics_components(
                     "exdates": [],
                     "rdates": [],
                     "alarms": [],
+                    "categories": [],
+                    "classification": "",
+                    "url": "",
+                    "resources": [],
+                    "sequence": None,
+                    "created_at": "",
+                    "last_modified": "",
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                 }
@@ -1998,6 +2264,45 @@ def import_ics_components(
                         )
                         if formatted not in current_event["rdates"]:
                             current_event["rdates"].append(formatted)
+            elif base_key == "CATEGORIES":
+                existing_low = {c.lower() for c in current_event["categories"]}
+                for cat in _split_escaped_list(val):
+                    if cat.lower() not in existing_low:
+                        existing_low.add(cat.lower())
+                        current_event["categories"].append(cat)
+            elif base_key == "CLASS":
+                cls_val = val.strip().upper()
+                if cls_val:
+                    current_event["classification"] = cls_val
+            elif base_key == "TRANSP":
+                tr_val = val.strip().upper()
+                if tr_val in ("OPAQUE", "TRANSPARENT"):
+                    current_event["transp"] = tr_val
+            elif base_key == "URL":
+                url_val = val.strip()
+                if url_val:
+                    current_event["url"] = url_val
+            elif base_key == "RESOURCES":
+                existing_low = {r.lower() for r in current_event["resources"]}
+                for res in _split_escaped_list(val):
+                    if res.lower() not in existing_low:
+                        existing_low.add(res.lower())
+                        current_event["resources"].append(res)
+            elif base_key == "SEQUENCE":
+                try:
+                    sv = int(val.strip())
+                    if sv >= 0:
+                        current_event["sequence"] = sv
+                except ValueError:
+                    pass
+            elif base_key == "CREATED":
+                c_stamp = _to_utc_ics_stamp(val)
+                if c_stamp:
+                    current_event["created_at"] = c_stamp
+            elif base_key == "LAST-MODIFIED":
+                lm_stamp = _to_utc_ics_stamp(val)
+                if lm_stamp:
+                    current_event["last_modified"] = lm_stamp
             elif base_key not in _MANAGED_VEVENT_PROPS:
                 clean = _sanitize_raw_ics_line(line)
                 if clean:
@@ -2092,6 +2397,41 @@ def import_ics_components(
                         )
                         if formatted not in current_task["rdates"]:
                             current_task["rdates"].append(formatted)
+            elif base_key == "CATEGORIES":
+                existing_low = {c.lower() for c in current_task["categories"]}
+                for cat in _split_escaped_list(val):
+                    if cat.lower() not in existing_low:
+                        existing_low.add(cat.lower())
+                        current_task["categories"].append(cat)
+            elif base_key == "CLASS":
+                cls_val = val.strip().upper()
+                if cls_val:
+                    current_task["classification"] = cls_val
+            elif base_key == "URL":
+                url_val = val.strip()
+                if url_val:
+                    current_task["url"] = url_val
+            elif base_key == "RESOURCES":
+                existing_low = {r.lower() for r in current_task["resources"]}
+                for res in _split_escaped_list(val):
+                    if res.lower() not in existing_low:
+                        existing_low.add(res.lower())
+                        current_task["resources"].append(res)
+            elif base_key == "SEQUENCE":
+                try:
+                    sv = int(val.strip())
+                    if sv >= 0:
+                        current_task["sequence"] = sv
+                except ValueError:
+                    pass
+            elif base_key == "CREATED":
+                c_stamp = _to_utc_ics_stamp(val)
+                if c_stamp:
+                    current_task["created_at"] = c_stamp
+            elif base_key == "LAST-MODIFIED":
+                lm_stamp = _to_utc_ics_stamp(val)
+                if lm_stamp:
+                    current_task["last_modified"] = lm_stamp
             elif base_key not in _MANAGED_VTODO_PROPS:
                 clean = _sanitize_raw_ics_line(line)
                 if clean:
@@ -2147,6 +2487,22 @@ def import_ics_components(
             event_record["remote_uid"] = uid
         if item.get("recurrence_id"):
             event_record["recurrence_id"] = item["recurrence_id"]
+        if item.get("categories"):
+            event_record["categories"] = list(item["categories"])
+        if item.get("classification"):
+            event_record["classification"] = item["classification"]
+        if item.get("transp"):
+            event_record["transp"] = item["transp"]
+        if item.get("url"):
+            event_record["url"] = item["url"]
+        if item.get("resources"):
+            event_record["resources"] = list(item["resources"])
+        if isinstance(item.get("sequence"), int):
+            event_record["sequence"] = item["sequence"]
+        if item.get("created_at"):
+            event_record["created_at"] = item["created_at"]
+        if item.get("last_modified"):
+            event_record["last_modified"] = item["last_modified"]
         if item.get("extra_ics_lines"):
             event_record["extra_ics_lines"] = list(item["extra_ics_lines"])
         if item.get("extra_ics_subcomponents"):
@@ -2213,6 +2569,20 @@ def import_ics_components(
             task_record["rdates"] = list(t_item["rdates"])
         if t_item.get("alarms"):
             task_record["alarms"] = [dict(a) for a in t_item["alarms"]]
+        if t_item.get("categories"):
+            task_record["categories"] = list(t_item["categories"])
+        if t_item.get("classification"):
+            task_record["classification"] = t_item["classification"]
+        if t_item.get("url"):
+            task_record["url"] = t_item["url"]
+        if t_item.get("resources"):
+            task_record["resources"] = list(t_item["resources"])
+        if isinstance(t_item.get("sequence"), int):
+            task_record["sequence"] = t_item["sequence"]
+        if t_item.get("created_at"):
+            task_record["created_at"] = t_item["created_at"]
+        if t_item.get("last_modified"):
+            task_record["last_modified"] = t_item["last_modified"]
         if t_item.get("extra_ics_lines"):
             task_record["extra_ics_lines"] = list(t_item["extra_ics_lines"])
         if t_item.get("extra_ics_subcomponents"):

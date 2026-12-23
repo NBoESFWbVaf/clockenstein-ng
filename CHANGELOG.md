@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-23
+
+### Hinzugefügt & Verbessert
+- **RFC-5545-Metadaten & Sync-Hygiene für Nextcloud (GTK3 & Web-Vorschau):**
+  - **Kategorien (`CATEGORIES`), Sichtbarkeit (`CLASS`), Verfügbarkeit (`TRANSP`), `URL` & `RESOURCES`:** Termine (`VEVENT`) und Aufgaben (`VTODO`) parsen, verwalten und exportieren diese Felder nun nativ (inkl. Escaping von Kommas `\,`, Zusammenführen mehrerer `CATEGORIES`/`RESOURCES`-Zeilen und nahtloser Migration aus älteren `extra_ics_lines` ohne Duplikate).
+  - **Konfliktfreie „Frei“-Termine (`TRANSP:TRANSPARENT`):** Als „Frei“ markierte Termine lösen in GTK3 und Web-Vorschau keine Zeitkonflikt-Warnungen mehr aus und blockieren nicht die automatische Zeitblockung offener Aufgaben.
+  - **Gezielte UI-Felder & sichere Links:** Termin- und Aufgaben-Editoren bieten kompakte Felder für Sichtbarkeit, Verfügbarkeit (bei Terminen), Kategorien/Tags, Ressourcen sowie URLs mit sicherer `http(s)://`-Prüfung und direkter Öffnen-Schaltfläche; die Aufgabenliste zeigt Tags, Vertraulichkeit, Ressourcen und klickbare Links kompakt an.
+  - **Automatische Sync-Hygiene (`SEQUENCE`, `CREATED`, `LAST-MODIFIED`):** Beim Erstellen, Bearbeiten, Verschieben, Duplizieren und Abhaken von Terminen und Aufgaben wird `SEQUENCE` automatisch erhöht (`0` bei Neu-Anlage, `+1` bei Änderung), `CREATED` initialisiert bzw. unverändert erhalten und `LAST-MODIFIED` auf den aktuellen UTC-Zeitstempel gesetzt.
+
 ## [1.14.0] - 2026-12-23
 
 ### Hinzugefügt

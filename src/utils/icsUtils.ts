@@ -3,6 +3,7 @@ import {
   CalendarAlarm,
   CalendarEvent,
   CalendarSource,
+  EventTransparency,
   RecurrenceFrequency,
   RecurrenceRule,
   TaskItem,
@@ -215,6 +216,14 @@ const MANAGED_VEVENT_PROPS = new Set([
   'RECURRENCE-ID',
   'EXDATE',
   'RDATE',
+  'CATEGORIES',
+  'CLASS',
+  'TRANSP',
+  'URL',
+  'RESOURCES',
+  'SEQUENCE',
+  'CREATED',
+  'LAST-MODIFIED',
 ]);
 
 const MANAGED_VTODO_PROPS = new Set([
@@ -232,6 +241,13 @@ const MANAGED_VTODO_PROPS = new Set([
   'RRULE',
   'EXDATE',
   'RDATE',
+  'CATEGORIES',
+  'CLASS',
+  'URL',
+  'RESOURCES',
+  'SEQUENCE',
+  'CREATED',
+  'LAST-MODIFIED',
 ]);
 
 const MANAGED_VALARM_PROPS = new Set([
@@ -244,6 +260,236 @@ const MANAGED_VALARM_PROPS = new Set([
   'DURATION',
 ]);
 
+export function nowUtcIcsStamp(): string {
+  return formatUtcIcsDateTime(new Date());
+}
+
+export function toUtcIcsStamp(raw?: string): string | undefined {
+  const clean = (raw || '').trim();
+  if (!clean) return undefined;
+  if (/^\d{8}T\d{6}Z$/.test(clean)) return clean;
+  if (/^\d{8}T\d{6}$/.test(clean)) return `${clean}Z`;
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatUtcIcsDateTime(parsed);
+  }
+  return undefined;
+}
+
+export function splitEscapedList(raw: string): string[] {
+  const parts: string[] = [];
+  let buf = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      buf += ch + raw[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === ',') {
+      parts.push(buf);
+      buf = '';
+      i += 1;
+      continue;
+    }
+    buf += ch;
+    i += 1;
+  }
+  parts.push(buf);
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const clean = unescapeIcsText(part).trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function parseTagListInput(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tok of raw.split(/[,;]/)) {
+    const clean = tok.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function isSafeHttpUrl(raw?: string): boolean {
+  const clean = (raw || '').trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function stripManagedExtraLines(
+  extraLines?: string[],
+  isTask = false
+): string[] | undefined {
+  if (!extraLines || extraLines.length === 0) return undefined;
+  const managed = isTask ? MANAGED_VTODO_PROPS : MANAGED_VEVENT_PROPS;
+  const kept: string[] = [];
+  for (const raw of extraLines) {
+    const clean = sanitizeRawIcsLine(raw);
+    if (!clean) continue;
+    const parsed = splitContentLine(clean);
+    if (parsed && managed.has(parsed.name)) continue;
+    kept.push(clean);
+  }
+  return kept.length > 0 ? kept : undefined;
+}
+
+export interface EffectiveItemMetadata {
+  categories: string[];
+  classification: string;
+  transp: EventTransparency;
+  url: string;
+  resources: string[];
+  sequence?: number;
+  createdAt?: string;
+  lastModified?: string;
+}
+
+export function getEffectiveMetadata(
+  item: {
+    categories?: string[];
+    classification?: string;
+    transp?: EventTransparency;
+    url?: string;
+    resources?: string[];
+    sequence?: number;
+    createdAt?: string;
+    lastModified?: string;
+    extraIcsLines?: string[];
+  },
+  isTask = false
+): EffectiveItemMetadata {
+  const cats: string[] = [];
+  const seenCats = new Set<string>();
+  const addCat = (val: string) => {
+    const clean = val.trim();
+    if (!clean) return;
+    const k = clean.toLowerCase();
+    if (!seenCats.has(k)) {
+      seenCats.add(k);
+      cats.push(clean);
+    }
+  };
+  for (const c of item.categories || []) addCat(c);
+
+  const res: string[] = [];
+  const seenRes = new Set<string>();
+  const addRes = (val: string) => {
+    const clean = val.trim();
+    if (!clean) return;
+    const k = clean.toLowerCase();
+    if (!seenRes.has(k)) {
+      seenRes.add(k);
+      res.push(clean);
+    }
+  };
+  for (const r of item.resources || []) addRes(r);
+
+  let classification = (item.classification || '').trim().toUpperCase();
+  let transp: EventTransparency = item.transp === 'TRANSPARENT' ? 'TRANSPARENT' : 'OPAQUE';
+  let hasExplicitTransp = Boolean(item.transp);
+  let url = (item.url || '').trim();
+  let sequence = typeof item.sequence === 'number' && item.sequence >= 0 ? Math.floor(item.sequence) : undefined;
+  let createdAt = toUtcIcsStamp(item.createdAt);
+  let lastModified = toUtcIcsStamp(item.lastModified);
+
+  for (const raw of item.extraIcsLines || []) {
+    const parsed = splitContentLine(raw);
+    if (!parsed) continue;
+    const { name, value } = parsed;
+    if (name === 'CATEGORIES' && item.categories === undefined) {
+      for (const c of splitEscapedList(value)) addCat(c);
+    } else if (name === 'RESOURCES' && item.resources === undefined) {
+      for (const r of splitEscapedList(value)) addRes(r);
+    } else if (name === 'CLASS' && !classification) {
+      classification = value.trim().toUpperCase();
+    } else if (!isTask && name === 'TRANSP' && !hasExplicitTransp) {
+      const tv = value.trim().toUpperCase();
+      if (tv === 'TRANSPARENT' || tv === 'OPAQUE') {
+        transp = tv;
+        hasExplicitTransp = true;
+      }
+    } else if (name === 'URL' && !url) {
+      url = value.trim();
+    } else if (name === 'SEQUENCE' && sequence === undefined) {
+      const n = Number.parseInt(value.trim(), 10);
+      if (!Number.isNaN(n) && n >= 0) sequence = n;
+    } else if (name === 'CREATED' && !createdAt) {
+      createdAt = toUtcIcsStamp(value);
+    } else if (name === 'LAST-MODIFIED' && !lastModified) {
+      lastModified = toUtcIcsStamp(value);
+    }
+  }
+
+  return {
+    categories: cats,
+    classification,
+    transp,
+    url,
+    resources: res,
+    sequence,
+    createdAt,
+    lastModified,
+  };
+}
+
+export function touchSyncMetadata<
+  T extends {
+    sequence?: number;
+    createdAt?: string;
+    lastModified?: string;
+    extraIcsLines?: string[];
+  },
+>(
+  item: T,
+  options: { isNew?: boolean; prev?: Partial<T>; isTask?: boolean } = {}
+): T {
+  const { isNew = false, prev, isTask = false } = options;
+  const stamp = nowUtcIcsStamp();
+  const prevMeta = prev ? getEffectiveMetadata(prev, isTask) : undefined;
+  const curMeta = getEffectiveMetadata(item, isTask);
+
+  let nextSeq: number;
+  if (isNew) {
+    nextSeq = 0;
+  } else {
+    const baseSeq = prevMeta?.sequence ?? curMeta.sequence ?? 0;
+    nextSeq = baseSeq + 1;
+  }
+
+  const preservedCreated = prev?.createdAt || item.createdAt || prevMeta?.createdAt || curMeta.createdAt;
+  const nextCreated = preservedCreated || (isTask ? new Date().toISOString() : stamp);
+
+  return {
+    ...item,
+    sequence: nextSeq,
+    createdAt: nextCreated,
+    lastModified: stamp,
+    extraIcsLines: stripManagedExtraLines(item.extraIcsLines, isTask),
+  };
+}
+
 function sanitizeRawIcsLine(rawLine: string): string | null {
   if (typeof rawLine !== 'string') return null;
   const clean = rawLine.replace(/[\r\n]/g, '').trim();
@@ -251,15 +497,6 @@ function sanitizeRawIcsLine(rawLine: string): string | null {
   const parsed = splitContentLine(clean);
   if (!parsed || !parsed.name) return null;
   return clean;
-}
-
-function hasExtraProperty(extraLines: string[] | undefined, propName: string): boolean {
-  if (!extraLines || extraLines.length === 0) return false;
-  const target = propName.toUpperCase();
-  return extraLines.some((raw) => {
-    const parsed = splitContentLine(raw);
-    return parsed?.name === target;
-  });
 }
 
 function appendExtraIcsLines(
@@ -547,10 +784,9 @@ function appendValarmLines(lines: string[], alarm: CalendarAlarm, fallbackTitle:
 export function exportEventsToIcs(
   events: CalendarEvent[],
   calendarName = 'Clockenstein Export',
-  sources?: CalendarSource[],
+  _sources?: CalendarSource[],
   tasks?: TaskItem[]
 ): string {
-  const sourceMap = new Map((sources || []).map((s) => [s.id, s.name]));
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -565,9 +801,19 @@ export function exportEventsToIcs(
     if (ev.status && ev.status.toUpperCase() === 'CANCELLED') continue;
     const start = parseLocalDateTime(ev.start);
     const end = parseLocalDateTime(ev.end);
+    const meta = getEffectiveMetadata(ev, false);
     lines.push('BEGIN:VEVENT');
     lines.push(foldIcsLine(`UID:${ev.remoteUid || `${ev.id}@clockenstein-ng.local`}`));
     lines.push(`DTSTAMP:${stamp}`);
+    if (meta.createdAt) {
+      lines.push(`CREATED:${meta.createdAt}`);
+    }
+    if (meta.lastModified) {
+      lines.push(`LAST-MODIFIED:${meta.lastModified}`);
+    }
+    if (meta.sequence !== undefined) {
+      lines.push(`SEQUENCE:${meta.sequence}`);
+    }
     if (ev.recurrenceId) {
       const recDt = parseLocalDateTime(ev.recurrenceId);
       if (ev.allDay) {
@@ -595,9 +841,18 @@ export function exportEventsToIcs(
     if (ev.status && ev.status.trim()) {
       lines.push(`STATUS:${ev.status.trim().toUpperCase()}`);
     }
-    const calLabel = sourceMap.get(ev.calendarId);
-    if (calLabel && !hasExtraProperty(ev.extraIcsLines, 'CATEGORIES')) {
-      lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
+    if (meta.classification) {
+      lines.push(`CLASS:${meta.classification}`);
+    }
+    lines.push(`TRANSP:${meta.transp}`);
+    if (meta.categories.length > 0) {
+      lines.push(foldIcsLine(`CATEGORIES:${meta.categories.map(escapeIcsText).join(',')}`));
+    }
+    if (meta.resources.length > 0) {
+      lines.push(foldIcsLine(`RESOURCES:${meta.resources.map(escapeIcsText).join(',')}`));
+    }
+    if (meta.url) {
+      lines.push(foldIcsLine(`URL:${meta.url}`));
     }
     const rrule = buildRrule(ev.recurrence);
     if (rrule) {
@@ -631,9 +886,19 @@ export function exportEventsToIcs(
   }
 
   for (const task of tasks || []) {
+    const taskMeta = getEffectiveMetadata(task, true);
     lines.push('BEGIN:VTODO');
     lines.push(foldIcsLine(`UID:${task.remoteUid || `${task.id}@clockenstein-ng.local`}`));
     lines.push(`DTSTAMP:${stamp}`);
+    if (taskMeta.createdAt) {
+      lines.push(`CREATED:${taskMeta.createdAt}`);
+    }
+    if (taskMeta.lastModified) {
+      lines.push(`LAST-MODIFIED:${taskMeta.lastModified}`);
+    }
+    if (taskMeta.sequence !== undefined) {
+      lines.push(`SEQUENCE:${taskMeta.sequence}`);
+    }
     lines.push(foldIcsLine(`SUMMARY:${escapeIcsText(task.title)}`));
     if (task.notes) {
       lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(task.notes)}`));
@@ -697,9 +962,17 @@ export function exportEventsToIcs(
     };
     formatTaskDateList('EXDATE', task.exdates);
     formatTaskDateList('RDATE', task.rdates);
-    const calLabel = sourceMap.get(task.calendarId);
-    if (calLabel && !hasExtraProperty(task.extraIcsLines, 'CATEGORIES')) {
-      lines.push(foldIcsLine(`CATEGORIES:${escapeIcsText(calLabel)}`));
+    if (taskMeta.classification) {
+      lines.push(`CLASS:${taskMeta.classification}`);
+    }
+    if (taskMeta.categories.length > 0) {
+      lines.push(foldIcsLine(`CATEGORIES:${taskMeta.categories.map(escapeIcsText).join(',')}`));
+    }
+    if (taskMeta.resources.length > 0) {
+      lines.push(foldIcsLine(`RESOURCES:${taskMeta.resources.map(escapeIcsText).join(',')}`));
+    }
+    if (taskMeta.url) {
+      lines.push(foldIcsLine(`URL:${taskMeta.url}`));
     }
     appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS, true);
     for (const al of getEffectiveAlarms(task, true)) {
@@ -850,6 +1123,14 @@ interface RawParsedVEvent {
   description: string;
   location: string;
   status: string;
+  categories: string[];
+  classification?: string;
+  transp?: EventTransparency;
+  url?: string;
+  resources: string[];
+  sequence?: number;
+  createdAt?: string;
+  lastModified?: string;
   startDate: Date | null;
   endDate: Date | null;
   durationMs: number | null;
@@ -877,6 +1158,13 @@ interface RawParsedVTodo {
   status: string;
   percentComplete?: number;
   parentUid?: string;
+  categories: string[];
+  classification?: string;
+  url?: string;
+  resources: string[];
+  sequence?: number;
+  createdAt?: string;
+  lastModified?: string;
   recurrence?: RecurrenceRule;
   exdates: string[];
   rdates: string[];
@@ -962,6 +1250,8 @@ export function parseIcsComponents(
           description: '',
           location: '',
           status: '',
+          categories: [],
+          resources: [],
           startDate: null,
           endDate: null,
           durationMs: null,
@@ -981,6 +1271,8 @@ export function parseIcsComponents(
           durationMinutes: 30,
           completed: false,
           status: '',
+          categories: [],
+          resources: [],
           exdates: [],
           rdates: [],
           alarms: [],
@@ -1111,6 +1403,36 @@ export function parseIcsComponents(
             if (!curEvent.rdates.includes(fmt)) curEvent.rdates.push(fmt);
           }
         }
+      } else if (name === 'CATEGORIES') {
+        for (const c of splitEscapedList(value)) {
+          if (!curEvent.categories.some((x) => x.toLowerCase() === c.toLowerCase())) {
+            curEvent.categories.push(c);
+          }
+        }
+      } else if (name === 'RESOURCES') {
+        for (const r of splitEscapedList(value)) {
+          if (!curEvent.resources.some((x) => x.toLowerCase() === r.toLowerCase())) {
+            curEvent.resources.push(r);
+          }
+        }
+      } else if (name === 'CLASS') {
+        const cls = value.trim().toUpperCase();
+        if (cls) curEvent.classification = cls;
+      } else if (name === 'TRANSP') {
+        const tr = value.trim().toUpperCase();
+        if (tr === 'TRANSPARENT' || tr === 'OPAQUE') curEvent.transp = tr;
+      } else if (name === 'URL') {
+        const u = value.trim();
+        if (u) curEvent.url = u;
+      } else if (name === 'SEQUENCE') {
+        const seq = Number.parseInt(value.trim(), 10);
+        if (!Number.isNaN(seq) && seq >= 0) curEvent.sequence = seq;
+      } else if (name === 'CREATED') {
+        const stampVal = toUtcIcsStamp(value);
+        if (stampVal) curEvent.createdAt = stampVal;
+      } else if (name === 'LAST-MODIFIED') {
+        const stampVal = toUtcIcsStamp(value);
+        if (stampVal) curEvent.lastModified = stampVal;
       } else if (!MANAGED_VEVENT_PROPS.has(name)) {
         const clean = sanitizeRawIcsLine(line);
         if (clean) curEvent.extraIcsLines.push(clean);
@@ -1189,6 +1511,33 @@ export function parseIcsComponents(
             if (!curTask.rdates.includes(fmt)) curTask.rdates.push(fmt);
           }
         }
+      } else if (name === 'CATEGORIES') {
+        for (const c of splitEscapedList(value)) {
+          if (!curTask.categories.some((x) => x.toLowerCase() === c.toLowerCase())) {
+            curTask.categories.push(c);
+          }
+        }
+      } else if (name === 'RESOURCES') {
+        for (const r of splitEscapedList(value)) {
+          if (!curTask.resources.some((x) => x.toLowerCase() === r.toLowerCase())) {
+            curTask.resources.push(r);
+          }
+        }
+      } else if (name === 'CLASS') {
+        const cls = value.trim().toUpperCase();
+        if (cls) curTask.classification = cls;
+      } else if (name === 'URL') {
+        const u = value.trim();
+        if (u) curTask.url = u;
+      } else if (name === 'SEQUENCE') {
+        const seq = Number.parseInt(value.trim(), 10);
+        if (!Number.isNaN(seq) && seq >= 0) curTask.sequence = seq;
+      } else if (name === 'CREATED') {
+        const stampVal = toUtcIcsStamp(value);
+        if (stampVal) curTask.createdAt = stampVal;
+      } else if (name === 'LAST-MODIFIED') {
+        const stampVal = toUtcIcsStamp(value);
+        if (stampVal) curTask.lastModified = stampVal;
       } else if (!MANAGED_VTODO_PROPS.has(name)) {
         const clean = sanitizeRawIcsLine(line);
         if (clean) curTask.extraIcsLines.push(clean);
@@ -1254,6 +1603,14 @@ export function parseIcsComponents(
       remoteUid: item.uid,
       recurrenceId: item.recurrenceId,
       status: item.status || undefined,
+      categories: item.categories.length > 0 ? [...item.categories] : undefined,
+      classification: item.classification,
+      transp: item.transp,
+      url: item.url,
+      resources: item.resources.length > 0 ? [...item.resources] : undefined,
+      sequence: item.sequence,
+      createdAt: item.createdAt,
+      lastModified: item.lastModified,
       extraIcsLines: item.extraIcsLines.length > 0 ? [...item.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         item.extraIcsSubcomponents.length > 0
@@ -1293,7 +1650,7 @@ export function parseIcsComponents(
       dueDate: t.dueDate,
       durationMinutes: t.durationMinutes,
       calendarId: targetCalendarId,
-      createdAt: nowIso,
+      createdAt: t.createdAt || nowIso,
       remoteUid: t.uid,
       parentUid: t.parentUid,
       completedAt: t.completedAt,
@@ -1301,6 +1658,12 @@ export function parseIcsComponents(
       exdates: t.exdates.length > 0 ? [...t.exdates] : undefined,
       rdates: t.rdates.length > 0 ? [...t.rdates] : undefined,
       alarms: t.alarms.length > 0 ? t.alarms.map((a) => ({ ...a })) : [],
+      categories: t.categories.length > 0 ? [...t.categories] : undefined,
+      classification: t.classification,
+      url: t.url,
+      resources: t.resources.length > 0 ? [...t.resources] : undefined,
+      sequence: t.sequence,
+      lastModified: t.lastModified,
       extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         t.extraIcsSubcomponents.length > 0

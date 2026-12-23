@@ -2,4 +2,4 @@
 
 __app_id__ = "org.xapp.ClockensteinNG"
 __app_name__ = "clockenstein-ng"
-__version__ = "1.14.0"
+__version__ = "1.15.0"

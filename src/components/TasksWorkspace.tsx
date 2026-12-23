@@ -5,6 +5,8 @@ import {
   Check,
   Clock,
   CornerDownRight,
+  ExternalLink,
+  Lock,
   Pencil,
   Plus,
   Repeat,
@@ -31,7 +33,14 @@ import {
   toDateKey,
   toLocalDateTimeInput,
 } from '../utils/dateUtils';
-import { getEffectiveAlarms, stripValarmSubcomponents } from '../utils/icsUtils';
+import {
+  getEffectiveAlarms,
+  getEffectiveMetadata,
+  isSafeHttpUrl,
+  parseTagListInput,
+  stripValarmSubcomponents,
+  touchSyncMetadata,
+} from '../utils/icsUtils';
 import { AlarmListEditor } from './AlarmListEditor';
 import { ModernDatePicker } from './ModernDatePicker';
 
@@ -97,6 +106,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [editParentUid, setEditParentUid] = useState('');
   const [editRecurrence, setEditRecurrence] = useState<RecurrenceFrequency | 'custom'>('none');
   const [editAlarms, setEditAlarms] = useState<CalendarAlarm[]>([]);
+  const [editClassification, setEditClassification] = useState('');
+  const [editCategoriesInput, setEditCategoriesInput] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+  const [editResourcesInput, setEditResourcesInput] = useState('');
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
@@ -162,24 +175,29 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    onAddTask({
-      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      title: title.trim(),
-      notes: notes.trim() || undefined,
-      completed: false,
-      status: 'NEEDS-ACTION',
-      percentComplete: 0,
-      priority,
-      dueDate: dueDate || undefined,
-      durationMinutes,
-      calendarId: calendarId || writableSources[0]?.id || sources[0]?.id,
-      createdAt: new Date().toISOString(),
-    });
+    const created = touchSyncMetadata<TaskItem>(
+      {
+        id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: title.trim(),
+        notes: notes.trim() || undefined,
+        completed: false,
+        status: 'NEEDS-ACTION',
+        percentComplete: 0,
+        priority,
+        dueDate: dueDate || undefined,
+        durationMinutes,
+        calendarId: calendarId || writableSources[0]?.id || sources[0]?.id,
+        createdAt: new Date().toISOString(),
+      },
+      { isNew: true, isTask: true }
+    );
+    onAddTask(created);
     setTitle('');
     setNotes('');
   };
 
   const startEdit = (task: TaskItem) => {
+    const meta = getEffectiveMetadata(task, true);
     setClosingEdit(false);
     setEditingTaskId(task.id);
     setEditTitle(task.title);
@@ -201,6 +219,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       isCustomTaskRrule(task.recurrence) ? 'custom' : task.recurrence?.frequency || 'none'
     );
     setEditAlarms(getEffectiveAlarms(task, true));
+    setEditClassification(meta.classification);
+    setEditCategoriesInput(meta.categories.join(', '));
+    setEditUrl(meta.url);
+    setEditResourcesInput(meta.resources.join(', '));
   };
 
   const finishCloseEdit = (after?: () => void) => {
@@ -250,8 +272,12 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     const nextStart = editStartDate || undefined;
     const nextDue =
       editDueDate || (nextRecurrence && !nextStart ? toDateKey(new Date()) : undefined);
-    finishCloseEdit(() =>
-      onUpdateTask({
+    const finalCats = parseTagListInput(editCategoriesInput);
+    const finalRes = parseTagListInput(editResourcesInput);
+    const finalCls = editClassification.trim().toUpperCase();
+    const finalUrl = editUrl.trim();
+    const updatedTask = touchSyncMetadata<TaskItem>(
+      {
         ...task,
         title: trimmed,
         notes: editNotes.trim() || undefined,
@@ -269,9 +295,15 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         exdates: nextExdates,
         rdates: nextRdates,
         alarms: editAlarms,
+        categories: finalCats.length > 0 ? finalCats : undefined,
+        classification: finalCls || undefined,
+        url: finalUrl || undefined,
+        resources: finalRes.length > 0 ? finalRes : undefined,
         extraIcsSubcomponents: stripValarmSubcomponents(task.extraIcsSubcomponents),
-      })
+      },
+      { isNew: false, prev: task, isTask: true }
     );
+    finishCloseEdit(() => onUpdateTask(updatedTask));
   };
 
   const handleTimebox = (task: TaskItem) => {
@@ -293,17 +325,20 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       writableSources[0]?.id ||
       sources[0]?.id;
 
-    const newEvent: CalendarEvent = {
-      id: `ev_tb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      calendarId: targetCal,
-      title: `Zeitblock: ${task.title}`,
-      description: task.notes,
-      start: toLocalDateTimeInput(chosen.start),
-      end: toLocalDateTimeInput(chosen.end),
-      allDay: false,
-      reminderMinutes: 10,
-      linkedTaskId: task.id,
-    };
+    const newEvent: CalendarEvent = touchSyncMetadata<CalendarEvent>(
+      {
+        id: `ev_tb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        calendarId: targetCal,
+        title: `Zeitblock: ${task.title}`,
+        description: task.notes,
+        start: toLocalDateTimeInput(chosen.start),
+        end: toLocalDateTimeInput(chosen.end),
+        allDay: false,
+        reminderMinutes: 10,
+        linkedTaskId: task.id,
+      },
+      { isNew: true, isTask: false }
+    );
 
     onScheduleTaskAsEvent(task, newEvent);
     setFeedback(
@@ -646,6 +681,64 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       defaultDate={editDueDate || editStartDate}
                     />
 
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        aria-label="Sichtbarkeit bearbeiten"
+                        value={editClassification}
+                        onChange={(e) => setEditClassification(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="">Sichtbarkeit: Standard</option>
+                        <option value="PUBLIC">Öffentlich</option>
+                        <option value="PRIVATE">Privat</option>
+                        <option value="CONFIDENTIAL">Vertraulich</option>
+                        {editClassification &&
+                          !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(editClassification) && (
+                            <option value={editClassification}>{editClassification}</option>
+                          )}
+                      </select>
+
+                      <input
+                        type="text"
+                        aria-label="Kategorien bearbeiten"
+                        value={editCategoriesInput}
+                        onChange={(e) => setEditCategoriesInput(e.target.value)}
+                        placeholder="Kategorien (z. B. Arbeit, Privat)"
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                      />
+
+                      <input
+                        type="text"
+                        aria-label="Ressourcen bearbeiten"
+                        value={editResourcesInput}
+                        onChange={(e) => setEditResourcesInput(e.target.value)}
+                        placeholder="Ressourcen (z. B. Labor, Laptop)"
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        aria-label="URL bearbeiten"
+                        value={editUrl}
+                        onChange={(e) => setEditUrl(e.target.value)}
+                        placeholder="Optionale URL (https://…)"
+                        className="flex-1 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                      />
+                      {isSafeHttpUrl(editUrl) && (
+                        <a
+                          href={editUrl.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Öffnen</span>
+                        </a>
+                      )}
+                    </div>
+
                     <input
                       type="text"
                       value={editNotes}
@@ -794,6 +887,53 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             </>
                           );
                         })()}
+                        {(() => {
+                          const meta = getEffectiveMetadata(task, true);
+                          const cls = meta.classification;
+                          const cats = meta.categories;
+                          const res = meta.resources;
+                          return (
+                            <>
+                              {cls && cls !== 'PUBLIC' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-medium ${
+                                      cls === 'CONFIDENTIAL'
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    <Lock className="w-3 h-3" />
+                                    {cls === 'PRIVATE'
+                                      ? 'Privat'
+                                      : cls === 'CONFIDENTIAL'
+                                        ? 'Vertraulich'
+                                        : cls}
+                                  </span>
+                                </>
+                              )}
+                              {cats.length > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                    {cats
+                                      .slice(0, 3)
+                                      .map((c) => `#${c}`)
+                                      .join(' ')}
+                                    {cats.length > 3 ? ` +${cats.length - 3}` : ''}
+                                  </span>
+                                </>
+                              )}
+                              {res.length > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{res.slice(0, 2).join(', ')}</span>
+                                </>
+                              )}
+                            </>
+                          );
+                        })()}
                         {parentTask && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -825,6 +965,22 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0 pl-8 sm:pl-0">
+                    {(() => {
+                      const taskUrl = getEffectiveMetadata(task, true).url;
+                      if (!isSafeHttpUrl(taskUrl)) return null;
+                      return (
+                        <a
+                          href={taskUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={taskUrl}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Link</span>
+                        </a>
+                      );
+                    })()}
                     {!task.completed && (
                       <button
                         type="button"

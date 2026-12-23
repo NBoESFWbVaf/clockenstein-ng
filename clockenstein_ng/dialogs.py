@@ -10,15 +10,19 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .ics import (
     derive_legacy_reminder_minutes,
     export_ics,
     format_task_recurrence_label,
     get_effective_alarms,
+    get_effective_metadata,
     import_ics_components,
     is_custom_rrule,
+    is_safe_http_url,
+    parse_tag_list_input,
 )
 from .storage import (
     CALENDAR_PALETTE,
@@ -544,7 +548,7 @@ def open_event_editor_dialog(
         transient_for=parent,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(560, 520)
+    dialog.set_default_size(580, 640)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     body.set_border_width(16)
@@ -643,14 +647,63 @@ def open_event_editor_dialog(
         default_time_hm=s_dt.strftime("%H:%M"),
     )
 
+    ev_meta = (
+        get_effective_metadata(event, is_task=False)
+        if event
+        else {"categories": [], "classification": "", "transp": "OPAQUE", "url": "", "resources": []}
+    )
+
     loc_entry = Gtk.Entry(placeholder_text="Ort oder Videolink")
     loc_entry.set_text(event.get("location", "") if event else "")
+
+    class_combo = Gtk.ComboBoxText()
+    class_combo.append("", "Sichtbarkeit: Standard")
+    class_combo.append("PUBLIC", "Öffentlich")
+    class_combo.append("PRIVATE", "Privat")
+    class_combo.append("CONFIDENTIAL", "Vertraulich")
+    init_cls = str(ev_meta.get("classification") or "").upper()
+    if init_cls and init_cls not in ("PUBLIC", "PRIVATE", "CONFIDENTIAL"):
+        class_combo.append(init_cls, init_cls)
+    class_combo.set_active_id(init_cls)
+
+    transp_combo = Gtk.ComboBoxText()
+    transp_combo.append("OPAQUE", "Verfügbarkeit: Beschäftigt")
+    transp_combo.append("TRANSPARENT", "Verfügbarkeit: Frei")
+    transp_combo.set_active_id("TRANSPARENT" if ev_meta.get("transp") == "TRANSPARENT" else "OPAQUE")
+
+    meta_flags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    meta_flags_row.pack_start(class_combo, True, True, 0)
+    meta_flags_row.pack_start(transp_combo, True, True, 0)
+
+    cat_entry = Gtk.Entry(placeholder_text="z. B. Arbeit, Projekt (kommagetrennt)")
+    cat_entry.set_text(", ".join(ev_meta.get("categories") or []))
+
+    url_entry = Gtk.Entry(placeholder_text="https://…")
+    url_entry.set_text(str(ev_meta.get("url") or ""))
+    open_url_btn = Gtk.Button.new_with_label("Öffnen")
+    open_url_btn.set_tooltip_text("URL im Standardbrowser öffnen")
+
+    def _on_open_ev_url(_btn: Gtk.Button) -> None:
+        raw_u = url_entry.get_text().strip()
+        if is_safe_http_url(raw_u):
+            try:
+                Gtk.show_uri_on_window(dialog, raw_u, Gdk.CURRENT_TIME)
+            except GLib.Error:
+                pass
+
+    open_url_btn.connect("clicked", _on_open_ev_url)
+    url_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    url_row.pack_start(url_entry, True, True, 0)
+    url_row.pack_end(open_url_btn, False, False, 0)
+
+    res_entry = Gtk.Entry(placeholder_text="z. B. Raum B, Beamer (kommagetrennt)")
+    res_entry.set_text(", ".join(ev_meta.get("resources") or []))
 
     desc_view = Gtk.TextView()
     desc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     desc_view.get_buffer().set_text(event.get("description", "") if event else "")
     desc_scroll = Gtk.ScrolledWindow()
-    desc_scroll.set_size_request(-1, 80)
+    desc_scroll.set_size_request(-1, 76)
     desc_scroll.set_shadow_type(Gtk.ShadowType.IN)
     desc_scroll.add(desc_view)
 
@@ -664,18 +717,26 @@ def open_event_editor_dialog(
         ("Wiederholung:", rec_combo),
         ("Erinnerungen:", alarms_editor),
         ("Ort:", loc_entry),
+        ("Status:", meta_flags_row),
+        ("Kategorien:", cat_entry),
+        ("URL:", url_row),
+        ("Ressourcen:", res_entry),
         ("Notizen:", desc_scroll),
     ]
     for idx, (label_text, widget) in enumerate(rows):
         if label_text:
             lbl = Gtk.Label(label=label_text)
             lbl.set_xalign(0.0)
-            lbl.set_valign(Gtk.Align.START if widget is alarms_editor else Gtk.Align.CENTER)
+            lbl.set_valign(Gtk.Align.START if widget in (alarms_editor, desc_scroll) else Gtk.Align.CENTER)
             grid.attach(lbl, 0, idx, 1, 1)
         widget.set_hexpand(True)
         grid.attach(widget, 1, idx, 1, 1)
 
-    body.pack_start(grid, True, True, 0)
+    grid_scroll = Gtk.ScrolledWindow()
+    grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    grid_scroll.add(grid)
+    body.pack_start(grid_scroll, True, True, 0)
 
     # Aktionsleiste (Loeschen, Duplizieren, Abbrechen, Speichern)
     action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -710,6 +771,12 @@ def open_event_editor_dialog(
         start_time_entry.set_sensitive(not locked)
         end_time_entry.set_sensitive(not locked)
         alarms_editor.set_editable(not locked)
+        class_combo.set_sensitive(not locked)
+        transp_combo.set_sensitive(not locked)
+        cat_entry.set_sensitive(not locked)
+        url_entry.set_sensitive(not locked)
+        res_entry.set_sensitive(not locked)
+        open_url_btn.set_sensitive(is_safe_http_url(url_entry.get_text()))
 
         s_iso = start_picker.get_iso_date() or start_date_iso
         e_iso = end_picker.get_iso_date() or s_iso
@@ -735,6 +802,7 @@ def open_event_editor_dialog(
             else:
                 messages.append(f"Schreibgeschützter Kalender ({src.get('name')}).")
 
+        is_transparent = (transp_combo.get_active_id() or "OPAQUE") == "TRANSPARENT"
         if e_iso < s_iso:
             time_valid = False
             messages.append("Das Enddatum darf nicht vor dem Startdatum liegen.")
@@ -745,7 +813,7 @@ def open_event_editor_dialog(
                 if cur_e <= cur_s:
                     time_valid = False
                     messages.append("Das Ende muss nach dem Beginn liegen.")
-                else:
+                elif not is_transparent:
                     confs = find_conflicts(store, cur_s, cur_e, exclude_event_id=event["id"] if event else None)
                     if confs:
                         summary = " · ".join(
@@ -770,6 +838,8 @@ def open_event_editor_dialog(
     all_day_check.connect("toggled", refresh_warnings)
     start_time_entry.connect("changed", refresh_warnings)
     end_time_entry.connect("changed", refresh_warnings)
+    transp_combo.connect("changed", refresh_warnings)
+    url_entry.connect("changed", refresh_warnings)
 
     cancel_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.CANCEL))
     save_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.OK))
@@ -802,7 +872,12 @@ def open_event_editor_dialog(
             buf = desc_view.get_buffer()
             desc_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True).strip()
             final_alarms = alarms_editor.get_alarms()
-            payload = {
+            final_cats = parse_tag_list_input(cat_entry.get_text())
+            final_res = parse_tag_list_input(res_entry.get_text())
+            final_cls = (class_combo.get_active_id() or "").strip().upper()
+            final_transp = "TRANSPARENT" if transp_combo.get_active_id() == "TRANSPARENT" else "OPAQUE"
+            final_url = url_entry.get_text().strip()
+            payload: dict[str, Any] = {
                 "id": event["id"] if event else f"ev_{uuid.uuid4().hex[:8]}",
                 "calendar_id": cal_combo.get_active_id() or default_cal,
                 "title": title,
@@ -814,7 +889,16 @@ def open_event_editor_dialog(
                 "alarms": final_alarms,
                 "reminder_minutes": derive_legacy_reminder_minutes(final_alarms),
                 "recurrence": rec_combo.get_active_id() or "none",
+                "transp": final_transp,
             }
+            if final_cats:
+                payload["categories"] = final_cats
+            if final_cls:
+                payload["classification"] = final_cls
+            if final_url:
+                payload["url"] = final_url
+            if final_res:
+                payload["resources"] = final_res
             on_save(payload)
     elif resp == 101 and event:
         on_delete(event["id"])
@@ -2006,7 +2090,7 @@ def open_task_editor_dialog(
         transient_for=parent if isinstance(parent, Gtk.Window) else None,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(500, 520)
+    dialog.set_default_size(530, 620)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     body.set_border_width(18)
@@ -2174,18 +2258,66 @@ def open_task_editor_dialog(
     )
     add_row(9, "Erinnerungen", task_alarms_editor)
 
+    task_meta = get_effective_metadata(task, is_task=True)
+    task_class_combo = Gtk.ComboBoxText()
+    task_class_combo.append("", "Standard")
+    task_class_combo.append("PUBLIC", "Öffentlich")
+    task_class_combo.append("PRIVATE", "Privat")
+    task_class_combo.append("CONFIDENTIAL", "Vertraulich")
+    init_t_cls = str(task_meta.get("classification") or "").upper()
+    if init_t_cls and init_t_cls not in ("PUBLIC", "PRIVATE", "CONFIDENTIAL"):
+        task_class_combo.append(init_t_cls, init_t_cls)
+    task_class_combo.set_active_id(init_t_cls)
+    add_row(10, "Sichtbarkeit", task_class_combo)
+
+    task_cat_entry = Gtk.Entry(placeholder_text="z. B. Arbeit, Einkauf (kommagetrennt)")
+    task_cat_entry.set_text(", ".join(task_meta.get("categories") or []))
+    add_row(11, "Kategorien", task_cat_entry)
+
+    task_url_entry = Gtk.Entry(placeholder_text="https://…")
+    task_url_entry.set_text(str(task_meta.get("url") or ""))
+    task_open_url_btn = Gtk.Button.new_with_label("Öffnen")
+    task_open_url_btn.set_tooltip_text("URL im Standardbrowser öffnen")
+    task_open_url_btn.set_sensitive(is_safe_http_url(task_url_entry.get_text()))
+
+    def _on_task_url_changed(*_args: Any) -> None:
+        task_open_url_btn.set_sensitive(is_safe_http_url(task_url_entry.get_text()))
+
+    def _on_open_task_url(_btn: Gtk.Button) -> None:
+        raw_u = task_url_entry.get_text().strip()
+        if is_safe_http_url(raw_u):
+            try:
+                Gtk.show_uri_on_window(dialog, raw_u, Gdk.CURRENT_TIME)
+            except GLib.Error:
+                pass
+
+    task_url_entry.connect("changed", _on_task_url_changed)
+    task_open_url_btn.connect("clicked", _on_open_task_url)
+    task_url_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    task_url_row.pack_start(task_url_entry, True, True, 0)
+    task_url_row.pack_end(task_open_url_btn, False, False, 0)
+    add_row(12, "URL", task_url_row)
+
+    task_res_entry = Gtk.Entry(placeholder_text="z. B. Labor, Laptop (kommagetrennt)")
+    task_res_entry.set_text(", ".join(task_meta.get("resources") or []))
+    add_row(13, "Ressourcen", task_res_entry)
+
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     notes_buf = notes_view.get_buffer()
     notes_buf.set_text(str(task.get("notes") or ""))
     notes_scroll = Gtk.ScrolledWindow()
-    notes_scroll.set_min_content_height(88)
+    notes_scroll.set_min_content_height(76)
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
-    add_row(10, "Notizen", notes_scroll)
+    add_row(14, "Notizen", notes_scroll)
 
-    body.pack_start(grid, True, True, 0)
+    task_grid_scroll = Gtk.ScrolledWindow()
+    task_grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    task_grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    task_grid_scroll.add(grid)
+    body.pack_start(task_grid_scroll, True, True, 0)
 
     action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     cancel_btn = Gtk.Button.new_with_label("Abbrechen")
@@ -2250,6 +2382,10 @@ def open_task_editor_dialog(
                     "recurrence": final_rec,
                     "rrule": final_rrule,
                     "alarms": task_alarms_editor.get_alarms(),
+                    "categories": parse_tag_list_input(task_cat_entry.get_text()),
+                    "classification": (task_class_combo.get_active_id() or "").strip().upper(),
+                    "url": task_url_entry.get_text().strip(),
+                    "resources": parse_tag_list_input(task_res_entry.get_text()),
                 }
             )
     dialog.destroy()

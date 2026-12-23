@@ -857,6 +857,10 @@ export function expandEventsInRange(
           alarms: ev.alarms,
           isRecurring: false,
           recurrence: ev.recurrence,
+          transp: ev.transp,
+          categories: ev.categories,
+          classification: ev.classification,
+          url: ev.url,
           linkedTaskId: ev.linkedTaskId,
         });
       }
@@ -920,6 +924,10 @@ export function expandEventsInRange(
           alarms: ev.alarms,
           isRecurring: true,
           recurrence: ev.recurrence,
+          transp: ev.transp,
+          categories: ev.categories,
+          classification: ev.classification,
+          url: ev.url,
           linkedTaskId: ev.linkedTaskId,
         });
       }
@@ -942,6 +950,7 @@ export function findConflictingEvents(
   const e = end.getTime();
   return instances.filter((inst) => {
     if (inst.allDay) return false;
+    if (inst.transp === 'TRANSPARENT') return false;
     if (excludeEventId && inst.eventId === excludeEventId) return false;
     return inst.start.getTime() < e && inst.end.getTime() > s;
   });
@@ -968,7 +977,7 @@ export function findNextFreeSlots(
   const rangeStart = startOfDay(searchStartDate);
   const rangeEnd = endOfDay(addDays(rangeStart, 10));
   const instances = expandEventsInRange(events, visibleCalendarIds, rangeStart, rangeEnd).filter(
-    (e) => !e.allDay
+    (e) => !e.allDay && e.transp !== 'TRANSPARENT'
   );
 
   const slots: FreeSlot[] = [];

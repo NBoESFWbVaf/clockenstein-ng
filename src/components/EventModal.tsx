@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Clock, Copy, Lock, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Clock, Copy, ExternalLink, Lock, Trash2, X } from 'lucide-react';
 import {
   CalendarAlarm,
   CalendarEvent,
   CalendarSource,
+  EventTransparency,
   RecurrenceFrequency,
 } from '../types/clockenstein';
 import {
@@ -21,7 +22,11 @@ import {
 import {
   deriveLegacyReminderMinutes,
   getEffectiveAlarms,
+  getEffectiveMetadata,
+  isSafeHttpUrl,
+  parseTagListInput,
   stripValarmSubcomponents,
+  touchSyncMetadata,
 } from '../utils/icsUtils';
 import { AlarmListEditor } from './AlarmListEditor';
 import { ModernDatePicker } from './ModernDatePicker';
@@ -73,6 +78,20 @@ export const EventModal: React.FC<EventModalProps> = ({
   const startParts = splitDateAndTime(initialStart, '10:00');
   const endParts = splitDateAndTime(initialEnd, '11:00');
 
+  const initialMeta = useMemo(
+    () =>
+      event
+        ? getEffectiveMetadata(event, false)
+        : {
+            categories: [] as string[],
+            classification: '',
+            transp: 'OPAQUE' as EventTransparency,
+            url: '',
+            resources: [] as string[],
+          },
+    [event]
+  );
+
   const [title, setTitle] = useState(event?.title || '');
   const [calendarId, setCalendarId] = useState(event?.calendarId || defaultWritable?.id || '');
   const [allDay, setAllDay] = useState(event?.allDay ?? initialSlot?.allDay ?? false);
@@ -84,6 +103,11 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [endTime, setEndTime] = useState(endParts.time);
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
+  const [classification, setClassification] = useState(initialMeta.classification);
+  const [transp, setTransp] = useState<EventTransparency>(initialMeta.transp);
+  const [categoriesInput, setCategoriesInput] = useState(initialMeta.categories.join(', '));
+  const [url, setUrl] = useState(initialMeta.url);
+  const [resourcesInput, setResourcesInput] = useState(initialMeta.resources.join(', '));
   const [alarms, setAlarms] = useState<CalendarAlarm[]>(() =>
     event
       ? getEffectiveAlarms(event, false)
@@ -163,16 +187,16 @@ export const EventModal: React.FC<EventModalProps> = ({
     return Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
   }, [startDate, endDate]);
 
-  // Live conflict check
+  // Live conflict check (skipped for all-day and TRANSPARENT / free events)
   const conflicts = useMemo(() => {
-    if (allDay || !startIso || !endIso) return [];
+    if (allDay || transp === 'TRANSPARENT' || !startIso || !endIso) return [];
     const s = parseLocalDateTime(startIso);
     const e = parseLocalDateTime(endIso);
     if (isNaN(s.getTime()) || isNaN(e.getTime()) || e <= s) return [];
     const allIds = new Set(sources.map((src) => src.id));
     const expanded = expandEventsInRange(allEvents, allIds, startOfDay(s), endOfDay(e));
     return findConflictingEvents(expanded, s, e, event?.id);
-  }, [allDay, startIso, endIso, allEvents, sources, event?.id]);
+  }, [allDay, transp, startIso, endIso, allEvents, sources, event?.id]);
 
   const handleStartDateChange = (nextStartDate: string) => {
     if (!nextStartDate) return;
@@ -231,7 +255,12 @@ export const EventModal: React.FC<EventModalProps> = ({
       (until || '') === (event?.recurrence?.until || '');
     const sameCalendar = event ? calendarId === event.calendarId : false;
 
-    const payload: CalendarEvent = {
+    const finalCategories = parseTagListInput(categoriesInput);
+    const finalResources = parseTagListInput(resourcesInput);
+    const finalClassification = classification.trim().toUpperCase();
+    const finalUrl = url.trim();
+
+    const basePayload: CalendarEvent = {
       id: event?.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       calendarId,
       title: title.trim(),
@@ -253,11 +282,21 @@ export const EventModal: React.FC<EventModalProps> = ({
       remoteUid: sameCalendar ? event?.remoteUid : undefined,
       recurrenceId: sameCalendar ? event?.recurrenceId : undefined,
       status: sameCalendar ? event?.status : undefined,
+      categories: finalCategories.length > 0 ? finalCategories : undefined,
+      classification: finalClassification || undefined,
+      transp,
+      url: finalUrl || undefined,
+      resources: finalResources.length > 0 ? finalResources : undefined,
       linkedTaskId: event?.linkedTaskId,
       extraIcsLines: event?.extraIcsLines,
       extraIcsSubcomponents: stripValarmSubcomponents(event?.extraIcsSubcomponents),
       extraIcsSiblings: sameCalendar ? event?.extraIcsSiblings : undefined,
     };
+    const payload = touchSyncMetadata(basePayload, {
+      isNew: !event,
+      prev: event || undefined,
+      isTask: false,
+    });
     animateClose(() => onSave(payload));
   };
 
@@ -566,6 +605,121 @@ export const EventModal: React.FC<EventModalProps> = ({
               placeholder="z. B. Konferenzraum B oder Jitsi-Link"
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="ev-class"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Sichtbarkeit (CLASS)
+              </label>
+              <select
+                id="ev-class"
+                disabled={isSourceLocked}
+                value={classification}
+                onChange={(e) => setClassification(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+              >
+                <option value="">Standard</option>
+                <option value="PUBLIC">Öffentlich</option>
+                <option value="PRIVATE">Privat</option>
+                <option value="CONFIDENTIAL">Vertraulich</option>
+                {classification &&
+                  !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(classification) && (
+                    <option value={classification}>{classification}</option>
+                  )}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ev-transp"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Verfügbarkeit (TRANSP)
+              </label>
+              <select
+                id="ev-transp"
+                disabled={isSourceLocked}
+                value={transp}
+                onChange={(e) => setTransp(e.target.value as EventTransparency)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+              >
+                <option value="OPAQUE">Beschäftigt (blockiert Zeit)</option>
+                <option value="TRANSPARENT">Frei (keine Konflikte)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="ev-categories"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Kategorien / Tags
+              </label>
+              <input
+                id="ev-categories"
+                type="text"
+                disabled={isSourceLocked}
+                value={categoriesInput}
+                onChange={(e) => setCategoriesInput(e.target.value)}
+                placeholder="z. B. Arbeit, Projekt"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ev-resources"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Ressourcen
+              </label>
+              <input
+                id="ev-resources"
+                type="text"
+                disabled={isSourceLocked}
+                value={resourcesInput}
+                onChange={(e) => setResourcesInput(e.target.value)}
+                placeholder="z. B. Raum B, Beamer"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="ev-url"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+            >
+              URL (optional)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="ev-url"
+                type="url"
+                disabled={isSourceLocked}
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://…"
+                className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+              />
+              {isSafeHttpUrl(url) && (
+                <a
+                  href={url.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Öffnen</span>
+                </a>
+              )}
+            </div>
           </div>
 
           <div>

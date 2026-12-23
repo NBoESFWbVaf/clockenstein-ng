@@ -20,7 +20,10 @@ from .ics import (
     export_ics,
     format_task_recurrence_label,
     get_effective_alarms,
+    get_effective_metadata,
     import_ics_components,
+    is_safe_http_url,
+    touch_sync_metadata,
 )
 from .storage import (
     CALENDAR_PALETTE,
@@ -147,19 +150,18 @@ class TasksPage(Gtk.Box):
             return
         store = self.get_store()
         new_id = f"task_{uuid.uuid4().hex[:8]}"
-        store["tasks"].insert(
-            0,
-            {
-                "id": new_id,
-                "title": title,
-                "notes": self.notes_entry.get_text().strip(),
-                "priority": self.prio_combo.get_active_id() or "medium",
-                "duration_minutes": int(self.dur_combo.get_active_id() or "45"),
-                "due_date": self.due_entry.get_text().strip() or date.today().isoformat(),
-                "calendar_id": self.cal_combo.get_active_id() or store["sources"][0]["id"],
-                "completed": False,
-            },
-        )
+        new_task: dict[str, Any] = {
+            "id": new_id,
+            "title": title,
+            "notes": self.notes_entry.get_text().strip(),
+            "priority": self.prio_combo.get_active_id() or "medium",
+            "duration_minutes": int(self.dur_combo.get_active_id() or "45"),
+            "due_date": self.due_entry.get_text().strip() or date.today().isoformat(),
+            "calendar_id": self.cal_combo.get_active_id() or store["sources"][0]["id"],
+            "completed": False,
+        }
+        touch_sync_metadata(new_task, is_new=True, is_task=True)
+        store["tasks"].insert(0, new_task)
         self.title_entry.set_text("")
         self.notes_entry.set_text("")
         self.on_mutate()
@@ -286,6 +288,23 @@ class TasksPage(Gtk.Box):
                 if task_alarms:
                     al_lbl = "1 Erinnerung" if len(task_alarms) == 1 else f"{len(task_alarms)} Erinnerungen"
                     meta += f" · <span foreground='#B45309'>🔔 {al_lbl}</span>"
+                task_meta = get_effective_metadata(task, is_task=True)
+                cls_val = str(task_meta.get("classification") or "").upper()
+                if cls_val == "PRIVATE":
+                    meta += " · <span foreground='#475569'>🔒 Privat</span>"
+                elif cls_val == "CONFIDENTIAL":
+                    meta += " · <span foreground='#991B1B'>🔒 Vertraulich</span>"
+                elif cls_val and cls_val != "PUBLIC":
+                    meta += f" · <span foreground='#475569'>🔒 {GLib.markup_escape_text(cls_val)}</span>"
+                cats = task_meta.get("categories") or []
+                if cats:
+                    shown_cats = " ".join(f"#{GLib.markup_escape_text(str(c))}" for c in cats[:3])
+                    extra_cats = f" +{len(cats) - 3}" if len(cats) > 3 else ""
+                    meta += f" · <span foreground='#1E8E5A'>{shown_cats}{extra_cats}</span>"
+                res_list = task_meta.get("resources") or []
+                if res_list:
+                    shown_res = ", ".join(GLib.markup_escape_text(str(r)) for r in res_list[:2])
+                    meta += f" · {shown_res}"
                 p_uid = str(task.get("parent_uid") or "").strip()
                 if p_uid and depth == 0 and p_uid in all_by_uid:
                     p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
@@ -297,8 +316,15 @@ class TasksPage(Gtk.Box):
                 m_lbl = Gtk.Label()
                 m_lbl.set_markup(f"<small>{meta}</small>")
                 m_lbl.set_xalign(0.0)
+                m_lbl.set_line_wrap(True)
                 info.pack_start(m_lbl, False, False, 0)
                 row.pack_start(info, True, True, 0)
+
+                task_url = str(task_meta.get("url") or "").strip()
+                if is_safe_http_url(task_url):
+                    link_btn = Gtk.LinkButton.new_with_label(task_url, "Link")
+                    link_btn.set_tooltip_text(task_url)
+                    row.pack_start(link_btn, False, False, 0)
 
                 if not task.get("completed"):
                     tb_btn = Gtk.Button.new_with_label("Zeitblock planen")
@@ -332,6 +358,7 @@ class TasksPage(Gtk.Box):
                     t["status"] = "NEEDS-ACTION"
                     t["percent_complete"] = 0
                     t.pop("completed_at", None)
+                touch_sync_metadata(t, is_new=False, prev=t, is_task=True)
         self.on_mutate()
         if self.on_task_upsert is not None:
             self.on_task_upsert(task_id)
@@ -407,6 +434,15 @@ class TasksPage(Gtk.Box):
             else:
                 task["percent_complete"] = 0
                 task.pop("completed_at", None)
+            if not task.get("categories"):
+                task.pop("categories", None)
+            if not str(task.get("classification") or "").strip():
+                task.pop("classification", None)
+            if not str(task.get("url") or "").strip():
+                task.pop("url", None)
+            if not task.get("resources"):
+                task.pop("resources", None)
+            touch_sync_metadata(task, is_new=False, prev=old_task, is_task=True)
             self.on_mutate()
             if self.on_task_upsert is not None:
                 self.on_task_upsert(task_id)
@@ -433,20 +469,20 @@ class TasksPage(Gtk.Box):
             return
         start_dt, end_dt = find_next_free_slot(store, int(task.get("duration_minutes", 45)))
         ev_id = f"ev_tb_{uuid.uuid4().hex[:8]}"
-        store["events"].append(
-            {
-                "id": ev_id,
-                "calendar_id": task.get("calendar_id", store["sources"][0]["id"]),
-                "title": f"Zeitblock: {task['title']}",
-                "location": "",
-                "description": task.get("notes", ""),
-                "start": start_dt.strftime("%Y-%m-%dT%H:%M"),
-                "end": end_dt.strftime("%Y-%m-%dT%H:%M"),
-                "all_day": False,
-                "reminder_minutes": 10,
-                "recurrence": "none",
-            }
-        )
+        tb_event: dict[str, Any] = {
+            "id": ev_id,
+            "calendar_id": task.get("calendar_id", store["sources"][0]["id"]),
+            "title": f"Zeitblock: {task['title']}",
+            "location": "",
+            "description": task.get("notes", ""),
+            "start": start_dt.strftime("%Y-%m-%dT%H:%M"),
+            "end": end_dt.strftime("%Y-%m-%dT%H:%M"),
+            "all_day": False,
+            "reminder_minutes": 10,
+            "recurrence": "none",
+        }
+        touch_sync_metadata(tb_event, is_new=True, is_task=False)
+        store["events"].append(tb_event)
         task["scheduled_event_id"] = ev_id
         send_desktop_notification(
             "Zeitblock eingeplant",
