@@ -85,18 +85,22 @@ if [ "${MODE}" = "--deb" ]; then
   sudo apt-get install -y debhelper dpkg-dev meson ninja-build python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-pango-1.0 libnotify-bin
   cd "${REPO_DIR}"
   dpkg-buildpackage -us -uc -b
-  DEB_FILE="$(ls -t ../clockenstein-ng_*.deb | head -n 1)"
-  echo "==> Installiere ${DEB_FILE}..."
-  sudo apt-get install -y --reinstall "${DEB_FILE}"
+  if [ -f "../clockenstein-ng_${APP_VER}-1_all.deb" ]; then
+    DEB_FILE="../clockenstein-ng_${APP_VER}-1_all.deb"
+  else
+    DEB_FILE="$(ls -t ../clockenstein-ng_*.deb | head -n 1)"
+  fi
   cleanup_user_shadow_install "${TARGET_USER_HOME}"
   cleanup_usr_local_shadow_install
+  echo "==> Installiere ${DEB_FILE}..."
+  sudo apt-get install -y --reinstall "${DEB_FILE}"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
     systemctl --user enable clockenstein-ng-agent.service || true
     systemctl --user restart clockenstein-ng-agent.service || true
   fi
-  echo "==> Pruefe aktive Python-Installation:"
-  "${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)"
+  echo "==> Pruefe tatsächlich installierte Python-Version (ausserhalb des Repo-Ordners):"
+  (cd /tmp && "${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)")
   echo "Fertig! Bitte eine eventuell laufende clockenstein-ng Instanz beenden und neu starten."
   exit 0
 fi
@@ -111,6 +115,11 @@ if [ "${MODE}" = "--system" ]; then
   UNIT_DIR="${PREFIX}/lib/systemd/user"
   cleanup_user_shadow_install "${TARGET_USER_HOME}"
 else
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    echo "Fehler: Fuer die Benutzer-Installation bitte OHNE sudo ausfuehren ('./install.sh'),"
+    echo "        oder fuer eine System-Installation 'sudo ./install.sh --system' bzw. './install.sh --deb' nutzen."
+    exit 1
+  fi
   PREFIX="${HOME}/.local"
   PY_SITE="$("${PYTHON_BIN}" -m site --user-site)"
   BIN_DIR="${PREFIX}/bin"
@@ -147,8 +156,8 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl --user restart clockenstein-ng-agent.service || true
 fi
 
-echo "==> Pruefe aktive Python-Installation:"
-"${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)"
+echo "==> Pruefe tatsächlich installierte Python-Version (ausserhalb des Repo-Ordners):"
+(cd /tmp && "${PYTHON_BIN}" -c "import clockenstein_ng; print('    Version:', clockenstein_ng.__version__, 'aus', clockenstein_ng.__file__)")
 echo ""
 echo "Fertig! clockenstein-ng v${APP_VER} (GTK3) wurde erfolgreich installiert."
 echo "Bitte eine laufende Instanz vorher komplett schliessen und neu starten: ${BIN_DIR}/clockenstein-ng"
