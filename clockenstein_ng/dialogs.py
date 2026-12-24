@@ -904,7 +904,7 @@ def open_event_editor_dialog(
         transient_for=parent,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(580, 640)
+    dialog.set_default_size(900, 620)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     body.set_border_width(16)
@@ -917,18 +917,27 @@ def open_event_editor_dialog(
     warn_box.pack_start(warn_lbl, False, False, 0)
     body.pack_start(warn_box, False, False, 0)
 
-    grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+    def _field_box(label_text: str, widget: Gtk.Widget) -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        lbl = Gtk.Label(label=label_text)
+        lbl.set_xalign(0.0)
+        lbl.get_style_context().add_class("dim-label")
+        box.pack_start(lbl, False, False, 0)
+        widget.set_hexpand(True)
+        box.pack_start(widget, False, False, 0)
+        return box
 
     title_entry = Gtk.Entry(placeholder_text="z. B. Architektur-Besprechung")
     title_entry.set_text(event.get("title", "") if event else "")
 
     cal_combo = Gtk.ComboBoxText()
+    cal_combo.set_size_request(220, -1)
     for src in sources:
         locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
         cal_combo.append(src["id"], f"{src['name']}{' (Nur-Lesen)' if locked else ''}")
     cal_combo.set_active_id(default_cal)
 
-    all_day_check = Gtk.CheckButton.new_with_label("Ganztägiger Termin")
+    all_day_check = Gtk.CheckButton.new_with_label("Ganztägig")
     all_day_check.set_active(bool(event.get("all_day")) if event else False)
 
     start_date_iso = s_dt.strftime("%Y-%m-%d")
@@ -963,15 +972,16 @@ def open_event_editor_dialog(
     start_picker = DatePickerButton(initial_iso=start_date_iso, on_changed=_on_start_date_changed)
     end_picker = DatePickerButton(initial_iso=end_date_iso, on_changed=_on_end_date_changed)
 
-    start_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    start_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     start_row.pack_start(start_picker, True, True, 0)
     start_row.pack_start(start_time_entry, False, False, 0)
 
-    end_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    end_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     end_row.pack_start(end_picker, True, True, 0)
     end_row.pack_start(end_time_entry, False, False, 0)
 
     rec_combo = Gtk.ComboBoxText()
+    rec_combo.set_size_request(220, -1)
     for key, lbl in [
         ("none", "Keine Wiederholung"),
         ("daily", "Täglich"),
@@ -1013,7 +1023,7 @@ def open_event_editor_dialog(
     loc_entry.set_text(event.get("location", "") if event else "")
 
     class_combo = Gtk.ComboBoxText()
-    class_combo.append("", "Sichtbarkeit: Standard")
+    class_combo.append("", "Standard")
     class_combo.append("PUBLIC", "Öffentlich")
     class_combo.append("PRIVATE", "Privat")
     class_combo.append("CONFIDENTIAL", "Vertraulich")
@@ -1023,15 +1033,11 @@ def open_event_editor_dialog(
     class_combo.set_active_id(init_cls)
 
     transp_combo = Gtk.ComboBoxText()
-    transp_combo.append("OPAQUE", "Verfügbarkeit: Beschäftigt")
-    transp_combo.append("TRANSPARENT", "Verfügbarkeit: Frei")
+    transp_combo.append("OPAQUE", "Beschäftigt")
+    transp_combo.append("TRANSPARENT", "Frei")
     transp_combo.set_active_id("TRANSPARENT" if ev_meta.get("transp") == "TRANSPARENT" else "OPAQUE")
 
-    meta_flags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    meta_flags_row.pack_start(class_combo, True, True, 0)
-    meta_flags_row.pack_start(transp_combo, True, True, 0)
-
-    cat_entry = Gtk.Entry(placeholder_text="z. B. Arbeit, Projekt (kommagetrennt)")
+    cat_entry = Gtk.Entry(placeholder_text="z. B. Arbeit, Projekt")
     cat_entry.set_text(", ".join(ev_meta.get("categories") or []))
 
     url_entry = Gtk.Entry(placeholder_text="https://…")
@@ -1052,7 +1058,7 @@ def open_event_editor_dialog(
     url_row.pack_start(url_entry, True, True, 0)
     url_row.pack_end(open_url_btn, False, False, 0)
 
-    res_entry = Gtk.Entry(placeholder_text="z. B. Raum B, Beamer (kommagetrennt)")
+    res_entry = Gtk.Entry(placeholder_text="z. B. Raum B, Beamer")
     res_entry.set_text(", ".join(ev_meta.get("resources") or []))
 
     init_org, init_atts = get_effective_invitations(event) if event else (None, [])
@@ -1067,50 +1073,82 @@ def open_event_editor_dialog(
     desc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     desc_view.get_buffer().set_text(event.get("description", "") if event else "")
     desc_scroll = Gtk.ScrolledWindow()
-    desc_scroll.set_size_request(-1, 76)
+    desc_scroll.set_size_request(-1, 108)
     desc_scroll.set_shadow_type(Gtk.ShadowType.IN)
     desc_scroll.add(desc_view)
 
-    rows = [
-        ("Titel:", title_entry),
-        ("Kalenderquelle:", cal_combo),
-        ("", all_day_check),
-        ("Beginn:", start_row),
-        ("Ende:", end_row),
-        ("", span_lbl),
-        ("Wiederholung:", rec_combo),
-        ("Erinnerungen:", alarms_editor),
-        ("Einladung:", invitations_editor),
-        ("Anhänge:", attachments_editor),
-        ("Ort:", loc_entry),
-        ("Status:", meta_flags_row),
-        ("Kategorien:", cat_entry),
-        ("URL:", url_row),
-        ("Ressourcen:", res_entry),
-        ("Notizen:", desc_scroll),
-    ]
-    for idx, (label_text, widget) in enumerate(rows):
-        if label_text:
-            lbl = Gtk.Label(label=label_text)
-            lbl.set_xalign(0.0)
-            lbl.set_valign(
-                Gtk.Align.START
-                if widget in (alarms_editor, invitations_editor, attachments_editor, desc_scroll)
-                else Gtk.Align.CENTER
-            )
-            grid.attach(lbl, 0, idx, 1, 1)
-        widget.set_hexpand(True)
-        grid.attach(widget, 1, idx, 1, 1)
+    form_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+
+    # Zeile 1: Titel + Kalenderquelle nebeneinander
+    row_title_cal = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row_title_cal.pack_start(_field_box("Titel", title_entry), True, True, 0)
+    row_title_cal.pack_start(_field_box("Kalenderquelle", cal_combo), False, False, 0)
+    form_container.pack_start(row_title_cal, False, False, 0)
+
+    # Zeile 2: Beginn + Ende + Ganztaegig in einer Zeile
+    row_schedule = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row_schedule.pack_start(_field_box("Beginn", start_row), True, True, 0)
+    row_schedule.pack_start(_field_box("Ende", end_row), True, True, 0)
+    all_day_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    all_day_box.set_valign(Gtk.Align.END)
+    all_day_box.pack_start(all_day_check, False, False, 0)
+    all_day_box.pack_start(span_lbl, False, False, 0)
+    row_schedule.pack_start(all_day_box, False, False, 0)
+    form_container.pack_start(row_schedule, False, False, 0)
+
+    # Zeile 3: Ort + Wiederholung nebeneinander
+    row_loc_rec = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row_loc_rec.pack_start(_field_box("Ort oder Videolink", loc_entry), True, True, 0)
+    row_loc_rec.pack_start(_field_box("Wiederholung", rec_combo), False, False, 0)
+    form_container.pack_start(row_loc_rec, False, False, 0)
+
+    form_container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+    # Zweispaltiger Hauptbereich: Links Notizen & Metadaten | Rechts Erinnerungen, Einladungen & Anhaenge
+    columns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+
+    left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    left_col.set_hexpand(True)
+    left_col.pack_start(_field_box("Beschreibung & Notizen", desc_scroll), False, False, 0)
+
+    flags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    flags_row.set_homogeneous(True)
+    flags_row.pack_start(_field_box("Sichtbarkeit", class_combo), True, True, 0)
+    flags_row.pack_start(_field_box("Verfügbarkeit", transp_combo), True, True, 0)
+    left_col.pack_start(flags_row, False, False, 0)
+
+    tags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    tags_row.set_homogeneous(True)
+    tags_row.pack_start(_field_box("Kategorien / Tags", cat_entry), True, True, 0)
+    tags_row.pack_start(_field_box("Ressourcen", res_entry), True, True, 0)
+    left_col.pack_start(tags_row, False, False, 0)
+
+    left_col.pack_start(_field_box("URL", url_row), False, False, 0)
+
+    right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    right_col.set_hexpand(True)
+    right_col.pack_start(_field_box("Erinnerungen", alarms_editor), False, False, 0)
+    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+    right_col.pack_start(_field_box("Einladung & Teilnehmer", invitations_editor), False, False, 0)
+    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+    right_col.pack_start(_field_box("Anhänge", attachments_editor), False, False, 0)
+
+    columns_box.pack_start(left_col, True, True, 0)
+    columns_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+    columns_box.pack_start(right_col, True, True, 0)
+    form_container.pack_start(columns_box, True, True, 0)
 
     grid_scroll = Gtk.ScrolledWindow()
     grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
-    grid_scroll.add(grid)
+    grid_scroll.add(form_container)
     body.pack_start(grid_scroll, True, True, 0)
 
-    # Aktionsleiste (Loeschen, Duplizieren, Abbrechen, Speichern)
+    body.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+    # Fixierte Aktionsleiste (Loeschen, Duplizieren, Abbrechen, Speichern)
     action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    action_row.set_margin_top(8)
+    action_row.set_margin_top(4)
 
     del_btn = Gtk.Button.new_with_label("Löschen")
     dup_btn = Gtk.Button.new_with_label("Duplizieren")

@@ -44,13 +44,15 @@ export const AttachmentListEditor: React.FC<AttachmentListEditorProps> = ({
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
           <Paperclip className="w-3.5 h-3.5" />
-          <span>Anhänge (ATTACH)</span>
-        </span>
-        {attachments.length > 0 && (
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-            {attachments.length}
+          <span>
+            Anhänge
+            {attachments.length > 0 && (
+              <span className="ml-1.5 font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                · {attachments.length}
+              </span>
+            )}
           </span>
-        )}
+        </span>
       </div>
 
       {attachments.length > 0 && (
@@ -143,7 +145,7 @@ export const AttachmentListEditor: React.FC<AttachmentListEditorProps> = ({
               }
             }}
             placeholder="Name (optional)"
-            className={`sm:w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 ${
+            className={`sm:w-28 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 ${
               compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-1.5 text-xs'
             }`}
           />

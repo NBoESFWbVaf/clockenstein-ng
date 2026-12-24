@@ -332,457 +332,485 @@ export const EventModal: React.FC<EventModalProps> = ({
       aria-labelledby="event-modal-title"
     >
       <div
-        className={`w-full max-w-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] ${
+        className={`w-full max-w-[940px] bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] ${
           closing ? 'cn-modal-slide-out' : 'cn-modal-slide-in'
         }`}
       >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
-          <h2
-            id="event-modal-title"
-            className="text-base font-semibold text-slate-900 dark:text-slate-100"
-          >
-            {event ? 'Termin bearbeiten' : 'Neuer Termin'}
-          </h2>
+        {/* Pinned Header */}
+        <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2
+              id="event-modal-title"
+              className="text-base font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap"
+            >
+              {event ? 'Termin bearbeiten' : 'Neuer Termin'}
+            </h2>
+            {daySpanCount > 1 && (
+              <span className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                · Mehrtägig ({daySpanCount} Tage)
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => animateClose()}
             aria-label="Schließen"
-            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
-          {isSourceLocked && (
-            <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-              <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-              <div>
-                <p className="font-semibold">
-                  Schreibgeschützter Kalender ({selectedSource?.name})
-                </p>
-                <p className="mt-0.5 text-amber-800 dark:text-amber-300">
-                  {selectedSource?.syncStatus === 'offline_readonly'
-                    ? 'Diese Quelle befindet sich im Offline-Cache-Modus. Zwischengespeicherte Termine bleiben lesbar, Änderungen sind vorübergehend gesperrt.'
-                    : 'Dieser abonnierte Kalender ist schreibgeschützt.'}
-                </p>
+        {/* Form wrapper with scrollable content and pinned footer */}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="px-6 py-5 space-y-5 overflow-y-auto flex-1">
+            {/* Alerts / Warnings */}
+            {(isSourceLocked || conflicts.length > 0 || validationError) && (
+              <div className="space-y-2.5">
+                {isSourceLocked && (
+                  <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <p className="font-semibold">
+                        Schreibgeschützter Kalender ({selectedSource?.name})
+                      </p>
+                      <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+                        {selectedSource?.syncStatus === 'offline_readonly'
+                          ? 'Diese Quelle befindet sich im Offline-Cache-Modus. Zwischengespeicherte Termine bleiben lesbar, Änderungen sind vorübergehend gesperrt.'
+                          : 'Dieser abonnierte Kalender ist schreibgeschützt.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {conflicts.length > 0 && (
+                  <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <p className="font-semibold">
+                        Zeitliche Überschneidung mit {conflicts.length}{' '}
+                        {conflicts.length === 1 ? 'Termin' : 'Terminen'}
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums">
+                        {conflicts
+                          .slice(0, 2)
+                          .map((c) => `${c.title} (${formatTime(c.start)}–${formatTime(c.end)})`)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {validationError && (
+                  <div className="p-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200">
+                    {validationError}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
-          {conflicts.length > 0 && (
-            <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-              <div>
-                <p className="font-semibold">
-                  Zeitliche Überschneidung mit {conflicts.length}{' '}
-                  {conflicts.length === 1 ? 'Termin' : 'Terminen'}
-                </p>
-                <p className="mt-0.5 font-mono tabular-nums">
-                  {conflicts
-                    .slice(0, 2)
-                    .map((c) => `${c.title} (${formatTime(c.start)}–${formatTime(c.end)})`)
-                    .join(' · ')}
-                </p>
-              </div>
-            </div>
-          )}
+            {/* Primary Strip: Title + Calendar + Schedule + Location/Recurrence */}
+            <div className="space-y-3.5">
+              {/* Row 1: Title & Calendar side by side */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-8">
+                  <label
+                    htmlFor="ev-title"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Titel
+                  </label>
+                  <input
+                    id="ev-title"
+                    type="text"
+                    required
+                    autoFocus
+                    disabled={isSourceLocked}
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      setValidationError(null);
+                    }}
+                    placeholder="z. B. Architektur-Besprechung"
+                    className="w-full px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                  />
+                </div>
 
-          {validationError && (
-            <div className="p-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200">
-              {validationError}
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="ev-title"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              Titel
-            </label>
-            <input
-              id="ev-title"
-              type="text"
-              required
-              autoFocus
-              disabled={isSourceLocked}
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setValidationError(null);
-              }}
-              placeholder="z. B. Architektur-Besprechung"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="ev-cal"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Kalenderquelle
-              </label>
-              <select
-                id="ev-cal"
-                value={calendarId}
-                onChange={(e) => {
-                  setCalendarId(e.target.value);
-                  setValidationError(null);
-                }}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
-              >
-                {sources.map((src) => (
-                  <option key={src.id} value={src.id}>
-                    {src.name}
-                    {src.readOnly || src.syncStatus === 'offline_readonly' ? ' (Nur-Lesen)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-end pb-2">
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={isSourceLocked}
-                  checked={allDay}
-                  onChange={(e) => setAllDay(e.target.checked)}
-                  className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-                />
-                <span>Ganztägiger Termin</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Modern Start & End Date + Time Section */}
-          <div className="space-y-3 pt-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="ev-start-date"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-                >
-                  Startdatum
-                </label>
-                <ModernDatePicker
-                  id="ev-start-date"
-                  value={startDate}
-                  onChange={handleStartDateChange}
-                  disabled={isSourceLocked}
-                  rangeStartDate={startDate}
-                  rangeEndDate={endDate}
-                  ariaLabel="Startdatum auswählen"
-                />
+                <div className="md:col-span-4">
+                  <label
+                    htmlFor="ev-cal"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Kalenderquelle
+                  </label>
+                  <select
+                    id="ev-cal"
+                    value={calendarId}
+                    onChange={(e) => {
+                      setCalendarId(e.target.value);
+                      setValidationError(null);
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                  >
+                    {sources.map((src) => (
+                      <option key={src.id} value={src.id}>
+                        {src.name}
+                        {src.readOnly || src.syncStatus === 'offline_readonly'
+                          ? ' (Nur-Lesen)'
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {!allDay && (
+              {/* Row 2: Start Date/Time + End Date/Time + All-Day in one clean horizontal row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                <div className={allDay ? 'lg:col-span-5' : 'lg:col-span-3'}>
+                  <label
+                    htmlFor="ev-start-date"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Beginn
+                  </label>
+                  <ModernDatePicker
+                    id="ev-start-date"
+                    value={startDate}
+                    onChange={handleStartDateChange}
+                    disabled={isSourceLocked}
+                    rangeStartDate={startDate}
+                    rangeEndDate={endDate}
+                    ariaLabel="Startdatum auswählen"
+                  />
+                </div>
+
+                {!allDay && (
+                  <div className="lg:col-span-2">
+                    <label
+                      htmlFor="ev-start-time"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Startzeit
+                    </label>
+                    <div className="relative">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="ev-start-time"
+                        type="time"
+                        disabled={isSourceLocked}
+                        value={startTime}
+                        onChange={(e) => handleStartTimeChange(e.target.value)}
+                        className="w-full pl-8 pr-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className={allDay ? 'lg:col-span-5' : 'lg:col-span-3'}>
+                  <label
+                    htmlFor="ev-end-date"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Ende
+                  </label>
+                  <ModernDatePicker
+                    id="ev-end-date"
+                    value={endDate}
+                    onChange={handleEndDateChange}
+                    disabled={isSourceLocked}
+                    minDate={startDate}
+                    rangeStartDate={startDate}
+                    rangeEndDate={endDate}
+                    ariaLabel="Enddatum auswählen"
+                  />
+                </div>
+
+                {!allDay && (
+                  <div className="lg:col-span-2">
+                    <label
+                      htmlFor="ev-end-time"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Endzeit
+                    </label>
+                    <div className="relative">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="ev-end-time"
+                        type="time"
+                        disabled={isSourceLocked}
+                        value={endTime}
+                        onChange={(e) => {
+                          setEndTime(e.target.value);
+                          setValidationError(null);
+                        }}
+                        className="w-full pl-8 pr-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="lg:col-span-2 pb-2">
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      disabled={isSourceLocked}
+                      checked={allDay}
+                      onChange={(e) => setAllDay(e.target.checked)}
+                      className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                    />
+                    <span>Ganztägig</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Row 3: Location + Recurrence + Optional Until Date on one row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+                <div className={frequency !== 'none' ? 'lg:col-span-5' : 'lg:col-span-7'}>
+                  <label
+                    htmlFor="ev-location"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Ort oder Videolink
+                  </label>
+                  <input
+                    id="ev-location"
+                    type="text"
+                    disabled={isSourceLocked}
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="z. B. Konferenzraum B oder Jitsi-Link"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                  />
+                </div>
+
+                <div className={frequency !== 'none' ? 'lg:col-span-4' : 'lg:col-span-5'}>
+                  <label
+                    htmlFor="ev-recurrence"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Wiederholung
+                  </label>
+                  <select
+                    id="ev-recurrence"
+                    disabled={isSourceLocked}
+                    value={frequency}
+                    onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                  >
+                    <option value="none">Keine Wiederholung</option>
+                    <option value="daily">Täglich</option>
+                    <option value="weekdays">Werktags (Mo–Fr)</option>
+                    <option value="weekly">Wöchentlich</option>
+                    <option value="monthly">Monatlich</option>
+                    <option value="yearly">Jährlich</option>
+                  </select>
+                </div>
+
+                {frequency !== 'none' && (
+                  <div className="lg:col-span-3">
+                    <label
+                      htmlFor="ev-until"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Serie endet am
+                    </label>
+                    <ModernDatePicker
+                      id="ev-until"
+                      value={until}
+                      onChange={setUntil}
+                      disabled={isSourceLocked}
+                      minDate={startDate}
+                      allowClear
+                      placeholder="Ohne Enddatum"
+                      ariaLabel="Serienende auswählen"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Balanced 2-Column Workspace: Details & Notes (left) | Reminders, Invitations & Attachments (right) */}
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left Column: Notes & Metadata */}
+              <div className="lg:col-span-6 space-y-3.5">
                 <div>
                   <label
-                    htmlFor="ev-start-time"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                    htmlFor="ev-desc"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                   >
-                    Startzeit
+                    Beschreibung &amp; Notizen
                   </label>
-                  <div className="relative">
-                    <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="ev-start-time"
-                      type="time"
+                  <textarea
+                    id="ev-desc"
+                    rows={4}
+                    disabled={isSourceLocked}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Agenda, Vorbereitung oder Hinweise…"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60 resize-y min-h-[96px]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="ev-class"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Sichtbarkeit
+                    </label>
+                    <select
+                      id="ev-class"
                       disabled={isSourceLocked}
-                      value={startTime}
-                      onChange={(e) => handleStartTimeChange(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      value={classification}
+                      onChange={(e) => setClassification(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    >
+                      <option value="">Standard</option>
+                      <option value="PUBLIC">Öffentlich</option>
+                      <option value="PRIVATE">Privat</option>
+                      <option value="CONFIDENTIAL">Vertraulich</option>
+                      {classification &&
+                        !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(classification) && (
+                          <option value={classification}>{classification}</option>
+                        )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ev-transp"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Verfügbarkeit
+                    </label>
+                    <select
+                      id="ev-transp"
+                      disabled={isSourceLocked}
+                      value={transp}
+                      onChange={(e) => setTransp(e.target.value as EventTransparency)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    >
+                      <option value="OPAQUE">Beschäftigt</option>
+                      <option value="TRANSPARENT">Frei (keine Konflikte)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="ev-categories"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Kategorien / Tags
+                    </label>
+                    <input
+                      id="ev-categories"
+                      type="text"
+                      disabled={isSourceLocked}
+                      value={categoriesInput}
+                      onChange={(e) => setCategoriesInput(e.target.value)}
+                      placeholder="z. B. Arbeit, Projekt"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ev-resources"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Ressourcen
+                    </label>
+                    <input
+                      id="ev-resources"
+                      type="text"
+                      disabled={isSourceLocked}
+                      value={resourcesInput}
+                      onChange={(e) => setResourcesInput(e.target.value)}
+                      placeholder="z. B. Raum B, Beamer"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
                     />
                   </div>
                 </div>
-              )}
 
-              <div>
-                <label
-                  htmlFor="ev-end-date"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-                >
-                  Enddatum
-                </label>
-                <ModernDatePicker
-                  id="ev-end-date"
-                  value={endDate}
-                  onChange={handleEndDateChange}
-                  disabled={isSourceLocked}
-                  minDate={startDate}
-                  rangeStartDate={startDate}
-                  rangeEndDate={endDate}
-                  ariaLabel="Enddatum auswählen"
-                />
-              </div>
-
-              {!allDay && (
                 <div>
                   <label
-                    htmlFor="ev-end-time"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                    htmlFor="ev-url"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                   >
-                    Endzeit
+                    URL
                   </label>
-                  <div className="relative">
-                    <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <div className="flex items-center gap-2">
                     <input
-                      id="ev-end-time"
-                      type="time"
+                      id="ev-url"
+                      type="url"
                       disabled={isSourceLocked}
-                      value={endTime}
-                      onChange={(e) => {
-                        setEndTime(e.target.value);
-                        setValidationError(null);
-                      }}
-                      className="w-full pl-9 pr-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      placeholder="https://…"
+                      className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
                     />
+                    {isSafeHttpUrl(url) && (
+                      <a
+                        href={url.trim()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Öffnen</span>
+                      </a>
+                    )}
                   </div>
                 </div>
-              )}
-            </div>
-
-            {daySpanCount > 1 && (
-              <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium font-mono tabular-nums">
-                Mehrtägiger Termin · {daySpanCount} Tage
               </div>
-            )}
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="ev-recurrence"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Wiederholung (Serientermin)
-              </label>
-              <select
-                id="ev-recurrence"
-                disabled={isSourceLocked}
-                value={frequency}
-                onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              >
-                <option value="none">Keine Wiederholung</option>
-                <option value="daily">Täglich</option>
-                <option value="weekdays">Werktags (Mo–Fr)</option>
-                <option value="weekly">Wöchentlich</option>
-                <option value="monthly">Monatlich</option>
-                <option value="yearly">Jährlich</option>
-              </select>
-            </div>
-
-            {frequency !== 'none' && (
-              <div>
-                <label
-                  htmlFor="ev-until"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-                >
-                  Serie endet am (optional)
-                </label>
-                <ModernDatePicker
-                  id="ev-until"
-                  value={until}
-                  onChange={setUntil}
+              {/* Right Column: Reminders, Invitations & Attachments */}
+              <div className="lg:col-span-6 space-y-4 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-6">
+                <AlarmListEditor
+                  alarms={alarms}
+                  onChange={setAlarms}
                   disabled={isSourceLocked}
-                  minDate={startDate}
-                  allowClear
-                  placeholder="Ohne Enddatum"
-                  ariaLabel="Serienende auswählen"
+                  defaultDate={startDate}
+                  defaultTime={allDay ? '09:00' : startTime}
+                  compact
                 />
+
+                <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+                  <InvitationEditor
+                    organizer={organizer}
+                    attendees={attendees}
+                    source={selectedSource}
+                    disabled={isSourceLocked}
+                    onChangeOrganizer={setOrganizer}
+                    onChangeAttendees={setAttendees}
+                  />
+                </div>
+
+                <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+                  <AttachmentListEditor
+                    attachments={attachments}
+                    onChange={setAttachments}
+                    disabled={isSourceLocked}
+                    compact
+                  />
+                </div>
               </div>
-            )}
-          </div>
-
-          <AlarmListEditor
-            alarms={alarms}
-            onChange={setAlarms}
-            disabled={isSourceLocked}
-            defaultDate={startDate}
-            defaultTime={allDay ? '09:00' : startTime}
-          />
-
-          <InvitationEditor
-            organizer={organizer}
-            attendees={attendees}
-            source={selectedSource}
-            disabled={isSourceLocked}
-            onChangeOrganizer={setOrganizer}
-            onChangeAttendees={setAttendees}
-          />
-
-          <AttachmentListEditor
-            attachments={attachments}
-            onChange={setAttachments}
-            disabled={isSourceLocked}
-          />
-
-          <div>
-            <label
-              htmlFor="ev-location"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              Ort oder Videolink
-            </label>
-            <input
-              id="ev-location"
-              type="text"
-              disabled={isSourceLocked}
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder="z. B. Konferenzraum B oder Jitsi-Link"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="ev-class"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Sichtbarkeit (CLASS)
-              </label>
-              <select
-                id="ev-class"
-                disabled={isSourceLocked}
-                value={classification}
-                onChange={(e) => setClassification(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              >
-                <option value="">Standard</option>
-                <option value="PUBLIC">Öffentlich</option>
-                <option value="PRIVATE">Privat</option>
-                <option value="CONFIDENTIAL">Vertraulich</option>
-                {classification &&
-                  !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(classification) && (
-                    <option value={classification}>{classification}</option>
-                  )}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="ev-transp"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Verfügbarkeit (TRANSP)
-              </label>
-              <select
-                id="ev-transp"
-                disabled={isSourceLocked}
-                value={transp}
-                onChange={(e) => setTransp(e.target.value as EventTransparency)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              >
-                <option value="OPAQUE">Beschäftigt (blockiert Zeit)</option>
-                <option value="TRANSPARENT">Frei (keine Konflikte)</option>
-              </select>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="ev-categories"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Kategorien / Tags
-              </label>
-              <input
-                id="ev-categories"
-                type="text"
-                disabled={isSourceLocked}
-                value={categoriesInput}
-                onChange={(e) => setCategoriesInput(e.target.value)}
-                placeholder="z. B. Arbeit, Projekt"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="ev-resources"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Ressourcen
-              </label>
-              <input
-                id="ev-resources"
-                type="text"
-                disabled={isSourceLocked}
-                value={resourcesInput}
-                onChange={(e) => setResourcesInput(e.target.value)}
-                placeholder="z. B. Raum B, Beamer"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="ev-url"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              URL (optional)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="ev-url"
-                type="url"
-                disabled={isSourceLocked}
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://…"
-                className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-              />
-              {isSafeHttpUrl(url) && (
-                <a
-                  href={url.trim()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Öffnen</span>
-                </a>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="ev-desc"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              Beschreibung & Notizen
-            </label>
-            <textarea
-              id="ev-desc"
-              rows={3}
-              disabled={isSourceLocked}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Agenda, Vorbereitung oder Hinweise…"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60 resize-none"
-            />
-          </div>
-
-          {/* Footer actions */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          {/* Pinned Footer */}
+          <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2">
               {event && !isSourceLocked && (
                 <>
                   <button
                     type="button"
                     onClick={() => animateClose(() => onDelete(event.id))}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Löschen</span>
@@ -790,7 +818,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                   <button
                     type="button"
                     onClick={() => animateClose(() => onDuplicate(event))}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Duplizieren</span>
@@ -803,14 +831,14 @@ export const EventModal: React.FC<EventModalProps> = ({
               <button
                 type="button"
                 onClick={() => animateClose()}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Abbrechen
               </button>
               <button
                 type="submit"
                 disabled={isSourceLocked}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 Speichern
               </button>

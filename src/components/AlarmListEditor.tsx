@@ -106,16 +106,21 @@ export const AlarmListEditor: React.FC<AlarmListEditorProps> = ({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-          Erinnerungen ({alarms.length})
+          Erinnerungen
+          {alarms.length > 0 && (
+            <span className="ml-1.5 font-mono tabular-nums text-slate-400 dark:text-slate-500">
+              · {alarms.length}
+            </span>
+          )}
         </span>
         {!disabled && (
           <button
             type="button"
             onClick={handleAdd}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Erinnerung hinzufügen</span>
+            <span>Hinzufügen</span>
           </button>
         )}
       </div>
@@ -154,7 +159,7 @@ export const AlarmListEditor: React.FC<AlarmListEditorProps> = ({
                   compact ? 'p-2' : 'p-2.5'
                 } rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-900/60 space-y-2`}
               >
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <ActionIcon
                     className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0"
                     aria-hidden="true"

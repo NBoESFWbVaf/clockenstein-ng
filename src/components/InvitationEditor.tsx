@@ -105,13 +105,15 @@ export const InvitationEditor: React.FC<InvitationEditorProps> = ({
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
           <Users className="w-3.5 h-3.5" />
-          <span>Einladung & Teilnehmer (ORGANIZER / ATTENDEE)</span>
-        </span>
-        {attendees.length > 0 && (
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-            {attendees.length}
+          <span>
+            Einladung &amp; Teilnehmer
+            {attendees.length > 0 && (
+              <span className="ml-1.5 font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                · {attendees.length}
+              </span>
+            )}
           </span>
-        )}
+        </span>
       </div>
 
       {/* Organisator */}
