@@ -129,7 +129,7 @@ export const AttachmentListEditor: React.FC<AttachmentListEditorProps> = ({
               }
             }}
             placeholder="Dateilink (https://…)"
-            className={`flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 ${
+            className={`flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 ${
               compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-1.5 text-xs'
             }`}
           />

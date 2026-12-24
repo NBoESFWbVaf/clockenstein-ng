@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Clock, Copy, ExternalLink, Lock, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Copy, ExternalLink, Lock, Trash2, X } from 'lucide-react';
 import {
   CalendarAlarm,
   CalendarAttachment,
@@ -363,7 +363,7 @@ export const EventModal: React.FC<EventModalProps> = ({
 
         {/* Form wrapper with scrollable content and pinned footer */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="px-6 py-5 space-y-5 overflow-y-auto flex-1">
+          <div className="pl-6 pr-7 py-5 space-y-5 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] flex-1">
             {/* Alerts / Warnings */}
             {(isSourceLocked || conflicts.length > 0 || validationError) && (
               <div className="space-y-2.5">
@@ -485,28 +485,25 @@ export const EventModal: React.FC<EventModalProps> = ({
                 </div>
 
                 {!allDay && (
-                  <div className="lg:col-span-2">
+                  <div className="lg:col-span-2 min-w-0">
                     <label
                       htmlFor="ev-start-time"
                       className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                     >
                       Startzeit
                     </label>
-                    <div className="relative">
-                      <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="ev-start-time"
-                        type="time"
-                        disabled={isSourceLocked}
-                        value={startTime}
-                        onChange={(e) => handleStartTimeChange(e.target.value)}
-                        className="w-full pl-8 pr-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                      />
-                    </div>
+                    <input
+                      id="ev-start-time"
+                      type="time"
+                      disabled={isSourceLocked}
+                      value={startTime}
+                      onChange={(e) => handleStartTimeChange(e.target.value)}
+                      className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    />
                   </div>
                 )}
 
-                <div className={allDay ? 'lg:col-span-5' : 'lg:col-span-3'}>
+                <div className={allDay ? 'lg:col-span-5 min-w-0' : 'lg:col-span-3 min-w-0'}>
                   <label
                     htmlFor="ev-end-date"
                     className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
@@ -526,27 +523,24 @@ export const EventModal: React.FC<EventModalProps> = ({
                 </div>
 
                 {!allDay && (
-                  <div className="lg:col-span-2">
+                  <div className="lg:col-span-2 min-w-0">
                     <label
                       htmlFor="ev-end-time"
                       className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                     >
                       Endzeit
                     </label>
-                    <div className="relative">
-                      <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="ev-end-time"
-                        type="time"
-                        disabled={isSourceLocked}
-                        value={endTime}
-                        onChange={(e) => {
-                          setEndTime(e.target.value);
-                          setValidationError(null);
-                        }}
-                        className="w-full pl-8 pr-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                      />
-                    </div>
+                    <input
+                      id="ev-end-time"
+                      type="time"
+                      disabled={isSourceLocked}
+                      value={endTime}
+                      onChange={(e) => {
+                        setEndTime(e.target.value);
+                        setValidationError(null);
+                      }}
+                      className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                    />
                   </div>
                 )}
 
@@ -633,7 +627,7 @@ export const EventModal: React.FC<EventModalProps> = ({
             {/* Balanced 2-Column Workspace: Details & Notes (left) | Reminders, Invitations & Attachments (right) */}
             <div className="pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column: Notes & Metadata */}
-              <div className="lg:col-span-6 space-y-3.5">
+              <div className="lg:col-span-6 min-w-0 space-y-3.5">
                 <div>
                   <label
                     htmlFor="ev-desc"
@@ -769,7 +763,7 @@ export const EventModal: React.FC<EventModalProps> = ({
               </div>
 
               {/* Right Column: Reminders, Invitations & Attachments */}
-              <div className="lg:col-span-6 space-y-4 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-6">
+              <div className="lg:col-span-6 min-w-0 space-y-4 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-6">
                 <AlarmListEditor
                   alarms={alarms}
                   onChange={setAlarms}

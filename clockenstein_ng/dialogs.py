@@ -1075,6 +1075,7 @@ def open_event_editor_dialog(
     desc_scroll = Gtk.ScrolledWindow()
     desc_scroll.set_size_request(-1, 108)
     desc_scroll.set_shadow_type(Gtk.ShadowType.IN)
+    desc_scroll.set_overlay_scrolling(False)
     desc_scroll.add(desc_view)
 
     form_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1138,9 +1139,13 @@ def open_event_editor_dialog(
     columns_box.pack_start(right_col, True, True, 0)
     form_container.pack_start(columns_box, True, True, 0)
 
+    form_container.set_margin_end(12)
+    form_container.set_margin_bottom(4)
+
     grid_scroll = Gtk.ScrolledWindow()
     grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    grid_scroll.set_overlay_scrolling(False)
     grid_scroll.add(form_container)
     body.pack_start(grid_scroll, True, True, 0)
 
@@ -1751,6 +1756,7 @@ def open_settings_dialog(
     dialog_alive = {"ok": True}
     cal_scroll_wrap = Gtk.ScrolledWindow()
     cal_scroll_wrap.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    cal_scroll_wrap.set_overlay_scrolling(False)
 
     cal_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     cal_page.set_border_width(14)
@@ -1786,6 +1792,7 @@ def open_settings_dialog(
 
     src_scrolled = Gtk.ScrolledWindow()
     src_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    src_scrolled.set_overlay_scrolling(False)
     src_scrolled.set_min_content_height(145)
     sources_list = Gtk.ListBox()
     sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -2736,13 +2743,16 @@ def open_task_editor_dialog(
     notes_scroll = Gtk.ScrolledWindow()
     notes_scroll.set_min_content_height(76)
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
+    notes_scroll.set_overlay_scrolling(False)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
     add_row(15, "Notizen", notes_scroll)
 
+    grid.set_margin_end(12)
     task_grid_scroll = Gtk.ScrolledWindow()
     task_grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     task_grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    task_grid_scroll.set_overlay_scrolling(False)
     task_grid_scroll.add(grid)
     body.pack_start(task_grid_scroll, True, True, 0)
 

@@ -317,7 +317,7 @@ export const AlarmListEditor: React.FC<AlarmListEditorProps> = ({
                         updateAlarm(idx, { attendees: list.length > 0 ? list : undefined });
                       }}
                       placeholder="name@beispiel.de (Nextcloud E-Mail-Erinnerung)"
-                      className="flex-1 px-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      className="flex-1 min-w-0 px-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
                     />
                   </div>
                 )}
