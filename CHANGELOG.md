@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-23
+
+### Hinzugefügt
+- **RFC-5545-Einladungen & Anhänge für Nextcloud (GTK3 & Web-Vorschau):**
+  - **Organisator & Teilnehmer (`ORGANIZER`, `ATTENDEE`):** Natives Parsen, Bearbeiten und Exportieren von `ORGANIZER` (`CN`, `mailto:...`) sowie `ATTENDEE`-Listen inklusive `CN`, `ROLE`, `PARTSTAT` (`NEEDS-ACTION` / `ACCEPTED` / `TENTATIVE` / `DECLINED` / `DELEGATED`), `RSVP`, `CUTYPE` und verlustfreiem Erhalt unbekannter Parameter (`SCHEDULE-STATUS`, `SENT-BY`, `X-*` u. a.).
+  - **Eigene Teilnahme-Antwort (`PARTSTAT`):** Wenn das eigene Kalenderkonto in der Teilnehmerliste steht, bieten Termin-Editor (GTK3 & Web) direkte Ein-Klick-Schaltflächen (`Zusagen` / `Vielleicht` / `Ablehnen`) sowie eine kompakte Teilnehmerverwaltung zum Hinzufügen, Entfernen und Status-Ändern.
+  - **Anhänge (`ATTACH` auf `VEVENT` & `VTODO`):** Natives Parsen, Anzeigen, Hinzufügen, Entfernen und Exportieren von Dateilinks (`FMTTYPE`, `FILENAME`, sichere `http(s)://`-Links öffnen) in Termin- und Aufgaben-Editoren, kompakte Anhang-Anzeige in der Aufgabenliste sowie verlustfreies Durchreichen eingebetteter `VALUE=BINARY`-Anhänge.
+
 ## [1.15.0] - 2026-12-23
 
 ### Hinzugefügt & Verbessert

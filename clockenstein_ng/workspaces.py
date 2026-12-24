@@ -20,6 +20,8 @@ from .ics import (
     export_ics,
     format_task_recurrence_label,
     get_effective_alarms,
+    get_effective_attachments,
+    get_effective_invitations,
     get_effective_metadata,
     import_ics_components,
     is_safe_http_url,
@@ -305,6 +307,10 @@ class TasksPage(Gtk.Box):
                 if res_list:
                     shown_res = ", ".join(GLib.markup_escape_text(str(r)) for r in res_list[:2])
                     meta += f" · {shown_res}"
+                task_attachments = get_effective_attachments(task)
+                if task_attachments:
+                    att_lbl = "1 Anhang" if len(task_attachments) == 1 else f"{len(task_attachments)} Anhänge"
+                    meta += f" · 📎 {att_lbl}"
                 p_uid = str(task.get("parent_uid") or "").strip()
                 if p_uid and depth == 0 and p_uid in all_by_uid:
                     p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
@@ -442,6 +448,14 @@ class TasksPage(Gtk.Box):
                 task.pop("url", None)
             if not task.get("resources"):
                 task.pop("resources", None)
+            if not task.get("attachments"):
+                task.pop("attachments", None)
+            if "organizer" not in task or "attendees" not in task:
+                orig_t_org, orig_t_atts = get_effective_invitations(old_task)
+                if "organizer" not in task and orig_t_org is not None:
+                    task["organizer"] = orig_t_org
+                if "attendees" not in task and orig_t_atts:
+                    task["attendees"] = orig_t_atts
             touch_sync_metadata(task, is_new=False, prev=old_task, is_task=True)
             self.on_mutate()
             if self.on_task_upsert is not None:

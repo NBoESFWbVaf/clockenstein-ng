@@ -1,3 +1,14 @@
+clockenstein-ng (1.16.0-1) unstable; urgency=medium
+
+  * RFC-5545-Einladungen und Anhaenge fuer Nextcloud in GTK3 und Web-Vorschau:
+    Native Unterstuetzung fuer ORGANIZER, ATTENDEE (inkl. CN, ROLE, PARTSTAT,
+    RSVP, CUTYPE, Ein-Klick-Teilnahmeantwort und Erhalt unbekannter Parameter)
+    sowie ATTACH-Dateilinks (inkl. FMTTYPE/FILENAME, sicherem http(s)-Oeffnen
+    und verlustfreiem Durchreichen eingebetteter BINARY-Anhaenge) auf Terminen
+    und Aufgaben.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 23 Dec 2026 21:15:00 +0100
+
 clockenstein-ng (1.15.0-1) unstable; urgency=medium
 
   * RFC-5545-Metadaten und Sync-Hygiene fuer Nextcloud in GTK3 und Web-Vorschau:

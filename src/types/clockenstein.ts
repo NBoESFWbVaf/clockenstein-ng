@@ -25,6 +25,47 @@ export type AlarmAction = 'DISPLAY' | 'EMAIL' | 'AUDIO';
 
 export type EventTransparency = 'OPAQUE' | 'TRANSPARENT';
 
+export type AttendeePartstat =
+  | 'NEEDS-ACTION'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'TENTATIVE'
+  | 'DELEGATED';
+
+export type AttendeeRole =
+  | 'CHAIR'
+  | 'REQ-PARTICIPANT'
+  | 'OPT-PARTICIPANT'
+  | 'NON-PARTICIPANT';
+
+export interface EventOrganizer {
+  email: string;
+  cn?: string;
+  uri?: string;
+  extraParams?: Record<string, string>;
+}
+
+export interface EventAttendee {
+  email: string;
+  cn?: string;
+  partstat?: AttendeePartstat;
+  role?: AttendeeRole;
+  rsvp?: boolean;
+  cutype?: string;
+  uri?: string;
+  extraParams?: Record<string, string>;
+}
+
+export interface CalendarAttachment {
+  id: string;
+  uri?: string;
+  filename?: string;
+  fmttype?: string;
+  isBinary?: boolean;
+  rawLine?: string;
+  extraParams?: Record<string, string>;
+}
+
 export interface CalendarAlarm {
   id: string;
   action: AlarmAction;
@@ -81,6 +122,9 @@ export interface CalendarEvent {
   sequence?: number; // RFC 5545 SEQUENCE
   createdAt?: string; // RFC 5545 CREATED (UTC ICS or ISO)
   lastModified?: string; // RFC 5545 LAST-MODIFIED (UTC ICS or ISO)
+  organizer?: EventOrganizer; // RFC 5545 ORGANIZER
+  attendees?: EventAttendee[]; // RFC 5545 ATTENDEE
+  attachments?: CalendarAttachment[]; // RFC 5545 ATTACH
   linkedTaskId?: string;
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
@@ -139,6 +183,9 @@ export interface TaskItem {
   resources?: string[];
   sequence?: number;
   lastModified?: string;
+  organizer?: EventOrganizer;
+  attendees?: EventAttendee[];
+  attachments?: CalendarAttachment[];
   extraIcsLines?: string[];
   extraIcsSubcomponents?: string[][];
 }

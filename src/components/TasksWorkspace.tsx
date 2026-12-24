@@ -7,6 +7,7 @@ import {
   CornerDownRight,
   ExternalLink,
   Lock,
+  Paperclip,
   Pencil,
   Plus,
   Repeat,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   CalendarAlarm,
+  CalendarAttachment,
   CalendarEvent,
   CalendarSource,
   RecurrenceFrequency,
@@ -35,6 +37,8 @@ import {
 } from '../utils/dateUtils';
 import {
   getEffectiveAlarms,
+  getEffectiveAttachments,
+  getEffectiveInvitations,
   getEffectiveMetadata,
   isSafeHttpUrl,
   parseTagListInput,
@@ -42,6 +46,7 @@ import {
   touchSyncMetadata,
 } from '../utils/icsUtils';
 import { AlarmListEditor } from './AlarmListEditor';
+import { AttachmentListEditor } from './AttachmentListEditor';
 import { ModernDatePicker } from './ModernDatePicker';
 
 interface TasksWorkspaceProps {
@@ -110,6 +115,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [editCategoriesInput, setEditCategoriesInput] = useState('');
   const [editUrl, setEditUrl] = useState('');
   const [editResourcesInput, setEditResourcesInput] = useState('');
+  const [editAttachments, setEditAttachments] = useState<CalendarAttachment[]>([]);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const visibleIds = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
@@ -223,6 +229,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     setEditCategoriesInput(meta.categories.join(', '));
     setEditUrl(meta.url);
     setEditResourcesInput(meta.resources.join(', '));
+    setEditAttachments(getEffectiveAttachments(task));
   };
 
   const finishCloseEdit = (after?: () => void) => {
@@ -276,6 +283,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     const finalRes = parseTagListInput(editResourcesInput);
     const finalCls = editClassification.trim().toUpperCase();
     const finalUrl = editUrl.trim();
+    const preservedInvites = getEffectiveInvitations(task);
     const updatedTask = touchSyncMetadata<TaskItem>(
       {
         ...task,
@@ -299,6 +307,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         classification: finalCls || undefined,
         url: finalUrl || undefined,
         resources: finalRes.length > 0 ? finalRes : undefined,
+        organizer: preservedInvites.organizer,
+        attendees:
+          preservedInvites.attendees.length > 0 ? preservedInvites.attendees : undefined,
+        attachments: editAttachments.length > 0 ? editAttachments : undefined,
         extraIcsSubcomponents: stripValarmSubcomponents(task.extraIcsSubcomponents),
       },
       { isNew: false, prev: task, isTask: true }
@@ -739,6 +751,12 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       )}
                     </div>
 
+                    <AttachmentListEditor
+                      compact
+                      attachments={editAttachments}
+                      onChange={setEditAttachments}
+                    />
+
                     <input
                       type="text"
                       value={editNotes}
@@ -931,6 +949,19 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                   <span>{res.slice(0, 2).join(', ')}</span>
                                 </>
                               )}
+                              {(() => {
+                                const attCount = getEffectiveAttachments(task).length;
+                                if (attCount === 0) return null;
+                                return (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
+                                      <Paperclip className="w-3 h-3" />
+                                      {attCount === 1 ? '1 Anhang' : `${attCount} Anhänge`}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </>
                           );
                         })()}

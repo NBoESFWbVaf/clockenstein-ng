@@ -988,6 +988,9 @@ _MANAGED_VEVENT_PROPS = frozenset(
         "SEQUENCE",
         "CREATED",
         "LAST-MODIFIED",
+        "ORGANIZER",
+        "ATTENDEE",
+        "ATTACH",
     }
 )
 
@@ -1014,6 +1017,9 @@ _MANAGED_VTODO_PROPS = frozenset(
         "SEQUENCE",
         "CREATED",
         "LAST-MODIFIED",
+        "ORGANIZER",
+        "ATTENDEE",
+        "ATTACH",
     }
 )
 
@@ -1093,6 +1099,291 @@ def is_safe_http_url(raw: str) -> bool:
     """Prueft, ob eine URL ein sicheres http(s)-Schema fuer anklickbare Links nutzt."""
     val = str(raw or "").strip().lower()
     return val.startswith("https://") or val.startswith("http://")
+
+
+_VALID_PARTSTATS = frozenset({"NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED"})
+_VALID_ROLES = frozenset({"CHAIR", "REQ-PARTICIPANT", "OPT-PARTICIPANT", "NON-PARTICIPANT"})
+
+
+def _format_ics_param_value(raw: str) -> str:
+    """Formatiert einen RFC-5545-Parameterwert sicher (inkl. Quoting bei :, ;, , oder Leerzeichen)."""
+    clean = str(raw or "").replace("\r", "").replace("\n", "").replace('"', "'").strip()
+    if any(ch in clean for ch in (":", ";", ",", " ", "\t")):
+        return f'"{clean}"'
+    return clean
+
+
+def _strip_mailto(uri: str) -> str:
+    clean = str(uri or "").strip()
+    if clean.lower().startswith("mailto:"):
+        return clean[7:].strip()
+    return clean
+
+
+def _ensure_mailto_uri(addr_or_uri: str) -> str:
+    clean = str(addr_or_uri or "").replace("\r", "").replace("\n", "").strip()
+    if not clean:
+        return ""
+    if ":" in clean and not clean.startswith("@"):
+        return clean
+    return f"mailto:{clean}"
+
+
+def parse_organizer_line(params: dict[str, str], value: str) -> dict[str, Any] | None:
+    """Parst eine RFC-5545-ORGANIZER-Zeile inkl. CN und unbekannter Parameter."""
+    raw_uri = str(value or "").strip()
+    if not raw_uri:
+        return None
+    email = _strip_mailto(raw_uri)
+    org: dict[str, Any] = {"email": email, "uri": raw_uri}
+    cn = str(params.get("CN") or "").strip()
+    if cn:
+        org["cn"] = cn
+    extra = {k: v for k, v in params.items() if k != "CN" and v != ""}
+    if extra:
+        org["extra_params"] = extra
+    return org
+
+
+def parse_attendee_line(params: dict[str, str], value: str) -> dict[str, Any] | None:
+    """Parst eine RFC-5545-ATTENDEE-Zeile inkl. CN, ROLE, PARTSTAT, RSVP, CUTYPE und unbekannter Parameter."""
+    raw_uri = str(value or "").strip()
+    if not raw_uri:
+        return None
+    email = _strip_mailto(raw_uri)
+    att: dict[str, Any] = {"email": email, "uri": raw_uri}
+    cn = str(params.get("CN") or "").strip()
+    if cn:
+        att["cn"] = cn
+    partstat = str(params.get("PARTSTAT") or "").strip().upper()
+    if partstat in _VALID_PARTSTATS:
+        att["partstat"] = partstat
+    else:
+        att["partstat"] = "NEEDS-ACTION"
+    role = str(params.get("ROLE") or "").strip().upper()
+    if role in _VALID_ROLES:
+        att["role"] = role
+    else:
+        att["role"] = "REQ-PARTICIPANT"
+    rsvp_raw = str(params.get("RSVP") or "").strip().upper()
+    if rsvp_raw == "TRUE":
+        att["rsvp"] = True
+    elif rsvp_raw == "FALSE":
+        att["rsvp"] = False
+    cutype = str(params.get("CUTYPE") or "").strip().upper()
+    if cutype:
+        att["cutype"] = cutype
+    managed_keys = {"CN", "PARTSTAT", "ROLE", "RSVP", "CUTYPE"}
+    extra = {k: v for k, v in params.items() if k not in managed_keys and v != ""}
+    if extra:
+        att["extra_params"] = extra
+    return att
+
+
+def parse_attach_line(params: dict[str, str], value: str, raw_line: str) -> dict[str, Any] | None:
+    """Parst eine RFC-5545-ATTACH-Zeile (URI-Dateilink oder verlustfrei durchgereichter Inline-BINARY-Anhang)."""
+    val = str(value or "").strip()
+    if not val:
+        return None
+    val_type = str(params.get("VALUE") or "").strip().upper()
+    encoding = str(params.get("ENCODING") or "").strip().upper()
+    fmttype = str(params.get("FMTTYPE") or "").strip()
+    filename = str(params.get("FILENAME") or params.get("X-APPLE-FILENAME") or "").strip()
+    is_binary = val_type == "BINARY" or encoding == "BASE64"
+
+    att: dict[str, Any] = {"id": f"att_{uuid.uuid4().hex[:6]}"}
+    if filename:
+        att["filename"] = filename
+    if fmttype:
+        att["fmttype"] = fmttype
+    if is_binary:
+        att["is_binary"] = True
+        clean_raw = _sanitize_raw_ics_line(raw_line)
+        if clean_raw:
+            att["raw_line"] = clean_raw
+    else:
+        att["uri"] = val
+        managed_keys = {"FMTTYPE", "FILENAME"}
+        extra = {k: v for k, v in params.items() if k not in managed_keys and v != ""}
+        if extra:
+            att["extra_params"] = extra
+    return att
+
+
+def _format_organizer_line(org: dict[str, Any]) -> str | None:
+    uri = _ensure_mailto_uri(str(org.get("uri") or org.get("email") or ""))
+    if not uri:
+        return None
+    param_parts: list[str] = []
+    cn = str(org.get("cn") or "").strip()
+    if cn:
+        param_parts.append(f"CN={_format_ics_param_value(cn)}")
+    extra = org.get("extra_params")
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            kn = str(k).strip().upper()
+            if kn and kn != "CN" and str(v).strip():
+                param_parts.append(f"{kn}={_format_ics_param_value(str(v))}")
+    head = "ORGANIZER" + (";" + ";".join(param_parts) if param_parts else "")
+    return f"{head}:{uri}"
+
+
+def _format_attendee_line(att: dict[str, Any]) -> str | None:
+    uri = _ensure_mailto_uri(str(att.get("uri") or att.get("email") or ""))
+    if not uri:
+        return None
+    param_parts: list[str] = []
+    cutype = str(att.get("cutype") or "INDIVIDUAL").strip().upper()
+    if cutype:
+        param_parts.append(f"CUTYPE={_format_ics_param_value(cutype)}")
+    role = str(att.get("role") or "REQ-PARTICIPANT").strip().upper()
+    if role not in _VALID_ROLES:
+        role = "REQ-PARTICIPANT"
+    param_parts.append(f"ROLE={role}")
+    partstat = str(att.get("partstat") or "NEEDS-ACTION").strip().upper()
+    if partstat not in _VALID_PARTSTATS:
+        partstat = "NEEDS-ACTION"
+    param_parts.append(f"PARTSTAT={partstat}")
+    if isinstance(att.get("rsvp"), bool):
+        param_parts.append(f"RSVP={'TRUE' if att['rsvp'] else 'FALSE'}")
+    cn = str(att.get("cn") or "").strip()
+    if cn:
+        param_parts.append(f"CN={_format_ics_param_value(cn)}")
+    extra = att.get("extra_params")
+    if isinstance(extra, dict):
+        managed_keys = {"CN", "PARTSTAT", "ROLE", "RSVP", "CUTYPE"}
+        for k, v in extra.items():
+            kn = str(k).strip().upper()
+            if kn and kn not in managed_keys and str(v).strip():
+                param_parts.append(f"{kn}={_format_ics_param_value(str(v))}")
+    return f"ATTENDEE;{';'.join(param_parts)}:{uri}"
+
+
+def _format_attach_line(attach: dict[str, Any]) -> str | None:
+    if attach.get("is_binary"):
+        raw = attach.get("raw_line")
+        if isinstance(raw, str):
+            return _sanitize_raw_ics_line(raw)
+        return None
+    uri = str(attach.get("uri") or "").replace("\r", "").replace("\n", "").strip()
+    if not uri:
+        return None
+    param_parts: list[str] = []
+    fmttype = str(attach.get("fmttype") or "").strip()
+    if fmttype:
+        param_parts.append(f"FMTTYPE={_format_ics_param_value(fmttype)}")
+    filename = str(attach.get("filename") or "").strip()
+    if filename:
+        param_parts.append(f"FILENAME={_format_ics_param_value(filename)}")
+    extra = attach.get("extra_params")
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            kn = str(k).strip().upper()
+            if kn and kn not in ("FMTTYPE", "FILENAME") and str(v).strip():
+                param_parts.append(f"{kn}={_format_ics_param_value(str(v))}")
+    head = "ATTACH" + (";" + ";".join(param_parts) if param_parts else "")
+    return f"{head}:{uri}"
+
+
+def parse_person_input(raw: str) -> tuple[str, str] | None:
+    """Parst Eingaben wie 'Max Mustermann <max@example.com>' oder 'max@example.com' zu (cn, email)."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    m = re.match(r"^(.*?)\s*<([^<>\s]+@[^<>\s]+)>$", text)
+    if m:
+        cn = m.group(1).strip().strip('"')
+        email = m.group(2).strip()
+        return cn, email
+    clean = _strip_mailto(text)
+    if "@" in clean and " " not in clean:
+        return "", clean
+    return None
+
+
+def derive_attachment_label(attach: dict[str, Any]) -> str:
+    """Ermittelt einen kompakten Anzeigenamen fuer einen Anhang."""
+    fn = str(attach.get("filename") or "").strip()
+    if fn:
+        return fn
+    if attach.get("is_binary"):
+        fmt = str(attach.get("fmttype") or "").strip()
+        return f"Eingebettete Datei ({fmt})" if fmt else "Eingebettete Datei"
+    uri = str(attach.get("uri") or "").strip()
+    if uri:
+        clean_path = uri.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+        last = clean_path.rsplit("/", 1)[-1]
+        if last and last not in ("http:", "https:"):
+            return last
+        return uri
+    return "Anhang"
+
+
+def get_effective_invitations(item: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Liest ORGANIZER und ATTENDEE-Liste inkl. Migration aus extra_ics_lines aelterer Store-Eintraege."""
+    has_native_org = "organizer" in item
+    organizer: dict[str, Any] | None = (
+        dict(item["organizer"]) if isinstance(item.get("organizer"), dict) else None
+    )
+    has_native_att = "attendees" in item and isinstance(item.get("attendees"), list)
+    attendees: list[dict[str, Any]] = (
+        [dict(a) for a in item["attendees"] if isinstance(a, dict)] if has_native_att else []
+    )
+    if not has_native_org or not has_native_att:
+        for raw in item.get("extra_ics_lines") or []:
+            if not isinstance(raw, str):
+                continue
+            parsed = _split_content_line(raw.strip())
+            if not parsed:
+                continue
+            pname, params, pval = parsed
+            if pname == "ORGANIZER" and not has_native_org and organizer is None:
+                organizer = parse_organizer_line(params, pval)
+            elif pname == "ATTENDEE" and not has_native_att:
+                att = parse_attendee_line(params, pval)
+                if att is not None:
+                    attendees.append(att)
+    return organizer, attendees
+
+
+def get_effective_attachments(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """Liest ATTACH-Liste inkl. Migration aus extra_ics_lines aelterer Store-Eintraege."""
+    if "attachments" in item and isinstance(item.get("attachments"), list):
+        return [dict(a) for a in item["attachments"] if isinstance(a, dict)]
+    out: list[dict[str, Any]] = []
+    for raw in item.get("extra_ics_lines") or []:
+        if not isinstance(raw, str):
+            continue
+        parsed = _split_content_line(raw.strip())
+        if not parsed:
+            continue
+        pname, params, pval = parsed
+        if pname == "ATTACH":
+            att = parse_attach_line(params, pval, raw.strip())
+            if att is not None:
+                out.append(att)
+    return out
+
+
+def find_self_attendee_index(
+    attendees: list[dict[str, Any]],
+    source: dict[str, Any] | None = None,
+) -> int:
+    """Findet den Index des eigenen Kontos in der Teilnehmerliste (fuer Ein-Klick-PARTSTAT)."""
+    if not attendees or not source:
+        return -1
+    candidates: set[str] = set()
+    for key in ("account_email", "username"):
+        val = str(source.get(key) or "").strip().lower()
+        if val and "@" in val:
+            candidates.add(val)
+    if not candidates:
+        return -1
+    for idx, att in enumerate(attendees):
+        email = str(att.get("email") or "").strip().lower()
+        if email in candidates:
+            return idx
+    return -1
 
 
 def get_effective_metadata(item: dict[str, Any], is_task: bool = False) -> dict[str, Any]:
@@ -1716,6 +2007,20 @@ def _append_vevent_lines(lines: list[str], ev: dict[str, Any], stamp: str, use_u
     if meta["last_modified"]:
         lines.append(f"LAST-MODIFIED:{meta['last_modified']}")
 
+    org, atts = get_effective_invitations(ev)
+    if org is not None:
+        org_line = _format_organizer_line(org)
+        if org_line:
+            lines.append(_fold_ics_line(org_line))
+    for att in atts:
+        att_line = _format_attendee_line(att)
+        if att_line:
+            lines.append(_fold_ics_line(att_line))
+    for attach in get_effective_attachments(ev):
+        attach_line = _format_attach_line(attach)
+        if attach_line:
+            lines.append(_fold_ics_line(attach_line))
+
     _append_extra_ics_lines(lines, ev.get("extra_ics_lines"), _MANAGED_VEVENT_PROPS)
 
     ev_title = str(ev.get("title") or "Erinnerung")
@@ -1892,6 +2197,20 @@ def _append_vtodo_lines(
         lines.append(f"CREATED:{tmeta['created_at']}")
     if tmeta["last_modified"]:
         lines.append(f"LAST-MODIFIED:{tmeta['last_modified']}")
+
+    t_org, t_atts = get_effective_invitations(task)
+    if t_org is not None:
+        org_line = _format_organizer_line(t_org)
+        if org_line:
+            lines.append(_fold_ics_line(org_line))
+    for att in t_atts:
+        att_line = _format_attendee_line(att)
+        if att_line:
+            lines.append(_fold_ics_line(att_line))
+    for attach in get_effective_attachments(task):
+        attach_line = _format_attach_line(attach)
+        if attach_line:
+            lines.append(_fold_ics_line(attach_line))
 
     _append_extra_ics_lines(
         lines,
@@ -2081,6 +2400,9 @@ def import_ics_components(
                     "sequence": None,
                     "created_at": "",
                     "last_modified": "",
+                    "organizer": None,
+                    "attendees": [],
+                    "attachments": [],
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                     "raw_block_lines": [line],
@@ -2112,6 +2434,9 @@ def import_ics_components(
                     "sequence": None,
                     "created_at": "",
                     "last_modified": "",
+                    "organizer": None,
+                    "attendees": [],
+                    "attachments": [],
                     "extra_ics_lines": [],
                     "extra_ics_subcomponents": [],
                 }
@@ -2303,6 +2628,18 @@ def import_ics_components(
                 lm_stamp = _to_utc_ics_stamp(val)
                 if lm_stamp:
                     current_event["last_modified"] = lm_stamp
+            elif base_key == "ORGANIZER":
+                org_parsed = parse_organizer_line(params, val)
+                if org_parsed is not None:
+                    current_event["organizer"] = org_parsed
+            elif base_key == "ATTENDEE":
+                att_parsed = parse_attendee_line(params, val)
+                if att_parsed is not None:
+                    current_event["attendees"].append(att_parsed)
+            elif base_key == "ATTACH":
+                attach_parsed = parse_attach_line(params, val, line)
+                if attach_parsed is not None:
+                    current_event["attachments"].append(attach_parsed)
             elif base_key not in _MANAGED_VEVENT_PROPS:
                 clean = _sanitize_raw_ics_line(line)
                 if clean:
@@ -2432,6 +2769,18 @@ def import_ics_components(
                 lm_stamp = _to_utc_ics_stamp(val)
                 if lm_stamp:
                     current_task["last_modified"] = lm_stamp
+            elif base_key == "ORGANIZER":
+                org_parsed = parse_organizer_line(params, val)
+                if org_parsed is not None:
+                    current_task["organizer"] = org_parsed
+            elif base_key == "ATTENDEE":
+                att_parsed = parse_attendee_line(params, val)
+                if att_parsed is not None:
+                    current_task["attendees"].append(att_parsed)
+            elif base_key == "ATTACH":
+                attach_parsed = parse_attach_line(params, val, line)
+                if attach_parsed is not None:
+                    current_task["attachments"].append(attach_parsed)
             elif base_key not in _MANAGED_VTODO_PROPS:
                 clean = _sanitize_raw_ics_line(line)
                 if clean:
@@ -2503,6 +2852,12 @@ def import_ics_components(
             event_record["created_at"] = item["created_at"]
         if item.get("last_modified"):
             event_record["last_modified"] = item["last_modified"]
+        if item.get("organizer"):
+            event_record["organizer"] = dict(item["organizer"])
+        if item.get("attendees"):
+            event_record["attendees"] = [dict(a) for a in item["attendees"]]
+        if item.get("attachments"):
+            event_record["attachments"] = [dict(a) for a in item["attachments"]]
         if item.get("extra_ics_lines"):
             event_record["extra_ics_lines"] = list(item["extra_ics_lines"])
         if item.get("extra_ics_subcomponents"):
@@ -2583,6 +2938,12 @@ def import_ics_components(
             task_record["created_at"] = t_item["created_at"]
         if t_item.get("last_modified"):
             task_record["last_modified"] = t_item["last_modified"]
+        if t_item.get("organizer"):
+            task_record["organizer"] = dict(t_item["organizer"])
+        if t_item.get("attendees"):
+            task_record["attendees"] = [dict(a) for a in t_item["attendees"]]
+        if t_item.get("attachments"):
+            task_record["attachments"] = [dict(a) for a in t_item["attachments"]]
         if t_item.get("extra_ics_lines"):
             task_record["extra_ics_lines"] = list(t_item["extra_ics_lines"])
         if t_item.get("extra_ics_subcomponents"):

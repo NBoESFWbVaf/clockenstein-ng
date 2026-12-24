@@ -1,8 +1,13 @@
 import {
   AlarmAction,
+  AttendeePartstat,
+  AttendeeRole,
   CalendarAlarm,
+  CalendarAttachment,
   CalendarEvent,
   CalendarSource,
+  EventAttendee,
+  EventOrganizer,
   EventTransparency,
   RecurrenceFrequency,
   RecurrenceRule,
@@ -224,6 +229,9 @@ const MANAGED_VEVENT_PROPS = new Set([
   'SEQUENCE',
   'CREATED',
   'LAST-MODIFIED',
+  'ORGANIZER',
+  'ATTENDEE',
+  'ATTACH',
 ]);
 
 const MANAGED_VTODO_PROPS = new Set([
@@ -248,6 +256,9 @@ const MANAGED_VTODO_PROPS = new Set([
   'SEQUENCE',
   'CREATED',
   'LAST-MODIFIED',
+  'ORGANIZER',
+  'ATTENDEE',
+  'ATTACH',
 ]);
 
 const MANAGED_VALARM_PROPS = new Set([
@@ -336,6 +347,279 @@ export function isSafeHttpUrl(raw?: string): boolean {
   } catch {
     return false;
   }
+}
+
+const VALID_PARTSTATS = new Set<AttendeePartstat>([
+  'NEEDS-ACTION',
+  'ACCEPTED',
+  'DECLINED',
+  'TENTATIVE',
+  'DELEGATED',
+]);
+
+const VALID_ROLES = new Set<AttendeeRole>([
+  'CHAIR',
+  'REQ-PARTICIPANT',
+  'OPT-PARTICIPANT',
+  'NON-PARTICIPANT',
+]);
+
+function formatIcsParamValue(raw: string): string {
+  const clean = raw.replace(/[\r\n]/g, '').replace(/"/g, "'").trim();
+  if (/[:;,\s]/.test(clean)) return `"${clean}"`;
+  return clean;
+}
+
+function stripMailto(uri: string): string {
+  const clean = uri.trim();
+  return clean.toLowerCase().startsWith('mailto:') ? clean.slice(7).trim() : clean;
+}
+
+function ensureMailtoUri(addrOrUri: string): string {
+  const clean = addrOrUri.replace(/[\r\n]/g, '').trim();
+  if (!clean) return '';
+  if (clean.includes(':') && !clean.startsWith('@')) return clean;
+  return `mailto:${clean}`;
+}
+
+export function parseOrganizerLine(
+  params: Record<string, string>,
+  value: string
+): EventOrganizer | null {
+  const rawUri = value.trim();
+  if (!rawUri) return null;
+  const email = stripMailto(rawUri);
+  const org: EventOrganizer = { email, uri: rawUri };
+  if (params.CN && params.CN.trim()) org.cn = params.CN.trim();
+  const extra: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (k !== 'CN' && v !== '') extra[k] = v;
+  }
+  if (Object.keys(extra).length > 0) org.extraParams = extra;
+  return org;
+}
+
+export function parseAttendeeLine(
+  params: Record<string, string>,
+  value: string
+): EventAttendee | null {
+  const rawUri = value.trim();
+  if (!rawUri) return null;
+  const email = stripMailto(rawUri);
+  const rawPs = (params.PARTSTAT || '').trim().toUpperCase() as AttendeePartstat;
+  const rawRole = (params.ROLE || '').trim().toUpperCase() as AttendeeRole;
+  const att: EventAttendee = {
+    email,
+    uri: rawUri,
+    partstat: VALID_PARTSTATS.has(rawPs) ? rawPs : 'NEEDS-ACTION',
+    role: VALID_ROLES.has(rawRole) ? rawRole : 'REQ-PARTICIPANT',
+  };
+  if (params.CN && params.CN.trim()) att.cn = params.CN.trim();
+  const rsvpRaw = (params.RSVP || '').trim().toUpperCase();
+  if (rsvpRaw === 'TRUE') att.rsvp = true;
+  else if (rsvpRaw === 'FALSE') att.rsvp = false;
+  if (params.CUTYPE && params.CUTYPE.trim()) att.cutype = params.CUTYPE.trim().toUpperCase();
+  const managed = new Set(['CN', 'PARTSTAT', 'ROLE', 'RSVP', 'CUTYPE']);
+  const extra: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (!managed.has(k) && v !== '') extra[k] = v;
+  }
+  if (Object.keys(extra).length > 0) att.extraParams = extra;
+  return att;
+}
+
+export function parseAttachLine(
+  params: Record<string, string>,
+  value: string,
+  rawLine: string
+): CalendarAttachment | null {
+  const val = value.trim();
+  if (!val) return null;
+  const valType = (params.VALUE || '').trim().toUpperCase();
+  const encoding = (params.ENCODING || '').trim().toUpperCase();
+  const fmttype = (params.FMTTYPE || '').trim();
+  const filename = (params.FILENAME || params['X-APPLE-FILENAME'] || '').trim();
+  const isBinary = valType === 'BINARY' || encoding === 'BASE64';
+
+  const att: CalendarAttachment = {
+    id: `att_${Math.random().toString(36).slice(2, 8)}`,
+  };
+  if (filename) att.filename = filename;
+  if (fmttype) att.fmttype = fmttype;
+  if (isBinary) {
+    att.isBinary = true;
+    const cleanRaw = sanitizeRawIcsLine(rawLine);
+    if (cleanRaw) att.rawLine = cleanRaw;
+  } else {
+    att.uri = val;
+    const extra: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (k !== 'FMTTYPE' && k !== 'FILENAME' && v !== '') extra[k] = v;
+    }
+    if (Object.keys(extra).length > 0) att.extraParams = extra;
+  }
+  return att;
+}
+
+function formatOrganizerLine(org: EventOrganizer): string | null {
+  const uri = ensureMailtoUri(org.uri || org.email || '');
+  if (!uri) return null;
+  const paramParts: string[] = [];
+  if (org.cn && org.cn.trim()) {
+    paramParts.push(`CN=${formatIcsParamValue(org.cn)}`);
+  }
+  if (org.extraParams) {
+    for (const [k, v] of Object.entries(org.extraParams)) {
+      const kn = k.trim().toUpperCase();
+      if (kn && kn !== 'CN' && v.trim()) {
+        paramParts.push(`${kn}=${formatIcsParamValue(v)}`);
+      }
+    }
+  }
+  const head = paramParts.length > 0 ? `ORGANIZER;${paramParts.join(';')}` : 'ORGANIZER';
+  return `${head}:${uri}`;
+}
+
+function formatAttendeeLine(att: EventAttendee): string | null {
+  const uri = ensureMailtoUri(att.uri || att.email || '');
+  if (!uri) return null;
+  const paramParts: string[] = [];
+  const cutype = (att.cutype || 'INDIVIDUAL').trim().toUpperCase();
+  if (cutype) paramParts.push(`CUTYPE=${formatIcsParamValue(cutype)}`);
+  const role: AttendeeRole = att.role && VALID_ROLES.has(att.role) ? att.role : 'REQ-PARTICIPANT';
+  paramParts.push(`ROLE=${role}`);
+  const ps: AttendeePartstat =
+    att.partstat && VALID_PARTSTATS.has(att.partstat) ? att.partstat : 'NEEDS-ACTION';
+  paramParts.push(`PARTSTAT=${ps}`);
+  if (typeof att.rsvp === 'boolean') {
+    paramParts.push(`RSVP=${att.rsvp ? 'TRUE' : 'FALSE'}`);
+  }
+  if (att.cn && att.cn.trim()) {
+    paramParts.push(`CN=${formatIcsParamValue(att.cn)}`);
+  }
+  if (att.extraParams) {
+    const managed = new Set(['CN', 'PARTSTAT', 'ROLE', 'RSVP', 'CUTYPE']);
+    for (const [k, v] of Object.entries(att.extraParams)) {
+      const kn = k.trim().toUpperCase();
+      if (kn && !managed.has(kn) && v.trim()) {
+        paramParts.push(`${kn}=${formatIcsParamValue(v)}`);
+      }
+    }
+  }
+  return `ATTENDEE;${paramParts.join(';')}:${uri}`;
+}
+
+function formatAttachLine(attach: CalendarAttachment): string | null {
+  if (attach.isBinary) {
+    return attach.rawLine ? sanitizeRawIcsLine(attach.rawLine) : null;
+  }
+  const uri = (attach.uri || '').replace(/[\r\n]/g, '').trim();
+  if (!uri) return null;
+  const paramParts: string[] = [];
+  if (attach.fmttype && attach.fmttype.trim()) {
+    paramParts.push(`FMTTYPE=${formatIcsParamValue(attach.fmttype)}`);
+  }
+  if (attach.filename && attach.filename.trim()) {
+    paramParts.push(`FILENAME=${formatIcsParamValue(attach.filename)}`);
+  }
+  if (attach.extraParams) {
+    for (const [k, v] of Object.entries(attach.extraParams)) {
+      const kn = k.trim().toUpperCase();
+      if (kn && kn !== 'FMTTYPE' && kn !== 'FILENAME' && v.trim()) {
+        paramParts.push(`${kn}=${formatIcsParamValue(v)}`);
+      }
+    }
+  }
+  const head = paramParts.length > 0 ? `ATTACH;${paramParts.join(';')}` : 'ATTACH';
+  return `${head}:${uri}`;
+}
+
+export function parsePersonInput(raw: string): { cn: string; email: string } | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+  const m = text.match(/^(.*?)\s*<([^<>\s]+@[^<>\s]+)>$/);
+  if (m) {
+    return { cn: m[1].trim().replace(/^"|"$/g, ''), email: m[2].trim() };
+  }
+  const clean = stripMailto(text);
+  if (clean.includes('@') && !/\s/.test(clean)) {
+    return { cn: '', email: clean };
+  }
+  return null;
+}
+
+export function deriveAttachmentLabel(attach: CalendarAttachment): string {
+  if (attach.filename && attach.filename.trim()) return attach.filename.trim();
+  if (attach.isBinary) {
+    return attach.fmttype ? `Eingebettete Datei (${attach.fmttype})` : 'Eingebettete Datei';
+  }
+  const uri = (attach.uri || '').trim();
+  if (uri) {
+    const cleanPath = uri.split('?')[0].split('#')[0].replace(/\/+$/, '');
+    const last = cleanPath.split('/').pop() || '';
+    if (last && last !== 'http:' && last !== 'https:') return last;
+    return uri;
+  }
+  return 'Anhang';
+}
+
+export function getEffectiveInvitations(item: {
+  organizer?: EventOrganizer;
+  attendees?: EventAttendee[];
+  extraIcsLines?: string[];
+}): { organizer?: EventOrganizer; attendees: EventAttendee[] } {
+  const hasNativeOrg = item.organizer !== undefined;
+  let organizer: EventOrganizer | undefined = item.organizer ? { ...item.organizer } : undefined;
+  const hasNativeAtt = Array.isArray(item.attendees);
+  const attendees: EventAttendee[] = hasNativeAtt
+    ? (item.attendees || []).map((a) => ({ ...a }))
+    : [];
+
+  if (!hasNativeOrg || !hasNativeAtt) {
+    for (const raw of item.extraIcsLines || []) {
+      const parsed = splitContentLine(raw);
+      if (!parsed) continue;
+      if (parsed.name === 'ORGANIZER' && !hasNativeOrg && !organizer) {
+        const parsedOrg = parseOrganizerLine(parsed.params, parsed.value);
+        if (parsedOrg) organizer = parsedOrg;
+      } else if (parsed.name === 'ATTENDEE' && !hasNativeAtt) {
+        const parsedAtt = parseAttendeeLine(parsed.params, parsed.value);
+        if (parsedAtt) attendees.push(parsedAtt);
+      }
+    }
+  }
+  return { organizer, attendees };
+}
+
+export function getEffectiveAttachments(item: {
+  attachments?: CalendarAttachment[];
+  extraIcsLines?: string[];
+}): CalendarAttachment[] {
+  if (Array.isArray(item.attachments)) {
+    return item.attachments.map((a) => ({ ...a }));
+  }
+  const out: CalendarAttachment[] = [];
+  for (const raw of item.extraIcsLines || []) {
+    const parsed = splitContentLine(raw);
+    if (!parsed || parsed.name !== 'ATTACH') continue;
+    const att = parseAttachLine(parsed.params, parsed.value, raw);
+    if (att) out.push(att);
+  }
+  return out;
+}
+
+export function findSelfAttendeeIndex(
+  attendees: EventAttendee[],
+  source?: CalendarSource
+): number {
+  if (!attendees.length || !source) return -1;
+  const candidates = new Set<string>();
+  for (const raw of [source.accountEmail, source.username]) {
+    const clean = (raw || '').trim().toLowerCase();
+    if (clean && clean.includes('@')) candidates.add(clean);
+  }
+  if (candidates.size === 0) return -1;
+  return attendees.findIndex((a) => candidates.has((a.email || '').trim().toLowerCase()));
 }
 
 export function stripManagedExtraLines(
@@ -876,6 +1160,19 @@ export function exportEventsToIcs(
         lines.push(foldIcsLine(`RDATE:${vals.join(',')}`));
       }
     }
+    const { organizer: evOrg, attendees: evAtts } = getEffectiveInvitations(ev);
+    if (evOrg) {
+      const orgLine = formatOrganizerLine(evOrg);
+      if (orgLine) lines.push(foldIcsLine(orgLine));
+    }
+    for (const att of evAtts) {
+      const attLine = formatAttendeeLine(att);
+      if (attLine) lines.push(foldIcsLine(attLine));
+    }
+    for (const attach of getEffectiveAttachments(ev)) {
+      const attachLine = formatAttachLine(attach);
+      if (attachLine) lines.push(foldIcsLine(attachLine));
+    }
     appendExtraIcsLines(lines, ev.extraIcsLines, MANAGED_VEVENT_PROPS);
     for (const al of getEffectiveAlarms(ev, false)) {
       appendValarmLines(lines, al, ev.title);
@@ -973,6 +1270,19 @@ export function exportEventsToIcs(
     }
     if (taskMeta.url) {
       lines.push(foldIcsLine(`URL:${taskMeta.url}`));
+    }
+    const { organizer: tOrg, attendees: tAtts } = getEffectiveInvitations(task);
+    if (tOrg) {
+      const orgLine = formatOrganizerLine(tOrg);
+      if (orgLine) lines.push(foldIcsLine(orgLine));
+    }
+    for (const att of tAtts) {
+      const attLine = formatAttendeeLine(att);
+      if (attLine) lines.push(foldIcsLine(attLine));
+    }
+    for (const attach of getEffectiveAttachments(task)) {
+      const attachLine = formatAttachLine(attach);
+      if (attachLine) lines.push(foldIcsLine(attachLine));
     }
     appendExtraIcsLines(lines, task.extraIcsLines, MANAGED_VTODO_PROPS, true);
     for (const al of getEffectiveAlarms(task, true)) {
@@ -1131,6 +1441,9 @@ interface RawParsedVEvent {
   sequence?: number;
   createdAt?: string;
   lastModified?: string;
+  organizer?: EventOrganizer;
+  attendees: EventAttendee[];
+  attachments: CalendarAttachment[];
   startDate: Date | null;
   endDate: Date | null;
   durationMs: number | null;
@@ -1165,6 +1478,9 @@ interface RawParsedVTodo {
   sequence?: number;
   createdAt?: string;
   lastModified?: string;
+  organizer?: EventOrganizer;
+  attendees: EventAttendee[];
+  attachments: CalendarAttachment[];
   recurrence?: RecurrenceRule;
   exdates: string[];
   rdates: string[];
@@ -1252,6 +1568,8 @@ export function parseIcsComponents(
           status: '',
           categories: [],
           resources: [],
+          attendees: [],
+          attachments: [],
           startDate: null,
           endDate: null,
           durationMs: null,
@@ -1273,6 +1591,8 @@ export function parseIcsComponents(
           status: '',
           categories: [],
           resources: [],
+          attendees: [],
+          attachments: [],
           exdates: [],
           rdates: [],
           alarms: [],
@@ -1433,6 +1753,15 @@ export function parseIcsComponents(
       } else if (name === 'LAST-MODIFIED') {
         const stampVal = toUtcIcsStamp(value);
         if (stampVal) curEvent.lastModified = stampVal;
+      } else if (name === 'ORGANIZER') {
+        const parsedOrg = parseOrganizerLine(params, value);
+        if (parsedOrg) curEvent.organizer = parsedOrg;
+      } else if (name === 'ATTENDEE') {
+        const parsedAtt = parseAttendeeLine(params, value);
+        if (parsedAtt) curEvent.attendees.push(parsedAtt);
+      } else if (name === 'ATTACH') {
+        const parsedAttach = parseAttachLine(params, value, line);
+        if (parsedAttach) curEvent.attachments.push(parsedAttach);
       } else if (!MANAGED_VEVENT_PROPS.has(name)) {
         const clean = sanitizeRawIcsLine(line);
         if (clean) curEvent.extraIcsLines.push(clean);
@@ -1538,6 +1867,15 @@ export function parseIcsComponents(
       } else if (name === 'LAST-MODIFIED') {
         const stampVal = toUtcIcsStamp(value);
         if (stampVal) curTask.lastModified = stampVal;
+      } else if (name === 'ORGANIZER') {
+        const parsedOrg = parseOrganizerLine(params, value);
+        if (parsedOrg) curTask.organizer = parsedOrg;
+      } else if (name === 'ATTENDEE') {
+        const parsedAtt = parseAttendeeLine(params, value);
+        if (parsedAtt) curTask.attendees.push(parsedAtt);
+      } else if (name === 'ATTACH') {
+        const parsedAttach = parseAttachLine(params, value, line);
+        if (parsedAttach) curTask.attachments.push(parsedAttach);
       } else if (!MANAGED_VTODO_PROPS.has(name)) {
         const clean = sanitizeRawIcsLine(line);
         if (clean) curTask.extraIcsLines.push(clean);
@@ -1611,6 +1949,10 @@ export function parseIcsComponents(
       sequence: item.sequence,
       createdAt: item.createdAt,
       lastModified: item.lastModified,
+      organizer: item.organizer ? { ...item.organizer } : undefined,
+      attendees: item.attendees.length > 0 ? item.attendees.map((a) => ({ ...a })) : undefined,
+      attachments:
+        item.attachments.length > 0 ? item.attachments.map((a) => ({ ...a })) : undefined,
       extraIcsLines: item.extraIcsLines.length > 0 ? [...item.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         item.extraIcsSubcomponents.length > 0
@@ -1664,6 +2006,9 @@ export function parseIcsComponents(
       resources: t.resources.length > 0 ? [...t.resources] : undefined,
       sequence: t.sequence,
       lastModified: t.lastModified,
+      organizer: t.organizer ? { ...t.organizer } : undefined,
+      attendees: t.attendees.length > 0 ? t.attendees.map((a) => ({ ...a })) : undefined,
+      attachments: t.attachments.length > 0 ? t.attachments.map((a) => ({ ...a })) : undefined,
       extraIcsLines: t.extraIcsLines.length > 0 ? [...t.extraIcsLines] : undefined,
       extraIcsSubcomponents:
         t.extraIcsSubcomponents.length > 0

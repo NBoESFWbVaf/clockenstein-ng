@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Clock, Copy, ExternalLink, Lock, Trash2, X } from 'lucide-react';
 import {
   CalendarAlarm,
+  CalendarAttachment,
   CalendarEvent,
   CalendarSource,
+  EventAttendee,
+  EventOrganizer,
   EventTransparency,
   RecurrenceFrequency,
 } from '../types/clockenstein';
@@ -22,6 +25,8 @@ import {
 import {
   deriveLegacyReminderMinutes,
   getEffectiveAlarms,
+  getEffectiveAttachments,
+  getEffectiveInvitations,
   getEffectiveMetadata,
   isSafeHttpUrl,
   parseTagListInput,
@@ -29,6 +34,8 @@ import {
   touchSyncMetadata,
 } from '../utils/icsUtils';
 import { AlarmListEditor } from './AlarmListEditor';
+import { AttachmentListEditor } from './AttachmentListEditor';
+import { InvitationEditor } from './InvitationEditor';
 import { ModernDatePicker } from './ModernDatePicker';
 
 interface EventModalProps {
@@ -120,6 +127,15 @@ export const EventModal: React.FC<EventModalProps> = ({
             related: 'START',
           },
         ]
+  );
+  const initialInvites = useMemo(
+    () => (event ? getEffectiveInvitations(event) : { organizer: undefined, attendees: [] }),
+    [event]
+  );
+  const [organizer, setOrganizer] = useState<EventOrganizer | undefined>(initialInvites.organizer);
+  const [attendees, setAttendees] = useState<EventAttendee[]>(initialInvites.attendees);
+  const [attachments, setAttachments] = useState<CalendarAttachment[]>(() =>
+    event ? getEffectiveAttachments(event) : []
   );
   const [frequency, setFrequency] = useState<RecurrenceFrequency>(
     event?.recurrence?.frequency || 'none'
@@ -287,6 +303,9 @@ export const EventModal: React.FC<EventModalProps> = ({
       transp,
       url: finalUrl || undefined,
       resources: finalResources.length > 0 ? finalResources : undefined,
+      organizer,
+      attendees: attendees.length > 0 ? attendees : undefined,
+      attachments: attachments.length > 0 ? attachments : undefined,
       linkedTaskId: event?.linkedTaskId,
       extraIcsLines: event?.extraIcsLines,
       extraIcsSubcomponents: stripValarmSubcomponents(event?.extraIcsSubcomponents),
@@ -587,6 +606,21 @@ export const EventModal: React.FC<EventModalProps> = ({
             disabled={isSourceLocked}
             defaultDate={startDate}
             defaultTime={allDay ? '09:00' : startTime}
+          />
+
+          <InvitationEditor
+            organizer={organizer}
+            attendees={attendees}
+            source={selectedSource}
+            disabled={isSourceLocked}
+            onChangeOrganizer={setOrganizer}
+            onChangeAttendees={setAttendees}
+          />
+
+          <AttachmentListEditor
+            attachments={attachments}
+            onChange={setAttachments}
+            disabled={isSourceLocked}
           />
 
           <div>

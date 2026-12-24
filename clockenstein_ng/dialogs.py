@@ -14,14 +14,19 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .ics import (
+    derive_attachment_label,
     derive_legacy_reminder_minutes,
     export_ics,
+    find_self_attendee_index,
     format_task_recurrence_label,
     get_effective_alarms,
+    get_effective_attachments,
+    get_effective_invitations,
     get_effective_metadata,
     import_ics_components,
     is_custom_rrule,
     is_safe_http_url,
+    parse_person_input,
     parse_tag_list_input,
 )
 from .storage import (
@@ -501,6 +506,357 @@ class _AlarmsEditorBox(Gtk.Box):
         return out
 
 
+class _InvitationsEditorBox(Gtk.Box):
+    """Kompakter GTK3-Editor fuer ORGANIZER und ATTENDEE inkl. eigener PARTSTAT-Antwort."""
+
+    _PARTSTAT_CHOICES = [
+        ("NEEDS-ACTION", "Ausstehend"),
+        ("ACCEPTED", "Zugesagt"),
+        ("TENTATIVE", "Vielleicht"),
+        ("DECLINED", "Abgelehnt"),
+    ]
+
+    def __init__(
+        self,
+        initial_organizer: dict[str, Any] | None,
+        initial_attendees: list[dict[str, Any]],
+        source: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._orig_organizer = dict(initial_organizer) if isinstance(initial_organizer, dict) else None
+        self._source = source
+        self._editable = True
+        self._attendee_rows: list[dict[str, Any]] = []
+
+        # Organisator-Zeile
+        org_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        org_lbl = Gtk.Label(label="Organisator:")
+        org_lbl.get_style_context().add_class("dim-label")
+        self._org_entry = Gtk.Entry()
+        self._org_entry.set_placeholder_text("Name <email@beispiel.de> (optional)")
+        self._initial_org_text = self._format_person(self._orig_organizer)
+        self._org_entry.set_text(self._initial_org_text)
+        org_row.pack_start(org_lbl, False, False, 0)
+        org_row.pack_start(self._org_entry, True, True, 0)
+        self.pack_start(org_row, False, False, 0)
+
+        # Ein-Klick-Antwort fuer eigenes Konto (PARTSTAT)
+        self._rsvp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        rsvp_lbl = Gtk.Label(label="Eigene Antwort:")
+        rsvp_lbl.get_style_context().add_class("dim-label")
+        self._rsvp_row.pack_start(rsvp_lbl, False, False, 0)
+        self._rsvp_buttons: dict[str, Gtk.Button] = {}
+        for ps_code, ps_label in [
+            ("ACCEPTED", "Zusagen"),
+            ("TENTATIVE", "Vielleicht"),
+            ("DECLINED", "Ablehnen"),
+        ]:
+            btn = Gtk.Button.new_with_label(ps_label)
+            btn.connect("clicked", self._on_quick_self_partstat, ps_code)
+            self._rsvp_buttons[ps_code] = btn
+            self._rsvp_row.pack_start(btn, False, False, 0)
+        self._rsvp_row.set_no_show_all(True)
+        self.pack_start(self._rsvp_row, False, False, 0)
+
+        self._rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.pack_start(self._rows_box, False, False, 0)
+
+        self._empty_lbl = Gtk.Label(label="Keine Teilnehmer eingetragen")
+        self._empty_lbl.set_xalign(0.0)
+        self._empty_lbl.get_style_context().add_class("dim-label")
+        self.pack_start(self._empty_lbl, False, False, 0)
+
+        add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._add_entry = Gtk.Entry()
+        self._add_entry.set_placeholder_text("Teilnehmer: email@beispiel.de oder Name <email>")
+        self._add_entry.connect("activate", self._on_add_attendee)
+        self._add_btn = Gtk.Button.new_with_label("+ Hinzufügen")
+        self._add_btn.connect("clicked", self._on_add_attendee)
+        add_row.pack_start(self._add_entry, True, True, 0)
+        add_row.pack_end(self._add_btn, False, False, 0)
+        self.pack_start(add_row, False, False, 0)
+
+        for att in initial_attendees:
+            if isinstance(att, dict) and str(att.get("email") or "").strip():
+                self._append_attendee_row(dict(att))
+        self.sync_visibility()
+
+    @staticmethod
+    def _format_person(person: dict[str, Any] | None) -> str:
+        if not person:
+            return ""
+        email = str(person.get("email") or "").strip()
+        cn = str(person.get("cn") or "").strip()
+        if cn and email:
+            return f"{cn} <{email}>"
+        return email or cn
+
+    def _on_add_attendee(self, *_args: Any) -> None:
+        parsed = parse_person_input(self._add_entry.get_text())
+        if not parsed:
+            return
+        cn, email = parsed
+        if any(str(st["orig"].get("email") or "").lower() == email.lower() for st in self._attendee_rows):
+            self._add_entry.set_text("")
+            return
+        new_att: dict[str, Any] = {
+            "email": email,
+            "uri": f"mailto:{email}",
+            "partstat": "NEEDS-ACTION",
+            "role": "REQ-PARTICIPANT",
+            "rsvp": True,
+            "cutype": "INDIVIDUAL",
+        }
+        if cn:
+            new_att["cn"] = cn
+        self._append_attendee_row(new_att)
+        self._add_entry.set_text("")
+        self.show_all()
+        self.sync_visibility()
+
+    def _append_attendee_row(self, att: dict[str, Any]) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row.get_style_context().add_class("cn-panel")
+
+        cn = str(att.get("cn") or "").strip()
+        email = str(att.get("email") or "").strip()
+        display_txt = f"{cn} ({email})" if (cn and email and cn.lower() != email.lower()) else (email or cn)
+        lbl = Gtk.Label(label=display_txt)
+        lbl.set_xalign(0.0)
+        lbl.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        lbl.set_tooltip_text(display_txt)
+
+        ps_combo = Gtk.ComboBoxText()
+        for code, label in self._PARTSTAT_CHOICES:
+            ps_combo.append(code, label)
+        init_ps = str(att.get("partstat") or "NEEDS-ACTION").upper()
+        if init_ps == "DELEGATED":
+            ps_combo.append("DELEGATED", "Delegiert")
+        elif init_ps not in ("NEEDS-ACTION", "ACCEPTED", "TENTATIVE", "DECLINED"):
+            init_ps = "NEEDS-ACTION"
+        ps_combo.set_active_id(init_ps)
+
+        rm_btn = Gtk.Button.new_with_label("×")
+        rm_btn.set_tooltip_text("Teilnehmer entfernen")
+
+        row.pack_start(lbl, True, True, 0)
+        row.pack_start(ps_combo, False, False, 0)
+        row.pack_end(rm_btn, False, False, 0)
+
+        state: dict[str, Any] = {
+            "row": row,
+            "orig": dict(att),
+            "ps_combo": ps_combo,
+            "rm_btn": rm_btn,
+        }
+
+        def _on_remove(_b: Gtk.Button) -> None:
+            if state in self._attendee_rows:
+                self._attendee_rows.remove(state)
+            self._rows_box.remove(row)
+            self.sync_visibility()
+
+        ps_combo.connect("changed", lambda *_: self._refresh_self_rsvp_bar())
+        rm_btn.connect("clicked", _on_remove)
+
+        self._attendee_rows.append(state)
+        self._rows_box.pack_start(row, False, False, 0)
+        row.set_sensitive(self._editable)
+
+    def _on_quick_self_partstat(self, _btn: Gtk.Button, ps_code: str) -> None:
+        idx = find_self_attendee_index([st["orig"] for st in self._attendee_rows], self._source)
+        if 0 <= idx < len(self._attendee_rows):
+            self._attendee_rows[idx]["ps_combo"].set_active_id(ps_code)
+            self._refresh_self_rsvp_bar()
+
+    def _refresh_self_rsvp_bar(self) -> None:
+        idx = find_self_attendee_index([st["orig"] for st in self._attendee_rows], self._source)
+        if 0 <= idx < len(self._attendee_rows):
+            cur_ps = self._attendee_rows[idx]["ps_combo"].get_active_id() or "NEEDS-ACTION"
+            for code, btn in self._rsvp_buttons.items():
+                ctx = btn.get_style_context()
+                if code == cur_ps:
+                    ctx.add_class("cn-primary-btn")
+                else:
+                    ctx.remove_class("cn-primary-btn")
+            self._rsvp_row.set_no_show_all(False)
+            self._rsvp_row.show_all()
+        else:
+            self._rsvp_row.hide()
+            self._rsvp_row.set_no_show_all(True)
+
+    def set_source(self, source: dict[str, Any] | None) -> None:
+        self._source = source
+        self._refresh_self_rsvp_bar()
+
+    def set_editable(self, editable: bool) -> None:
+        self._editable = editable
+        self._org_entry.set_sensitive(editable)
+        self._add_entry.set_sensitive(editable)
+        self._add_btn.set_sensitive(editable)
+        for btn in self._rsvp_buttons.values():
+            btn.set_sensitive(editable)
+        for st in self._attendee_rows:
+            st["row"].set_sensitive(editable)
+
+    def sync_visibility(self) -> None:
+        has_rows = len(self._attendee_rows) > 0
+        self._empty_lbl.set_visible(not has_rows)
+        self._rows_box.set_visible(has_rows)
+        self._refresh_self_rsvp_bar()
+
+    def get_invitations(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        org_txt = self._org_entry.get_text().strip()
+        organizer: dict[str, Any] | None = None
+        if org_txt:
+            if self._orig_organizer and org_txt == self._initial_org_text:
+                organizer = dict(self._orig_organizer)
+            else:
+                parsed_org = parse_person_input(org_txt)
+                if parsed_org:
+                    cn, email = parsed_org
+                    organizer = {"email": email, "uri": f"mailto:{email}"}
+                    if cn:
+                        organizer["cn"] = cn
+                    if (
+                        self._orig_organizer
+                        and str(self._orig_organizer.get("email") or "").lower() == email.lower()
+                        and self._orig_organizer.get("extra_params")
+                    ):
+                        organizer["extra_params"] = dict(self._orig_organizer["extra_params"])
+
+        attendees: list[dict[str, Any]] = []
+        for st in self._attendee_rows:
+            att = dict(st["orig"])
+            att["partstat"] = st["ps_combo"].get_active_id() or "NEEDS-ACTION"
+            attendees.append(att)
+        return organizer, attendees
+
+
+class _AttachmentsEditorBox(Gtk.Box):
+    """Kompakter GTK3-Editor fuer RFC-5545-ATTACH-Dateilinks (inkl. Erhalt eingebetteter BINARY-Anhaenge)."""
+
+    def __init__(
+        self,
+        initial_attachments: list[dict[str, Any]],
+        parent_window: Gtk.Window | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._parent_window = parent_window
+        self._editable = True
+        self._rows: list[dict[str, Any]] = []
+
+        self._rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.pack_start(self._rows_box, False, False, 0)
+
+        self._empty_lbl = Gtk.Label(label="Keine Anhänge")
+        self._empty_lbl.set_xalign(0.0)
+        self._empty_lbl.get_style_context().add_class("dim-label")
+        self.pack_start(self._empty_lbl, False, False, 0)
+
+        add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._url_entry = Gtk.Entry()
+        self._url_entry.set_placeholder_text("Dateilink (https://…)")
+        self._name_entry = Gtk.Entry()
+        self._name_entry.set_placeholder_text("Name (optional)")
+        self._name_entry.set_width_chars(14)
+        self._add_btn = Gtk.Button.new_with_label("+ Anhang")
+        self._url_entry.connect("activate", self._on_add)
+        self._name_entry.connect("activate", self._on_add)
+        self._add_btn.connect("clicked", self._on_add)
+        add_row.pack_start(self._url_entry, True, True, 0)
+        add_row.pack_start(self._name_entry, False, False, 0)
+        add_row.pack_end(self._add_btn, False, False, 0)
+        self.pack_start(add_row, False, False, 0)
+
+        for attach in initial_attachments:
+            if isinstance(attach, dict):
+                self._append_row(dict(attach))
+        self.sync_visibility()
+
+    def _on_add(self, *_args: Any) -> None:
+        uri = self._url_entry.get_text().strip()
+        if not is_safe_http_url(uri):
+            return
+        name = self._name_entry.get_text().strip()
+        new_att: dict[str, Any] = {
+            "id": f"att_{uuid.uuid4().hex[:6]}",
+            "uri": uri,
+        }
+        if name:
+            new_att["filename"] = name
+        self._append_row(new_att)
+        self._url_entry.set_text("")
+        self._name_entry.set_text("")
+        self.show_all()
+        self.sync_visibility()
+
+    def _append_row(self, attach: dict[str, Any]) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row.get_style_context().add_class("cn-panel")
+
+        label_text = derive_attachment_label(attach)
+        if attach.get("is_binary"):
+            badge_lbl = Gtk.Label(label=f"📎 {label_text} (eingebettet)")
+            badge_lbl.set_xalign(0.0)
+            badge_lbl.set_ellipsize(3)
+            row.pack_start(badge_lbl, True, True, 0)
+        else:
+            uri = str(attach.get("uri") or "").strip()
+            fmt = str(attach.get("fmttype") or "").strip()
+            disp = f"📎 {label_text}" + (f" ({fmt})" if fmt else "")
+            lbl = Gtk.Label(label=disp)
+            lbl.set_xalign(0.0)
+            lbl.set_ellipsize(3)
+            lbl.set_tooltip_text(uri)
+            row.pack_start(lbl, True, True, 0)
+            if is_safe_http_url(uri):
+                open_btn = Gtk.Button.new_with_label("Öffnen")
+                open_btn.set_tooltip_text(uri)
+
+                def _open(_b: Gtk.Button, target_uri: str = uri) -> None:
+                    try:
+                        Gtk.show_uri_on_window(self._parent_window, target_uri, Gdk.CURRENT_TIME)
+                    except GLib.Error:
+                        pass
+
+                open_btn.connect("clicked", _open)
+                row.pack_start(open_btn, False, False, 0)
+
+        rm_btn = Gtk.Button.new_with_label("×")
+        rm_btn.set_tooltip_text("Anhang entfernen")
+        row.pack_end(rm_btn, False, False, 0)
+
+        state: dict[str, Any] = {"row": row, "data": dict(attach), "rm_btn": rm_btn}
+
+        def _on_remove(_b: Gtk.Button) -> None:
+            if state in self._rows:
+                self._rows.remove(state)
+            self._rows_box.remove(row)
+            self.sync_visibility()
+
+        rm_btn.connect("clicked", _on_remove)
+        self._rows.append(state)
+        self._rows_box.pack_start(row, False, False, 0)
+        rm_btn.set_sensitive(self._editable)
+
+    def set_editable(self, editable: bool) -> None:
+        self._editable = editable
+        self._url_entry.set_sensitive(editable)
+        self._name_entry.set_sensitive(editable)
+        self._add_btn.set_sensitive(editable)
+        for st in self._rows:
+            st["rm_btn"].set_sensitive(editable)
+
+    def sync_visibility(self) -> None:
+        has_rows = len(self._rows) > 0
+        self._empty_lbl.set_visible(not has_rows)
+        self._rows_box.set_visible(has_rows)
+
+    def get_attachments(self) -> list[dict[str, Any]]:
+        return [dict(st["data"]) for st in self._rows]
+
+
 def _mount_slide_revealer(dialog: Gtk.Dialog, inner_box: Gtk.Widget, duration_ms: int = 500) -> Gtk.Revealer:
     """Wrappt den Dialoginhalt in einen 500ms-Slide-Revealer beim Oeffnen."""
     content = dialog.get_content_area()
@@ -699,6 +1055,14 @@ def open_event_editor_dialog(
     res_entry = Gtk.Entry(placeholder_text="z. B. Raum B, Beamer (kommagetrennt)")
     res_entry.set_text(", ".join(ev_meta.get("resources") or []))
 
+    init_org, init_atts = get_effective_invitations(event) if event else (None, [])
+    init_source = next((s for s in sources if s.get("id") == default_cal), None)
+    invitations_editor = _InvitationsEditorBox(init_org, init_atts, source=init_source)
+    attachments_editor = _AttachmentsEditorBox(
+        get_effective_attachments(event) if event else [],
+        parent_window=dialog,
+    )
+
     desc_view = Gtk.TextView()
     desc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     desc_view.get_buffer().set_text(event.get("description", "") if event else "")
@@ -716,6 +1080,8 @@ def open_event_editor_dialog(
         ("", span_lbl),
         ("Wiederholung:", rec_combo),
         ("Erinnerungen:", alarms_editor),
+        ("Einladung:", invitations_editor),
+        ("Anhänge:", attachments_editor),
         ("Ort:", loc_entry),
         ("Status:", meta_flags_row),
         ("Kategorien:", cat_entry),
@@ -727,7 +1093,11 @@ def open_event_editor_dialog(
         if label_text:
             lbl = Gtk.Label(label=label_text)
             lbl.set_xalign(0.0)
-            lbl.set_valign(Gtk.Align.START if widget in (alarms_editor, desc_scroll) else Gtk.Align.CENTER)
+            lbl.set_valign(
+                Gtk.Align.START
+                if widget in (alarms_editor, invitations_editor, attachments_editor, desc_scroll)
+                else Gtk.Align.CENTER
+            )
             grid.attach(lbl, 0, idx, 1, 1)
         widget.set_hexpand(True)
         grid.attach(widget, 1, idx, 1, 1)
@@ -771,6 +1141,9 @@ def open_event_editor_dialog(
         start_time_entry.set_sensitive(not locked)
         end_time_entry.set_sensitive(not locked)
         alarms_editor.set_editable(not locked)
+        invitations_editor.set_source(src)
+        invitations_editor.set_editable(not locked)
+        attachments_editor.set_editable(not locked)
         class_combo.set_sensitive(not locked)
         transp_combo.set_sensitive(not locked)
         cat_entry.set_sensitive(not locked)
@@ -848,6 +1221,8 @@ def open_event_editor_dialog(
 
     dialog.show_all()
     alarms_editor.sync_visibility()
+    invitations_editor.sync_visibility()
+    attachments_editor.sync_visibility()
     refresh_warnings()
 
     resp = dialog.run()
@@ -891,6 +1266,8 @@ def open_event_editor_dialog(
                 "recurrence": rec_combo.get_active_id() or "none",
                 "transp": final_transp,
             }
+            final_organizer, final_attendees = invitations_editor.get_invitations()
+            final_attachments = attachments_editor.get_attachments()
             if final_cats:
                 payload["categories"] = final_cats
             if final_cls:
@@ -899,6 +1276,12 @@ def open_event_editor_dialog(
                 payload["url"] = final_url
             if final_res:
                 payload["resources"] = final_res
+            if final_organizer is not None:
+                payload["organizer"] = final_organizer
+            if final_attendees:
+                payload["attendees"] = final_attendees
+            if final_attachments:
+                payload["attachments"] = final_attachments
             on_save(payload)
     elif resp == 101 and event:
         on_delete(event["id"])
@@ -2302,6 +2685,12 @@ def open_task_editor_dialog(
     task_res_entry.set_text(", ".join(task_meta.get("resources") or []))
     add_row(13, "Ressourcen", task_res_entry)
 
+    task_attachments_editor = _AttachmentsEditorBox(
+        get_effective_attachments(task),
+        parent_window=dialog,
+    )
+    add_row(14, "Anhänge", task_attachments_editor)
+
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     notes_buf = notes_view.get_buffer()
@@ -2311,7 +2700,7 @@ def open_task_editor_dialog(
     notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
-    add_row(14, "Notizen", notes_scroll)
+    add_row(15, "Notizen", notes_scroll)
 
     task_grid_scroll = Gtk.ScrolledWindow()
     task_grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -2342,6 +2731,7 @@ def open_task_editor_dialog(
     dialog.set_default(save_btn)
     dialog.show_all()
     task_alarms_editor.sync_visibility()
+    task_attachments_editor.sync_visibility()
 
     if dialog.run() == Gtk.ResponseType.OK:
         new_title = title_entry.get_text().strip()
@@ -2386,6 +2776,7 @@ def open_task_editor_dialog(
                     "classification": (task_class_combo.get_active_id() or "").strip().upper(),
                     "url": task_url_entry.get_text().strip(),
                     "resources": parse_tag_list_input(task_res_entry.get_text()),
+                    "attachments": task_attachments_editor.get_attachments(),
                 }
             )
     dialog.destroy()
