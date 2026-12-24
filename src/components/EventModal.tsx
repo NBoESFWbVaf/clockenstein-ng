@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Copy, ExternalLink, Lock, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Calendar as CalendarIcon,
+  Check,
+  Copy,
+  ExternalLink,
+  ListTodo,
+  Lock,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   CalendarAlarm,
   CalendarAttachment,
@@ -9,6 +20,7 @@ import {
   EventOrganizer,
   EventTransparency,
   RecurrenceFrequency,
+  TaskItem,
 } from '../types/clockenstein';
 import {
   addDays,
@@ -46,6 +58,8 @@ interface EventModalProps {
   onSave: (event: CalendarEvent) => void;
   onDelete: (eventId: string) => void;
   onDuplicate: (event: CalendarEvent) => void;
+  onCreateTaskFromEvent?: (task: TaskItem, sourceEventId?: string) => void;
+  onOpenTasks?: () => void;
   onClose: () => void;
 }
 
@@ -68,6 +82,8 @@ export const EventModal: React.FC<EventModalProps> = ({
   onSave,
   onDelete,
   onDuplicate,
+  onCreateTaskFromEvent,
+  onOpenTasks,
   onClose,
 }) => {
   const defaultWritable =
@@ -142,6 +158,7 @@ export const EventModal: React.FC<EventModalProps> = ({
   );
   const [until, setUntil] = useState(event?.recurrence?.until || '');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [createdTaskId, setCreatedTaskId] = useState<string | null>(null);
 
   // 500ms smooth slide-in & slide-out state (CSS keyframes ensure frame 1 never skips)
   const [closing, setClosing] = useState(false);
@@ -243,6 +260,66 @@ export const EventModal: React.FC<EventModalProps> = ({
     }
   };
 
+  const handleCreateTask = () => {
+    if (!onCreateTaskFromEvent) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setValidationError('Bitte geben Sie zuerst einen Titel ein, um eine Aufgabe zu erstellen.');
+      return;
+    }
+
+    const sDate = parseLocalDateTime(startIso);
+    const eDate = parseLocalDateTime(endIso);
+    const diffMin =
+      !allDay && !isNaN(sDate.getTime()) && !isNaN(eDate.getTime()) && eDate > sDate
+        ? Math.round((eDate.getTime() - sDate.getTime()) / 60000)
+        : 60;
+    const durationMinutes = Math.max(15, Math.min(480, diffMin));
+
+    const targetCalendarId = isSourceLocked
+      ? defaultWritable?.id || calendarId
+      : calendarId || defaultWritable?.id || '';
+
+    const noteParts: string[] = [];
+    if (location.trim()) noteParts.push(`Ort: ${location.trim()}`);
+    if (description.trim()) noteParts.push(description.trim());
+
+    const finalCategories = parseTagListInput(categoriesInput);
+    const finalResources = parseTagListInput(resourcesInput);
+    const finalClassification = classification.trim().toUpperCase();
+    const finalUrl = url.trim();
+
+    const rawTask: TaskItem = {
+      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: cleanTitle,
+      notes: noteParts.join('\n\n') || undefined,
+      completed: false,
+      status: 'NEEDS-ACTION',
+      percentComplete: 0,
+      priority: 'medium',
+      startDate: startDate || undefined,
+      dueDate: endDate || startDate || undefined,
+      durationMinutes,
+      calendarId: targetCalendarId,
+      scheduledEventId: event?.id,
+      createdAt: new Date().toISOString(),
+      recurrence: frequency !== 'none' ? { frequency, until: until || undefined } : undefined,
+      alarms: alarms.length > 0 ? alarms.map((a) => ({ ...a })) : undefined,
+      categories: finalCategories.length > 0 ? finalCategories : undefined,
+      classification: finalClassification || undefined,
+      url: finalUrl || undefined,
+      resources: finalResources.length > 0 ? finalResources : undefined,
+      organizer: organizer ? { ...organizer } : undefined,
+      attendees: attendees.length > 0 ? attendees.map((a) => ({ ...a })) : undefined,
+      attachments: attachments.length > 0 ? attachments.map((a) => ({ ...a })) : undefined,
+    };
+
+    const stampedTask = touchSyncMetadata(rawTask, { isNew: true, isTask: true });
+    onCreateTaskFromEvent(stampedTask, event?.id);
+    setCreatedTaskId(stampedTask.id);
+    setValidationError(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSourceLocked) {
@@ -306,7 +383,7 @@ export const EventModal: React.FC<EventModalProps> = ({
       organizer,
       attendees: attendees.length > 0 ? attendees : undefined,
       attachments: attachments.length > 0 ? attachments : undefined,
-      linkedTaskId: event?.linkedTaskId,
+      linkedTaskId: createdTaskId || event?.linkedTaskId,
       extraIcsLines: event?.extraIcsLines,
       extraIcsSubcomponents: stripValarmSubcomponents(event?.extraIcsSubcomponents),
       extraIcsSiblings: sameCalendar ? event?.extraIcsSiblings : undefined,
@@ -319,12 +396,15 @@ export const EventModal: React.FC<EventModalProps> = ({
     animateClose(() => onSave(payload));
   };
 
+  const inputClass =
+    'w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 disabled:opacity-60';
+
   return (
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) animateClose();
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px] ${
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-[2px] ${
         closing ? 'cn-modal-backdrop-out' : 'cn-modal-backdrop-in'
       }`}
       role="dialog"
@@ -332,30 +412,50 @@ export const EventModal: React.FC<EventModalProps> = ({
       aria-labelledby="event-modal-title"
     >
       <div
-        className={`w-full max-w-[940px] bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] ${
+        className={`w-full max-w-[960px] bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] ${
           closing ? 'cn-modal-slide-out' : 'cn-modal-slide-in'
         }`}
       >
         {/* Pinned Header */}
-        <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <h2
-              id="event-modal-title"
-              className="text-base font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap"
+            <span
+              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900"
+              aria-hidden="true"
             >
-              {event ? 'Termin bearbeiten' : 'Neuer Termin'}
-            </h2>
-            {daySpanCount > 1 && (
-              <span className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                · Mehrtägig ({daySpanCount} Tage)
-              </span>
-            )}
+              <CalendarIcon
+                className="w-4 h-4"
+                style={{ color: selectedSource?.color || '#1E8E5A' }}
+              />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2
+                  id="event-modal-title"
+                  className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap"
+                >
+                  {event ? 'Termin bearbeiten' : 'Neuer Termin'}
+                </h2>
+                {daySpanCount > 1 && (
+                  <span className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                    · {daySpanCount} Tage
+                  </span>
+                )}
+              </div>
+              {selectedSource && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {selectedSource.name}
+                  {isSourceLocked ? ' · Schreibgeschützt' : ''}
+                </p>
+              )}
+            </div>
           </div>
+
           <button
             type="button"
             onClick={() => animateClose()}
             aria-label="Schließen"
-            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -364,11 +464,32 @@ export const EventModal: React.FC<EventModalProps> = ({
         {/* Form wrapper with scrollable content and pinned footer */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="pl-6 pr-7 py-5 space-y-5 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] flex-1">
-            {/* Alerts / Warnings */}
-            {(isSourceLocked || conflicts.length > 0 || validationError) && (
+            {/* Alerts / Feedback */}
+            {(isSourceLocked || conflicts.length > 0 || validationError || createdTaskId) && (
               <div className="space-y-2.5">
+                {createdTaskId && (
+                  <div className="px-3.5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-800/80 bg-emerald-50/80 dark:bg-emerald-950/35 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Check className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                      <span className="font-medium truncate">
+                        Aufgabe aus diesem Termin wurde erstellt.
+                      </span>
+                    </div>
+                    {onOpenTasks && (
+                      <button
+                        type="button"
+                        onClick={() => animateClose(() => onOpenTasks())}
+                        className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>Zu Aufgaben</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {isSourceLocked && (
-                  <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <div className="px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                     <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                     <div>
                       <p className="font-semibold">
@@ -384,7 +505,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                 )}
 
                 {conflicts.length > 0 && (
-                  <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <div className="px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                     <div>
                       <p className="font-semibold">
@@ -402,368 +523,430 @@ export const EventModal: React.FC<EventModalProps> = ({
                 )}
 
                 {validationError && (
-                  <div className="p-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200">
+                  <div className="px-3.5 py-2.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200">
                     {validationError}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Primary Strip: Title + Calendar + Schedule + Location/Recurrence */}
-            <div className="space-y-3.5">
-              {/* Row 1: Title & Calendar side by side */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="md:col-span-8">
-                  <label
-                    htmlFor="ev-title"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Titel
-                  </label>
-                  <input
-                    id="ev-title"
-                    type="text"
-                    required
-                    autoFocus
-                    disabled={isSourceLocked}
-                    value={title}
-                    onChange={(e) => {
-                      setTitle(e.target.value);
-                      setValidationError(null);
-                    }}
-                    placeholder="z. B. Architektur-Besprechung"
-                    className="w-full px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                  />
-                </div>
-
-                <div className="md:col-span-4">
-                  <label
-                    htmlFor="ev-cal"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Kalenderquelle
-                  </label>
-                  <select
-                    id="ev-cal"
-                    value={calendarId}
-                    onChange={(e) => {
-                      setCalendarId(e.target.value);
-                      setValidationError(null);
-                    }}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
-                  >
-                    {sources.map((src) => (
-                      <option key={src.id} value={src.id}>
-                        {src.name}
-                        {src.readOnly || src.syncStatus === 'offline_readonly'
-                          ? ' (Nur-Lesen)'
-                          : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Row 2: Start Date/Time + End Date/Time + All-Day in one clean horizontal row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                <div className={allDay ? 'lg:col-span-5' : 'lg:col-span-3'}>
-                  <label
-                    htmlFor="ev-start-date"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Beginn
-                  </label>
-                  <ModernDatePicker
-                    id="ev-start-date"
-                    value={startDate}
-                    onChange={handleStartDateChange}
-                    disabled={isSourceLocked}
-                    rangeStartDate={startDate}
-                    rangeEndDate={endDate}
-                    ariaLabel="Startdatum auswählen"
-                  />
-                </div>
-
-                {!allDay && (
-                  <div className="lg:col-span-2 min-w-0">
-                    <label
-                      htmlFor="ev-start-time"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Startzeit
-                    </label>
-                    <input
-                      id="ev-start-time"
-                      type="time"
-                      disabled={isSourceLocked}
-                      value={startTime}
-                      onChange={(e) => handleStartTimeChange(e.target.value)}
-                      className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    />
-                  </div>
-                )}
-
-                <div className={allDay ? 'lg:col-span-5 min-w-0' : 'lg:col-span-3 min-w-0'}>
-                  <label
-                    htmlFor="ev-end-date"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Ende
-                  </label>
-                  <ModernDatePicker
-                    id="ev-end-date"
-                    value={endDate}
-                    onChange={handleEndDateChange}
-                    disabled={isSourceLocked}
-                    minDate={startDate}
-                    rangeStartDate={startDate}
-                    rangeEndDate={endDate}
-                    ariaLabel="Enddatum auswählen"
-                  />
-                </div>
-
-                {!allDay && (
-                  <div className="lg:col-span-2 min-w-0">
-                    <label
-                      htmlFor="ev-end-time"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Endzeit
-                    </label>
-                    <input
-                      id="ev-end-time"
-                      type="time"
-                      disabled={isSourceLocked}
-                      value={endTime}
-                      onChange={(e) => {
-                        setEndTime(e.target.value);
-                        setValidationError(null);
-                      }}
-                      className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    />
-                  </div>
-                )}
-
-                <div className="lg:col-span-2 pb-2">
-                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer whitespace-nowrap">
-                    <input
-                      type="checkbox"
-                      disabled={isSourceLocked}
-                      checked={allDay}
-                      onChange={(e) => setAllDay(e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-                    />
-                    <span>Ganztägig</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Row 3: Location + Recurrence + Optional Until Date on one row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-                <div className={frequency !== 'none' ? 'lg:col-span-5' : 'lg:col-span-7'}>
-                  <label
-                    htmlFor="ev-location"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Ort oder Videolink
-                  </label>
-                  <input
-                    id="ev-location"
-                    type="text"
-                    disabled={isSourceLocked}
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="z. B. Konferenzraum B oder Jitsi-Link"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                  />
-                </div>
-
-                <div className={frequency !== 'none' ? 'lg:col-span-4' : 'lg:col-span-5'}>
-                  <label
-                    htmlFor="ev-recurrence"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Wiederholung
-                  </label>
-                  <select
-                    id="ev-recurrence"
-                    disabled={isSourceLocked}
-                    value={frequency}
-                    onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                  >
-                    <option value="none">Keine Wiederholung</option>
-                    <option value="daily">Täglich</option>
-                    <option value="weekdays">Werktags (Mo–Fr)</option>
-                    <option value="weekly">Wöchentlich</option>
-                    <option value="monthly">Monatlich</option>
-                    <option value="yearly">Jährlich</option>
-                  </select>
-                </div>
-
-                {frequency !== 'none' && (
-                  <div className="lg:col-span-3">
-                    <label
-                      htmlFor="ev-until"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Serie endet am
-                    </label>
-                    <ModernDatePicker
-                      id="ev-until"
-                      value={until}
-                      onChange={setUntil}
-                      disabled={isSourceLocked}
-                      minDate={startDate}
-                      allowClear
-                      placeholder="Ohne Enddatum"
-                      ariaLabel="Serienende auswählen"
-                    />
-                  </div>
-                )}
-              </div>
+            {/* Full-Width Hero Title */}
+            <div>
+              <label
+                htmlFor="ev-title"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Titel
+              </label>
+              <input
+                id="ev-title"
+                type="text"
+                required
+                autoFocus
+                disabled={isSourceLocked}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setValidationError(null);
+                }}
+                placeholder="z. B. Architektur-Besprechung"
+                className="w-full px-4 py-2.5 text-base font-semibold tracking-tight rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 disabled:opacity-60"
+              />
             </div>
 
-            {/* Balanced 2-Column Workspace: Details & Notes (left) | Reminders, Invitations & Attachments (right) */}
-            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left Column: Notes & Metadata */}
-              <div className="lg:col-span-6 min-w-0 space-y-3.5">
-                <div>
-                  <label
-                    htmlFor="ev-desc"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Beschreibung &amp; Notizen
-                  </label>
-                  <textarea
-                    id="ev-desc"
-                    rows={4}
-                    disabled={isSourceLocked}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Agenda, Vorbereitung oder Hinweise…"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60 resize-y min-h-[96px]"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="ev-class"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Sichtbarkeit
-                    </label>
-                    <select
-                      id="ev-class"
+            {/* Strictly Uniform 50/50 2-Column Workspace */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-0">
+              {/* LEFT COLUMN (50%): Time, Place, Description & Properties — every pair strictly 50/50 */}
+              <div className="min-w-0 space-y-5 lg:pr-7">
+                {/* Section: Zeitraum & Ort */}
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Zeitraum &amp; Ort
+                    </h3>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={allDay}
                       disabled={isSourceLocked}
-                      value={classification}
-                      onChange={(e) => setClassification(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
+                      onClick={() => setAllDay((v) => !v)}
+                      className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                      <option value="">Standard</option>
-                      <option value="PUBLIC">Öffentlich</option>
-                      <option value="PRIVATE">Privat</option>
-                      <option value="CONFIDENTIAL">Vertraulich</option>
-                      {classification &&
-                        !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(classification) && (
-                          <option value={classification}>{classification}</option>
-                        )}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="ev-transp"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Verfügbarkeit
-                    </label>
-                    <select
-                      id="ev-transp"
-                      disabled={isSourceLocked}
-                      value={transp}
-                      onChange={(e) => setTransp(e.target.value as EventTransparency)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    >
-                      <option value="OPAQUE">Beschäftigt</option>
-                      <option value="TRANSPARENT">Frei (keine Konflikte)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="ev-categories"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Kategorien / Tags
-                    </label>
-                    <input
-                      id="ev-categories"
-                      type="text"
-                      disabled={isSourceLocked}
-                      value={categoriesInput}
-                      onChange={(e) => setCategoriesInput(e.target.value)}
-                      placeholder="z. B. Arbeit, Projekt"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="ev-resources"
-                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Ressourcen
-                    </label>
-                    <input
-                      id="ev-resources"
-                      type="text"
-                      disabled={isSourceLocked}
-                      value={resourcesInput}
-                      onChange={(e) => setResourcesInput(e.target.value)}
-                      placeholder="z. B. Raum B, Beamer"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ev-url"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    URL
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="ev-url"
-                      type="url"
-                      disabled={isSourceLocked}
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                      placeholder="https://…"
-                      className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 disabled:opacity-60"
-                    />
-                    {isSafeHttpUrl(url) && (
-                      <a
-                        href={url.trim()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                      <span>Ganztägig</span>
+                      <span
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                          allDay
+                            ? 'bg-emerald-600 dark:bg-emerald-500'
+                            : 'bg-slate-200 dark:bg-slate-700'
+                        }`}
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Öffnen</span>
-                      </a>
+                        <span
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                            allDay ? 'translate-x-4.5' : 'translate-x-1'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Uniform 2-col Date / Time pairs */}
+                  {allDay ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="ev-start-date"
+                          className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Startdatum
+                        </label>
+                        <ModernDatePicker
+                          id="ev-start-date"
+                          value={startDate}
+                          onChange={handleStartDateChange}
+                          disabled={isSourceLocked}
+                          rangeStartDate={startDate}
+                          rangeEndDate={endDate}
+                          ariaLabel="Startdatum auswählen"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="ev-end-date"
+                          className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Enddatum
+                        </label>
+                        <ModernDatePicker
+                          id="ev-end-date"
+                          value={endDate}
+                          onChange={handleEndDateChange}
+                          disabled={isSourceLocked}
+                          minDate={startDate}
+                          rangeStartDate={startDate}
+                          rangeEndDate={endDate}
+                          ariaLabel="Enddatum auswählen"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="ev-start-date"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          >
+                            Startdatum
+                          </label>
+                          <ModernDatePicker
+                            id="ev-start-date"
+                            value={startDate}
+                            onChange={handleStartDateChange}
+                            disabled={isSourceLocked}
+                            rangeStartDate={startDate}
+                            rangeEndDate={endDate}
+                            ariaLabel="Startdatum auswählen"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="ev-start-time"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          >
+                            Startzeit
+                          </label>
+                          <input
+                            id="ev-start-time"
+                            type="time"
+                            disabled={isSourceLocked}
+                            value={startTime}
+                            onChange={(e) => handleStartTimeChange(e.target.value)}
+                            className={`${inputClass} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="ev-end-date"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          >
+                            Enddatum
+                          </label>
+                          <ModernDatePicker
+                            id="ev-end-date"
+                            value={endDate}
+                            onChange={handleEndDateChange}
+                            disabled={isSourceLocked}
+                            minDate={startDate}
+                            rangeStartDate={startDate}
+                            rangeEndDate={endDate}
+                            ariaLabel="Enddatum auswählen"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="ev-end-time"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          >
+                            Endzeit
+                          </label>
+                          <input
+                            id="ev-end-time"
+                            type="time"
+                            disabled={isSourceLocked}
+                            value={endTime}
+                            onChange={(e) => {
+                              setEndTime(e.target.value);
+                              setValidationError(null);
+                            }}
+                            className={`${inputClass} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Uniform 2-col Calendar + Location */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-cal"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Kalenderquelle
+                      </label>
+                      <select
+                        id="ev-cal"
+                        value={calendarId}
+                        onChange={(e) => {
+                          setCalendarId(e.target.value);
+                          setValidationError(null);
+                        }}
+                        className={inputClass}
+                      >
+                        {sources.map((src) => (
+                          <option key={src.id} value={src.id}>
+                            {src.name}
+                            {src.readOnly || src.syncStatus === 'offline_readonly'
+                              ? ' (Nur-Lesen)'
+                              : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-location"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Ort oder Videolink
+                      </label>
+                      <input
+                        id="ev-location"
+                        type="text"
+                        disabled={isSourceLocked}
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="z. B. Raum B oder Jitsi"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Uniform 2-col Recurrence + Series End */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className={frequency === 'none' ? 'col-span-2 min-w-0' : 'min-w-0'}>
+                      <label
+                        htmlFor="ev-recurrence"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Wiederholung
+                      </label>
+                      <select
+                        id="ev-recurrence"
+                        disabled={isSourceLocked}
+                        value={frequency}
+                        onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
+                        className={inputClass}
+                      >
+                        <option value="none">Keine Wiederholung</option>
+                        <option value="daily">Täglich</option>
+                        <option value="weekdays">Werktags (Mo–Fr)</option>
+                        <option value="weekly">Wöchentlich</option>
+                        <option value="monthly">Monatlich</option>
+                        <option value="yearly">Jährlich</option>
+                      </select>
+                    </div>
+
+                    {frequency !== 'none' && (
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="ev-until"
+                          className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Serie endet am
+                        </label>
+                        <ModernDatePicker
+                          id="ev-until"
+                          value={until}
+                          onChange={setUntil}
+                          disabled={isSourceLocked}
+                          minDate={startDate}
+                          allowClear
+                          placeholder="Ohne Enddatum"
+                          ariaLabel="Serienende auswählen"
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
+
+                {/* Section: Details & Notizen */}
+                <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-3.5">
+                  <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Details &amp; Notizen
+                  </h3>
+
+                  <div>
+                    <label
+                      htmlFor="ev-desc"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Beschreibung
+                    </label>
+                    <textarea
+                      id="ev-desc"
+                      rows={4}
+                      disabled={isSourceLocked}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Agenda, Vorbereitung oder Hinweise…"
+                      className="w-full px-3.5 py-2.5 text-sm leading-relaxed rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 disabled:opacity-60 resize-y min-h-[104px]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-class"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Sichtbarkeit
+                      </label>
+                      <select
+                        id="ev-class"
+                        disabled={isSourceLocked}
+                        value={classification}
+                        onChange={(e) => setClassification(e.target.value)}
+                        className={inputClass}
+                      >
+                        <option value="">Standard</option>
+                        <option value="PUBLIC">Öffentlich</option>
+                        <option value="PRIVATE">Privat</option>
+                        <option value="CONFIDENTIAL">Vertraulich</option>
+                        {classification &&
+                          !['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(classification) && (
+                            <option value={classification}>{classification}</option>
+                          )}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-transp"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Verfügbarkeit
+                      </label>
+                      <select
+                        id="ev-transp"
+                        disabled={isSourceLocked}
+                        value={transp}
+                        onChange={(e) => setTransp(e.target.value as EventTransparency)}
+                        className={inputClass}
+                      >
+                        <option value="OPAQUE">Beschäftigt</option>
+                        <option value="TRANSPARENT">Frei</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-categories"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Kategorien / Tags
+                      </label>
+                      <input
+                        id="ev-categories"
+                        type="text"
+                        disabled={isSourceLocked}
+                        value={categoriesInput}
+                        onChange={(e) => setCategoriesInput(e.target.value)}
+                        placeholder="z. B. Arbeit, Projekt"
+                        className={inputClass}
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="ev-resources"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Ressourcen
+                      </label>
+                      <input
+                        id="ev-resources"
+                        type="text"
+                        disabled={isSourceLocked}
+                        value={resourcesInput}
+                        onChange={(e) => setResourcesInput(e.target.value)}
+                        placeholder="z. B. Raum B, Beamer"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ev-url"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      URL
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="ev-url"
+                        type="url"
+                        disabled={isSourceLocked}
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        placeholder="https://…"
+                        className={`${inputClass} flex-1 min-w-0`}
+                      />
+                      {isSafeHttpUrl(url) && (
+                        <a
+                          href={url.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Öffnen</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Right Column: Reminders, Invitations & Attachments */}
-              <div className="lg:col-span-6 min-w-0 space-y-4 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-6">
+              {/* RIGHT COLUMN (50%): Reminders, Invitations & Attachments */}
+              <div className="min-w-0 space-y-5 lg:border-l lg:border-slate-200/80 dark:lg:border-slate-800 lg:pl-7">
                 <AlarmListEditor
                   alarms={alarms}
                   onChange={setAlarms}
@@ -773,7 +956,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                   compact
                 />
 
-                <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+                <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800">
                   <InvitationEditor
                     organizer={organizer}
                     attendees={attendees}
@@ -784,7 +967,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                   />
                 </div>
 
-                <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+                <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800">
                   <AttachmentListEditor
                     attachments={attachments}
                     onChange={setAttachments}
@@ -796,11 +979,30 @@ export const EventModal: React.FC<EventModalProps> = ({
             </div>
           </div>
 
-          {/* Pinned Footer */}
-          <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2">
+          {/* Pinned Modern Footer */}
+          <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onCreateTaskFromEvent && (
+                <button
+                  type="button"
+                  onClick={handleCreateTask}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ListTodo className="w-3.5 h-3.5" />
+                  <span>{createdTaskId ? 'Weitere Aufgabe erstellen' : 'Als Aufgabe erstellen'}</span>
+                </button>
+              )}
+
               {event && !isSourceLocked && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => animateClose(() => onDuplicate(event))}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Duplizieren</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => animateClose(() => onDelete(event.id))}
@@ -808,14 +1010,6 @@ export const EventModal: React.FC<EventModalProps> = ({
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Löschen</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => animateClose(() => onDuplicate(event))}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Duplizieren</span>
                   </button>
                 </>
               )}
@@ -825,7 +1019,7 @@ export const EventModal: React.FC<EventModalProps> = ({
               <button
                 type="button"
                 onClick={() => animateClose()}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Abbrechen
               </button>

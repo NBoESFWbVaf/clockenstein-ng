@@ -1039,6 +1039,24 @@ export default function App() {
           onSave={handleSaveEvent}
           onDelete={handleDeleteEvent}
           onDuplicate={handleDuplicateEvent}
+          onCreateTaskFromEvent={(task, sourceEventId) => {
+            setTasks((prev) => [task, ...prev]);
+            if (sourceEventId) {
+              setEvents((prev) =>
+                prev.map((ev) =>
+                  ev.id === sourceEventId ? { ...ev, linkedTaskId: task.id } : ev
+                )
+              );
+            }
+          }}
+          onOpenTasks={() => {
+            setSettings((prev) =>
+              prev.modules.tasks
+                ? prev
+                : { ...prev, modules: { ...prev.modules, tasks: true } }
+            );
+            setActiveSection('tasks');
+          }}
           onClose={() => {
             setEditingEventId(null);
             setNewEventSlot(null);

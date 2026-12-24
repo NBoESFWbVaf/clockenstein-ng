@@ -948,7 +948,31 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_save=self._on_save_event,
             on_delete=self._on_delete_event,
             on_duplicate=self._on_duplicate_event,
+            on_create_task=self._on_create_task_from_event,
+            on_open_tasks=self._on_open_tasks_from_dialog,
         )
+
+    def _on_create_task_from_event(
+        self,
+        task_payload: dict[str, Any],
+        source_event_id: str | None = None,
+    ) -> None:
+        touch_sync_metadata(task_payload, is_new=True, is_task=True)
+        self.store.setdefault("tasks", []).insert(0, task_payload)
+        if source_event_id:
+            for ev in self.store.get("events", []):
+                if ev.get("id") == source_event_id:
+                    ev["linked_task_id"] = task_payload["id"]
+                    break
+        self.persist_and_refresh()
+        self._push_task_async(task_payload["id"])
+
+    def _on_open_tasks_from_dialog(self) -> None:
+        modules = self.store.setdefault("settings", {}).setdefault("modules", {})
+        if not modules.get("tasks", True):
+            modules["tasks"] = True
+            self.persist_and_refresh()
+        self.switch_section("tasks")
 
     def _on_save_event(self, payload: dict[str, Any]) -> None:
         events = self.store["events"]

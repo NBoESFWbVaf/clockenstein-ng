@@ -219,6 +219,43 @@ _GTK3_APP_CSS = b"""
     background-color: alpha(#1E8E5A, 0.18);
     box-shadow: inset 0 0 0 2px #1E8E5A;
 }
+
+.cn-dialog-header {
+    background-color: alpha(@theme_bg_color, 0.72);
+    border-bottom: 1px solid @borders;
+    padding: 12px 18px;
+}
+
+.cn-dialog-footer {
+    background-color: alpha(@theme_bg_color, 0.72);
+    border-top: 1px solid @borders;
+    padding: 10px 18px;
+}
+
+.cn-dialog-section {
+    font-weight: 700;
+    font-size: 12px;
+}
+
+.cn-title-entry {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 12px;
+    border-radius: 8px;
+}
+
+.cn-textview-frame {
+    border: 1px solid @borders;
+    border-radius: 8px;
+    background-color: @theme_base_color;
+}
+
+.cn-success-banner {
+    border: 1px solid #1E8E5A;
+    border-radius: 6px;
+    padding: 8px 10px;
+    background-color: alpha(#1E8E5A, 0.12);
+}
 """
 
 

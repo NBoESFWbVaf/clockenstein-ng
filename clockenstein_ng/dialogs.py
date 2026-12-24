@@ -879,6 +879,8 @@ def open_event_editor_dialog(
     on_save: Callable[[dict[str, Any]], None],
     on_delete: Callable[[str], None],
     on_duplicate: Callable[[dict[str, Any]], None],
+    on_create_task: Callable[[dict[str, Any], str | None], None] | None = None,
+    on_open_tasks: Callable[[], None] | None = None,
 ) -> None:
     sources = store.get("sources", [])
     writable = [
@@ -904,10 +906,53 @@ def open_event_editor_dialog(
         transient_for=parent,
         flags=Gtk.DialogFlags.MODAL,
     )
-    dialog.set_default_size(900, 620)
+    dialog.set_default_size(940, 660)
 
-    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    body.set_border_width(16)
+    root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+    # Fixierte moderne Kopfzeile
+    header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    header_box.get_style_context().add_class("cn-dialog-header")
+    header_icon = Gtk.Image.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+    header_text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    header_title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    header_title_lbl = Gtk.Label()
+    header_title_lbl.set_markup(
+        f"<b>{'Termin bearbeiten' if event else 'Neuer Termin'}</b>"
+    )
+    header_title_lbl.set_xalign(0.0)
+    span_lbl = Gtk.Label()
+    span_lbl.set_xalign(0.0)
+    header_title_row.pack_start(header_title_lbl, False, False, 0)
+    header_title_row.pack_start(span_lbl, False, False, 0)
+    header_sub_lbl = Gtk.Label()
+    header_sub_lbl.set_xalign(0.0)
+    header_sub_lbl.get_style_context().add_class("dim-label")
+    header_text_box.pack_start(header_title_row, False, False, 0)
+    header_text_box.pack_start(header_sub_lbl, False, False, 0)
+    header_box.pack_start(header_icon, False, False, 0)
+    header_box.pack_start(header_text_box, True, True, 0)
+    root_box.pack_start(header_box, False, False, 0)
+
+    # Scrollbarer Inhaltsbereich
+    form_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    form_container.set_margin_top(16)
+    form_container.set_margin_bottom(14)
+    form_container.set_margin_start(18)
+    form_container.set_margin_end(14)
+
+    # Erfolgshinweis fuer "Als Aufgabe erstellen"
+    task_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    task_banner.get_style_context().add_class("cn-success-banner")
+    task_banner_lbl = Gtk.Label(label="✓ Aufgabe aus diesem Termin wurde erstellt.")
+    task_banner_lbl.set_xalign(0.0)
+    task_banner_lbl.set_line_wrap(True)
+    task_banner.pack_start(task_banner_lbl, True, True, 0)
+    open_tasks_btn = Gtk.Button.new_with_label("Zu Aufgaben →")
+    if on_open_tasks is not None:
+        task_banner.pack_end(open_tasks_btn, False, False, 0)
+    task_banner.set_no_show_all(True)
+    form_container.pack_start(task_banner, False, False, 0)
 
     warn_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     warn_box.get_style_context().add_class("cn-warn-banner")
@@ -915,7 +960,8 @@ def open_event_editor_dialog(
     warn_lbl.set_xalign(0.0)
     warn_lbl.set_line_wrap(True)
     warn_box.pack_start(warn_lbl, False, False, 0)
-    body.pack_start(warn_box, False, False, 0)
+    warn_box.set_no_show_all(True)
+    form_container.pack_start(warn_box, False, False, 0)
 
     def _field_box(label_text: str, widget: Gtk.Widget) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -927,32 +973,38 @@ def open_event_editor_dialog(
         box.pack_start(widget, False, False, 0)
         return box
 
+    def _section_label(text: str) -> Gtk.Label:
+        lbl = Gtk.Label(label=text)
+        lbl.set_xalign(0.0)
+        lbl.get_style_context().add_class("cn-dialog-section")
+        return lbl
+
+    # Hero-Titel ueber volle Breite
     title_entry = Gtk.Entry(placeholder_text="z. B. Architektur-Besprechung")
+    title_entry.get_style_context().add_class("cn-title-entry")
     title_entry.set_text(event.get("title", "") if event else "")
+    form_container.pack_start(_field_box("Titel", title_entry), False, False, 0)
 
     cal_combo = Gtk.ComboBoxText()
-    cal_combo.set_size_request(220, -1)
     for src in sources:
         locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
         cal_combo.append(src["id"], f"{src['name']}{' (Nur-Lesen)' if locked else ''}")
     cal_combo.set_active_id(default_cal)
 
-    all_day_check = Gtk.CheckButton.new_with_label("Ganztägig")
-    all_day_check.set_active(bool(event.get("all_day")) if event else False)
+    all_day_switch = Gtk.Switch()
+    all_day_switch.set_active(bool(event.get("all_day")) if event else False)
+    all_day_switch.set_valign(Gtk.Align.CENTER)
 
     start_date_iso = s_dt.strftime("%Y-%m-%d")
     end_date_iso = e_dt.strftime("%Y-%m-%d")
     if end_date_iso < start_date_iso:
         end_date_iso = start_date_iso
 
-    span_lbl = Gtk.Label()
-    span_lbl.set_xalign(0.0)
-
     start_time_entry = Gtk.Entry(text=s_dt.strftime("%H:%M"))
-    start_time_entry.set_width_chars(6)
+    start_time_entry.get_style_context().add_class("cn-mono")
     start_time_entry.set_placeholder_text("HH:MM")
     end_time_entry = Gtk.Entry(text=e_dt.strftime("%H:%M"))
-    end_time_entry.set_width_chars(6)
+    end_time_entry.get_style_context().add_class("cn-mono")
     end_time_entry.set_placeholder_text("HH:MM")
 
     start_picker: DatePickerButton
@@ -972,16 +1024,7 @@ def open_event_editor_dialog(
     start_picker = DatePickerButton(initial_iso=start_date_iso, on_changed=_on_start_date_changed)
     end_picker = DatePickerButton(initial_iso=end_date_iso, on_changed=_on_end_date_changed)
 
-    start_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    start_row.pack_start(start_picker, True, True, 0)
-    start_row.pack_start(start_time_entry, False, False, 0)
-
-    end_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    end_row.pack_start(end_picker, True, True, 0)
-    end_row.pack_start(end_time_entry, False, False, 0)
-
     rec_combo = Gtk.ComboBoxText()
-    rec_combo.set_size_request(220, -1)
     for key, lbl in [
         ("none", "Keine Wiederholung"),
         ("daily", "Täglich"),
@@ -1019,7 +1062,7 @@ def open_event_editor_dialog(
         else {"categories": [], "classification": "", "transp": "OPAQUE", "url": "", "resources": []}
     )
 
-    loc_entry = Gtk.Entry(placeholder_text="Ort oder Videolink")
+    loc_entry = Gtk.Entry(placeholder_text="z. B. Raum B oder Jitsi")
     loc_entry.set_text(event.get("location", "") if event else "")
 
     class_combo = Gtk.ComboBoxText()
@@ -1069,120 +1112,130 @@ def open_event_editor_dialog(
         parent_window=dialog,
     )
 
+    # Beschreibungsfeld mit komfortablem inneren Padding
     desc_view = Gtk.TextView()
     desc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    desc_view.set_top_margin(8)
+    desc_view.set_bottom_margin(8)
+    desc_view.set_left_margin(10)
+    desc_view.set_right_margin(10)
     desc_view.get_buffer().set_text(event.get("description", "") if event else "")
     desc_scroll = Gtk.ScrolledWindow()
-    desc_scroll.set_size_request(-1, 108)
-    desc_scroll.set_shadow_type(Gtk.ShadowType.IN)
+    desc_scroll.set_size_request(-1, 112)
+    desc_scroll.set_shadow_type(Gtk.ShadowType.NONE)
     desc_scroll.set_overlay_scrolling(False)
+    desc_scroll.get_style_context().add_class("cn-textview-frame")
     desc_scroll.add(desc_view)
 
-    form_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    # Streng gleichmaessige 50/50-Zweispalten-Ansicht
+    columns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+    columns_box.set_homogeneous(True)
 
-    # Zeile 1: Titel + Kalenderquelle nebeneinander
-    row_title_cal = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    row_title_cal.pack_start(_field_box("Titel", title_entry), True, True, 0)
-    row_title_cal.pack_start(_field_box("Kalenderquelle", cal_combo), False, False, 0)
-    form_container.pack_start(row_title_cal, False, False, 0)
-
-    # Zeile 2: Beginn + Ende + Ganztaegig in einer Zeile
-    row_schedule = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    row_schedule.pack_start(_field_box("Beginn", start_row), True, True, 0)
-    row_schedule.pack_start(_field_box("Ende", end_row), True, True, 0)
-    all_day_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    all_day_box.set_valign(Gtk.Align.END)
-    all_day_box.pack_start(all_day_check, False, False, 0)
-    all_day_box.pack_start(span_lbl, False, False, 0)
-    row_schedule.pack_start(all_day_box, False, False, 0)
-    form_container.pack_start(row_schedule, False, False, 0)
-
-    # Zeile 3: Ort + Wiederholung nebeneinander
-    row_loc_rec = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    row_loc_rec.pack_start(_field_box("Ort oder Videolink", loc_entry), True, True, 0)
-    row_loc_rec.pack_start(_field_box("Wiederholung", rec_combo), False, False, 0)
-    form_container.pack_start(row_loc_rec, False, False, 0)
-
-    form_container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
-
-    # Zweispaltiger Hauptbereich: Links Notizen & Metadaten | Rechts Erinnerungen, Einladungen & Anhaenge
-    columns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-
-    left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    # LINKE SPALTE (50%): Zeitraum & Ort + Details & Notizen mit einheitlichem 50/50-Raster
+    left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     left_col.set_hexpand(True)
-    left_col.pack_start(_field_box("Beschreibung & Notizen", desc_scroll), False, False, 0)
 
-    flags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    flags_row.set_homogeneous(True)
-    flags_row.pack_start(_field_box("Sichtbarkeit", class_combo), True, True, 0)
-    flags_row.pack_start(_field_box("Verfügbarkeit", transp_combo), True, True, 0)
-    left_col.pack_start(flags_row, False, False, 0)
+    sched_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    sched_hdr.pack_start(_section_label("Zeitraum & Ort"), True, True, 0)
+    all_day_lbl = Gtk.Label(label="Ganztägig")
+    all_day_lbl.get_style_context().add_class("dim-label")
+    sched_hdr.pack_end(all_day_switch, False, False, 0)
+    sched_hdr.pack_end(all_day_lbl, False, False, 0)
+    left_col.pack_start(sched_hdr, False, False, 0)
 
-    tags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    tags_row.set_homogeneous(True)
-    tags_row.pack_start(_field_box("Kategorien / Tags", cat_entry), True, True, 0)
-    tags_row.pack_start(_field_box("Ressourcen", res_entry), True, True, 0)
-    left_col.pack_start(tags_row, False, False, 0)
+    time_grid = Gtk.Grid(column_spacing=10, row_spacing=10)
+    time_grid.set_column_homogeneous(True)
+    time_grid.attach(_field_box("Startdatum", start_picker), 0, 0, 1, 1)
+    time_grid.attach(_field_box("Startzeit", start_time_entry), 1, 0, 1, 1)
+    time_grid.attach(_field_box("Enddatum", end_picker), 0, 1, 1, 1)
+    time_grid.attach(_field_box("Endzeit", end_time_entry), 1, 1, 1, 1)
+    time_grid.attach(_field_box("Kalenderquelle", cal_combo), 0, 2, 1, 1)
+    time_grid.attach(_field_box("Ort oder Videolink", loc_entry), 1, 2, 1, 1)
+    time_grid.attach(_field_box("Wiederholung", rec_combo), 0, 3, 2, 1)
+    left_col.pack_start(time_grid, False, False, 0)
 
-    left_col.pack_start(_field_box("URL", url_row), False, False, 0)
+    left_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+    left_col.pack_start(_section_label("Details & Notizen"), False, False, 0)
+    left_col.pack_start(_field_box("Beschreibung", desc_scroll), False, False, 0)
 
-    right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    meta_grid = Gtk.Grid(column_spacing=10, row_spacing=10)
+    meta_grid.set_column_homogeneous(True)
+    meta_grid.attach(_field_box("Sichtbarkeit", class_combo), 0, 0, 1, 1)
+    meta_grid.attach(_field_box("Verfügbarkeit", transp_combo), 1, 0, 1, 1)
+    meta_grid.attach(_field_box("Kategorien / Tags", cat_entry), 0, 1, 1, 1)
+    meta_grid.attach(_field_box("Ressourcen", res_entry), 1, 1, 1, 1)
+    meta_grid.attach(_field_box("URL", url_row), 0, 2, 2, 1)
+    left_col.pack_start(meta_grid, False, False, 0)
+
+    # RECHTE SPALTE (50%): Erinnerungen, Einladung & Teilnehmer, Anhaenge
+    right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     right_col.set_hexpand(True)
-    right_col.pack_start(_field_box("Erinnerungen", alarms_editor), False, False, 0)
-    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
-    right_col.pack_start(_field_box("Einladung & Teilnehmer", invitations_editor), False, False, 0)
-    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
-    right_col.pack_start(_field_box("Anhänge", attachments_editor), False, False, 0)
+    right_col.pack_start(_section_label("Erinnerungen"), False, False, 0)
+    right_col.pack_start(alarms_editor, False, False, 0)
+    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+    right_col.pack_start(_section_label("Einladung & Teilnehmer"), False, False, 0)
+    right_col.pack_start(invitations_editor, False, False, 0)
+    right_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+    right_col.pack_start(_section_label("Anhänge"), False, False, 0)
+    right_col.pack_start(attachments_editor, False, False, 0)
 
     columns_box.pack_start(left_col, True, True, 0)
-    columns_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
     columns_box.pack_start(right_col, True, True, 0)
     form_container.pack_start(columns_box, True, True, 0)
-
-    form_container.set_margin_end(12)
-    form_container.set_margin_bottom(4)
 
     grid_scroll = Gtk.ScrolledWindow()
     grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     grid_scroll.set_shadow_type(Gtk.ShadowType.NONE)
     grid_scroll.set_overlay_scrolling(False)
     grid_scroll.add(form_container)
-    body.pack_start(grid_scroll, True, True, 0)
+    root_box.pack_start(grid_scroll, True, True, 0)
 
-    body.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
-
-    # Fixierte Aktionsleiste (Loeschen, Duplizieren, Abbrechen, Speichern)
+    # Fixierte moderne Aktionsleiste
     action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    action_row.set_margin_top(4)
+    action_row.get_style_context().add_class("cn-dialog-footer")
 
-    del_btn = Gtk.Button.new_with_label("Löschen")
+    create_task_btn = Gtk.Button.new_with_label("Als Aufgabe erstellen")
+    if on_create_task is not None:
+        action_row.pack_start(create_task_btn, False, False, 0)
+
     dup_btn = Gtk.Button.new_with_label("Duplizieren")
+    del_btn = Gtk.Button.new_with_label("Löschen")
     if event:
-        action_row.pack_start(del_btn, False, False, 0)
         action_row.pack_start(dup_btn, False, False, 0)
+        action_row.pack_start(del_btn, False, False, 0)
 
     cancel_btn = Gtk.Button.new_with_label("Abbrechen")
     save_btn = Gtk.Button.new_with_label("Speichern")
     save_btn.get_style_context().add_class("cn-primary-btn")
     action_row.pack_end(save_btn, False, False, 0)
     action_row.pack_end(cancel_btn, False, False, 0)
-    body.pack_start(action_row, False, False, 0)
+    root_box.pack_start(action_row, False, False, 0)
 
-    _mount_slide_revealer(dialog, body, duration_ms=500)
+    _mount_slide_revealer(dialog, root_box, duration_ms=500)
 
     source_map = {s["id"]: s for s in sources}
+    created_task_holder: dict[str, str | None] = {"id": None}
 
     def refresh_warnings(*_args: Any) -> None:
         cal_id = cal_combo.get_active_id() or default_cal
         src = source_map.get(cal_id, {})
         locked = bool(src.get("read_only")) or src.get("sync_status") == "offline_readonly"
-        is_all_day = all_day_check.get_active()
-        start_time_entry.set_visible(not is_all_day)
-        end_time_entry.set_visible(not is_all_day)
+        is_all_day = all_day_switch.get_active()
+
+        src_name = str(src.get("name") or "")
+        header_sub_lbl.set_text(
+            f"{src_name}{' · Schreibgeschützt' if locked else ''}" if src_name else ""
+        )
+
         start_picker.set_sensitive(not locked)
         end_picker.set_sensitive(not locked)
-        start_time_entry.set_sensitive(not locked)
-        end_time_entry.set_sensitive(not locked)
+        start_time_entry.set_sensitive(not locked and not is_all_day)
+        end_time_entry.set_sensitive(not locked and not is_all_day)
+        all_day_switch.set_sensitive(not locked)
+        title_entry.set_sensitive(not locked)
+        loc_entry.set_sensitive(not locked)
+        rec_combo.set_sensitive(not locked)
+        desc_view.set_editable(not locked)
         alarms_editor.set_editable(not locked)
         invitations_editor.set_source(src)
         invitations_editor.set_editable(not locked)
@@ -1193,6 +1246,7 @@ def open_event_editor_dialog(
         url_entry.set_sensitive(not locked)
         res_entry.set_sensitive(not locked)
         open_url_btn.set_sensitive(is_safe_http_url(url_entry.get_text()))
+        create_task_btn.set_sensitive(bool(title_entry.get_text().strip()))
 
         s_iso = start_picker.get_iso_date() or start_date_iso
         e_iso = end_picker.get_iso_date() or s_iso
@@ -1202,7 +1256,7 @@ def open_event_editor_dialog(
             d_span = 1
         if d_span > 1:
             span_lbl.set_markup(
-                f"<span foreground='#1E8E5A'><small><b>Mehrtägiger Termin · {d_span} Tage</b></small></span>"
+                f"<span foreground='#1E8E5A'><small><b>· {d_span} Tage</b></small></span>"
             )
             span_lbl.show()
         else:
@@ -1246,16 +1300,106 @@ def open_event_editor_dialog(
 
         if messages:
             warn_lbl.set_text("\n".join(messages))
+            warn_box.set_no_show_all(False)
             warn_box.show_all()
         else:
             warn_box.hide()
+            warn_box.set_no_show_all(True)
+
+    def _on_create_task_clicked(_btn: Gtk.Button) -> None:
+        if on_create_task is None:
+            return
+        t_title = title_entry.get_text().strip()
+        if not t_title:
+            return
+        s_day_str = start_picker.get_iso_date() or start_date_iso
+        e_day_str = end_picker.get_iso_date() or s_day_str
+        if e_day_str < s_day_str:
+            e_day_str = s_day_str
+        is_all_day = all_day_switch.get_active()
+        duration_min = 60
+        if not is_all_day:
+            try:
+                cur_s = parse_dt(f"{s_day_str}T{start_time_entry.get_text().strip() or '10:00'}")
+                cur_e = parse_dt(f"{e_day_str}T{end_time_entry.get_text().strip() or '11:00'}")
+                if cur_e > cur_s:
+                    duration_min = max(15, min(480, int((cur_e - cur_s).total_seconds() // 60)))
+            except ValueError:
+                pass
+
+        cal_id = cal_combo.get_active_id() or default_cal
+        cur_src = source_map.get(cal_id, {})
+        cur_locked = bool(cur_src.get("read_only")) or cur_src.get("sync_status") == "offline_readonly"
+        target_cal = (writable[0]["id"] if writable else cal_id) if cur_locked else cal_id
+
+        buf = desc_view.get_buffer()
+        desc_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True).strip()
+        loc_text = loc_entry.get_text().strip()
+        note_parts: list[str] = []
+        if loc_text:
+            note_parts.append(f"Ort: {loc_text}")
+        if desc_text:
+            note_parts.append(desc_text)
+
+        final_alarms = alarms_editor.get_alarms()
+        final_cats = parse_tag_list_input(cat_entry.get_text())
+        final_res = parse_tag_list_input(res_entry.get_text())
+        final_cls = (class_combo.get_active_id() or "").strip().upper()
+        final_url = url_entry.get_text().strip()
+        final_organizer, final_attendees = invitations_editor.get_invitations()
+        final_attachments = attachments_editor.get_attachments()
+        rec_val = rec_combo.get_active_id() or "none"
+
+        task_payload: dict[str, Any] = {
+            "id": f"task_{uuid.uuid4().hex[:8]}",
+            "title": t_title,
+            "notes": "\n\n".join(note_parts),
+            "completed": False,
+            "status": "NEEDS-ACTION",
+            "percent_complete": 0,
+            "priority": "medium",
+            "start_date": s_day_str,
+            "due_date": e_day_str,
+            "duration_minutes": duration_min,
+            "calendar_id": target_cal,
+            "created_at": datetime.now().isoformat(),
+        }
+        if event:
+            task_payload["scheduled_event_id"] = event["id"]
+        if rec_val != "none":
+            task_payload["recurrence"] = rec_val
+        if final_alarms:
+            task_payload["alarms"] = final_alarms
+        if final_cats:
+            task_payload["categories"] = final_cats
+        if final_cls:
+            task_payload["classification"] = final_cls
+        if final_url:
+            task_payload["url"] = final_url
+        if final_res:
+            task_payload["resources"] = final_res
+        if final_organizer is not None:
+            task_payload["organizer"] = final_organizer
+        if final_attendees:
+            task_payload["attendees"] = final_attendees
+        if final_attachments:
+            task_payload["attachments"] = final_attachments
+
+        on_create_task(task_payload, event["id"] if event else None)
+        created_task_holder["id"] = task_payload["id"]
+        create_task_btn.set_label("Weitere Aufgabe erstellen")
+        task_banner.set_no_show_all(False)
+        task_banner.show_all()
 
     cal_combo.connect("changed", refresh_warnings)
-    all_day_check.connect("toggled", refresh_warnings)
+    all_day_switch.connect("notify::active", refresh_warnings)
+    title_entry.connect("changed", refresh_warnings)
     start_time_entry.connect("changed", refresh_warnings)
     end_time_entry.connect("changed", refresh_warnings)
     transp_combo.connect("changed", refresh_warnings)
     url_entry.connect("changed", refresh_warnings)
+    create_task_btn.connect("clicked", _on_create_task_clicked)
+    open_tasks_btn.connect("clicked", lambda *_: dialog.response(103))
 
     cancel_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.CANCEL))
     save_btn.connect("clicked", lambda *_: dialog.response(Gtk.ResponseType.OK))
@@ -1276,7 +1420,7 @@ def open_event_editor_dialog(
             e_day_str = end_picker.get_iso_date() or s_day_str
             if e_day_str < s_day_str:
                 e_day_str = s_day_str
-            is_all_day = all_day_check.get_active()
+            is_all_day = all_day_switch.get_active()
             start_str = (
                 f"{s_day_str}T00:00"
                 if is_all_day
@@ -1309,6 +1453,8 @@ def open_event_editor_dialog(
                 "recurrence": rec_combo.get_active_id() or "none",
                 "transp": final_transp,
             }
+            if created_task_holder["id"] or (event and event.get("linked_task_id")):
+                payload["linked_task_id"] = created_task_holder["id"] or event.get("linked_task_id")
             final_organizer, final_attendees = invitations_editor.get_invitations()
             final_attachments = attachments_editor.get_attachments()
             if final_cats:
@@ -1330,6 +1476,10 @@ def open_event_editor_dialog(
         on_delete(event["id"])
     elif resp == 102 and event:
         on_duplicate(event)
+    elif resp == 103 and on_open_tasks is not None:
+        dialog.destroy()
+        on_open_tasks()
+        return
 
     dialog.destroy()
 
@@ -2738,12 +2888,17 @@ def open_task_editor_dialog(
 
     notes_view = Gtk.TextView()
     notes_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    notes_view.set_top_margin(8)
+    notes_view.set_bottom_margin(8)
+    notes_view.set_left_margin(10)
+    notes_view.set_right_margin(10)
     notes_buf = notes_view.get_buffer()
     notes_buf.set_text(str(task.get("notes") or ""))
     notes_scroll = Gtk.ScrolledWindow()
-    notes_scroll.set_min_content_height(76)
-    notes_scroll.set_shadow_type(Gtk.ShadowType.IN)
+    notes_scroll.set_min_content_height(84)
+    notes_scroll.set_shadow_type(Gtk.ShadowType.NONE)
     notes_scroll.set_overlay_scrolling(False)
+    notes_scroll.get_style_context().add_class("cn-textview-frame")
     notes_scroll.set_vexpand(True)
     notes_scroll.add(notes_view)
     add_row(15, "Notizen", notes_scroll)
