@@ -3,7 +3,8 @@ export type WorkspaceSection =
   | 'tasks'
   | 'clocks'
   | 'worldclock'
-  | 'install';
+  | 'install'
+  | 'settings';
 
 export type CalendarViewMode = 'day' | 'week' | 'month' | 'agenda' | 'year';
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Menu,
@@ -13,7 +14,7 @@ import { EventModal } from './components/EventModal';
 import { InstallWorkspace } from './components/InstallWorkspace';
 import { NotificationBanner } from './components/NotificationBanner';
 import { QuickAddModal } from './components/QuickAddModal';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsWorkspace } from './components/SettingsWorkspace';
 import { Sidebar } from './components/Sidebar';
 import { TasksWorkspace } from './components/TasksWorkspace';
 import { WorldClockWorkspace } from './components/WorldClockWorkspace';
@@ -137,7 +138,6 @@ export default function App() {
     allDay?: boolean;
   } | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Sync & Notifications
   const [isSyncingAll, setIsSyncingAll] = useState(false);
@@ -436,11 +436,19 @@ export default function App() {
 
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
-        setSettingsOpen((v) => !v);
+        setActiveSection((prev) => (prev === 'settings' ? 'calendar' : 'settings'));
         return;
       }
 
-      if (isInput || editingEventId || newEventSlot || quickAddOpen || settingsOpen) return;
+      if (isInput || editingEventId || newEventSlot || quickAddOpen) return;
+
+      if (e.key === 'Escape' && activeSection === 'settings') {
+        e.preventDefault();
+        setActiveSection('calendar');
+        return;
+      }
+
+      if (activeSection === 'settings') return;
 
       const key = e.key.toLowerCase();
       if (key === 't') {
@@ -658,24 +666,39 @@ export default function App() {
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
       {/* Top Bar: Clean 3-zone header */}
       <header className="h-14 shrink-0 px-4 lg:px-6 bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-        {/* Zone 1: Neuer Termin */}
+        {/* Zone 1: Back Arrow (in Settings) or Neuer Termin */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            aria-label="Seitenleiste öffnen"
-            onClick={() => setMobileSidebarOpen(true)}
-            className="lg:hidden p-1.5 -ml-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpenNewEvent()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Neuer Termin</span>
-          </button>
+          {activeSection === 'settings' ? (
+            <button
+              type="button"
+              onClick={() => setActiveSection('calendar')}
+              title="Zurück zur Kalenderansicht (Esc)"
+              aria-label="Zurück zur Kalenderansicht"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Kalender</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-label="Seitenleiste öffnen"
+                onClick={() => setMobileSidebarOpen(true)}
+                className="lg:hidden p-1.5 -ml-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewEvent()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Neuer Termin</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Zone 2: Contextual Navigation */}
@@ -737,11 +760,12 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div className="text-sm font-medium text-slate-600 dark:text-slate-300 truncate">
+          <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
             {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
             {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
             {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
+            {activeSection === 'settings' && 'Einstellungen'}
           </div>
         )}
 
@@ -757,22 +781,39 @@ export default function App() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setQuickAddOpen(true)}
-            title="Schnelleingabe (Strg+K oder N)"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Schnelleingabe</span>
-          </button>
+          {activeSection !== 'settings' && (
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(true)}
+              title="Schnelleingabe (Strg+K oder N)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Schnelleingabe</span>
+            </button>
+          )}
 
           <button
             type="button"
-            title="Einstellungen öffnen (Strg+,)"
-            aria-label="Einstellungen öffnen"
-            onClick={() => setSettingsOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+            title={
+              activeSection === 'settings'
+                ? 'Zurück zur Kalenderansicht (Strg+,)'
+                : 'Einstellungen öffnen (Strg+,)'
+            }
+            aria-label={
+              activeSection === 'settings'
+                ? 'Einstellungen schließen'
+                : 'Einstellungen öffnen'
+            }
+            aria-pressed={activeSection === 'settings'}
+            onClick={() =>
+              setActiveSection((prev) => (prev === 'settings' ? 'calendar' : 'settings'))
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              activeSection === 'settings'
+                ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
           >
             <Settings className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Einstellungen</span>
@@ -815,21 +856,23 @@ export default function App() {
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <Sidebar
-          activeSection={activeSection}
-          onSelectSection={setActiveSection}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-          modules={settings.modules}
-          openTasksCount={openTasksCount}
-          activeAlarmsCount={activeAlarmsCount}
-          eventDateKeys={eventDateKeys}
-          showWeekNumbers={settings.showWeekNumbers}
-          sidebarCalendarCount={settings.sidebarCalendarCount}
-          sidebarWidth={settings.sidebarWidth}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
+        {activeSection !== 'settings' && (
+          <Sidebar
+            activeSection={activeSection}
+            onSelectSection={setActiveSection}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            modules={settings.modules}
+            openTasksCount={openTasksCount}
+            activeAlarmsCount={activeAlarmsCount}
+            eventDateKeys={eventDateKeys}
+            showWeekNumbers={settings.showWeekNumbers}
+            sidebarCalendarCount={settings.sidebarCalendarCount}
+            sidebarWidth={settings.sidebarWidth}
+            mobileOpen={mobileSidebarOpen}
+            onCloseMobile={() => setMobileSidebarOpen(false)}
+          />
+        )}
 
         <main className="flex-1 min-w-0 h-full overflow-hidden">
           {activeSection === 'calendar' && (
@@ -989,45 +1032,43 @@ export default function App() {
               }
             />
           )}
+
+          {activeSection === 'settings' && (
+            <SettingsWorkspace
+              settings={settings}
+              systemPrefersDark={systemPrefersDark}
+              sources={sources}
+              events={events}
+              tasks={tasks}
+              isSyncingAll={isSyncingAll}
+              onUpdateSettings={(partial) =>
+                setSettings((prev) => ({ ...prev, ...partial }))
+              }
+              onToggleSourceVisibility={(id) =>
+                setSources((prev) =>
+                  prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
+                )
+              }
+              onAddSource={(src) => setSources((prev) => [...prev, src])}
+              onDeleteSource={(id) => {
+                setSources((prev) => prev.filter((s) => s.id !== id));
+                setEvents((prev) => prev.filter((e) => e.calendarId !== id));
+                setTasks((prev) => prev.filter((t) => t.calendarId !== id));
+              }}
+              onToggleOfflineMode={handleToggleOfflineMode}
+              onSyncAll={handleSyncAll}
+              onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
+              onImportTasks={(imported) => setTasks((prev) => [...imported, ...prev])}
+              onGenerateTestEvents={(count = 12) => {
+                const extra = generateRandomTestEvents(sources, count, selectedDate);
+                setEvents((prev) => [...prev, ...extra]);
+                return extra.length;
+              }}
+              onResetDemoData={handleResetDemoData}
+            />
+          )}
         </main>
       </div>
-
-      {/* Settings Modal (Module, Theme, Kalenderauswahl) */}
-      {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          systemPrefersDark={systemPrefersDark}
-          sources={sources}
-          events={events}
-          tasks={tasks}
-          isSyncingAll={isSyncingAll}
-          onUpdateSettings={(partial) =>
-            setSettings((prev) => ({ ...prev, ...partial }))
-          }
-          onToggleSourceVisibility={(id) =>
-            setSources((prev) =>
-              prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
-            )
-          }
-          onAddSource={(src) => setSources((prev) => [...prev, src])}
-          onDeleteSource={(id) => {
-            setSources((prev) => prev.filter((s) => s.id !== id));
-            setEvents((prev) => prev.filter((e) => e.calendarId !== id));
-            setTasks((prev) => prev.filter((t) => t.calendarId !== id));
-          }}
-          onToggleOfflineMode={handleToggleOfflineMode}
-          onSyncAll={handleSyncAll}
-          onImportEvents={(imported) => setEvents((prev) => [...prev, ...imported])}
-          onImportTasks={(imported) => setTasks((prev) => [...imported, ...prev])}
-          onGenerateTestEvents={(count = 12) => {
-            const extra = generateRandomTestEvents(sources, count, selectedDate);
-            setEvents((prev) => [...prev, ...extra]);
-            return extra.length;
-          }}
-          onResetDemoData={handleResetDemoData}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
 
       {/* Event Editor Modal */}
       {(editingEvent || newEventSlot) && (

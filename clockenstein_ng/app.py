@@ -21,7 +21,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget, SidebarMiniCalendar
 from .daemon import send_desktop_notification
-from .dialogs import open_event_editor_dialog, open_quick_add_dialog, open_settings_dialog
+from .dialogs import SettingsPage, open_event_editor_dialog, open_quick_add_dialog
 from .ics import touch_sync_metadata
 from .storage import (
     GERMAN_MONTHS,
@@ -50,6 +50,7 @@ SECTION_TITLES = {
     "tasks": "Aufgaben & Zeitblockung",
     "clocks": "Wecker & Fokus-Timer",
     "worldclock": "Weltzeituhr & Zeitzonen-Planer",
+    "settings": "Einstellungen",
 }
 
 
@@ -100,6 +101,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._sync_sidebar_layout()
         self._update_topbar_mode()
         self._update_timer_badge()
+        self.settings_page.sync_form_visibility()
 
     # ------------------------------------------------------------------
     # TOPBAR (3 Zonen: Marke | Datumsnavigation & Ansichten | Aktionen)
@@ -108,13 +110,27 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         bar.get_style_context().add_class("cn-topbar")
 
-        # Zone 1: Primaere Schaltflaeche "+ Neuer Termin" (statt App-Titel)
+        # Zone 1: Zurueck-Pfeil (in Einstellungen) oder "+ Neuer Termin"
         self.brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
-        new_ev_btn.get_style_context().add_class("cn-primary-btn")
-        new_ev_btn.set_tooltip_text("Neuen Termin erstellen")
-        new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
-        self.brand_box.pack_start(new_ev_btn, False, False, 0)
+        self.back_to_cal_btn = Gtk.Button()
+        back_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        back_box.pack_start(
+            Gtk.Image.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON),
+            False,
+            False,
+            0,
+        )
+        back_box.pack_start(Gtk.Label(label="Kalender"), False, False, 0)
+        self.back_to_cal_btn.add(back_box)
+        self.back_to_cal_btn.set_tooltip_text("Zurück zur Kalenderansicht (Esc)")
+        self.back_to_cal_btn.connect("clicked", lambda *_: self.switch_section("calendar"))
+        self.brand_box.pack_start(self.back_to_cal_btn, False, False, 0)
+
+        self.new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
+        self.new_ev_btn.get_style_context().add_class("cn-primary-btn")
+        self.new_ev_btn.set_tooltip_text("Neuen Termin erstellen")
+        self.new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
+        self.brand_box.pack_start(self.new_ev_btn, False, False, 0)
         bar.pack_start(self.brand_box, False, False, 0)
 
         # Zone 2a: Kalender-Navigation + Ansichten (nur in section == 'calendar')
@@ -180,12 +196,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.timer_badge_btn.connect("clicked", lambda *_: self.switch_section("clocks"))
         right_box.pack_start(self.timer_badge_btn, False, False, 0)
 
-        quick_btn = Gtk.Button.new_with_label("Schnelleingabe")
-        quick_btn.set_tooltip_text("Termin in natürlicher Sprache anlegen (Strg+K)")
-        quick_btn.connect("clicked", lambda *_: self.open_quick_add())
-        right_box.pack_start(quick_btn, False, False, 0)
+        self.quick_btn = Gtk.Button.new_with_label("Schnelleingabe")
+        self.quick_btn.set_tooltip_text("Termin in natürlicher Sprache anlegen (Strg+K)")
+        self.quick_btn.connect("clicked", lambda *_: self.open_quick_add())
+        right_box.pack_start(self.quick_btn, False, False, 0)
 
-        settings_btn = Gtk.Button()
+        self.settings_btn = Gtk.Button()
         settings_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         settings_box.pack_start(
             Gtk.Image.new_from_icon_name("emblem-system-symbolic", Gtk.IconSize.BUTTON),
@@ -194,10 +210,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             0,
         )
         settings_box.pack_start(Gtk.Label(label="Einstellungen"), False, False, 0)
-        settings_btn.add(settings_box)
-        settings_btn.set_tooltip_text("Einstellungen öffnen (Strg+,) — Module, Theme, Kalenderauswahl")
-        settings_btn.connect("clicked", lambda *_: self.open_settings())
-        right_box.pack_start(settings_btn, False, False, 0)
+        self.settings_btn.add(settings_box)
+        self.settings_btn.set_tooltip_text("Einstellungen öffnen / schließen (Strg+,)")
+        self.settings_btn.connect("clicked", lambda *_: self.open_settings())
+        right_box.pack_start(self.settings_btn, False, False, 0)
 
         bar.pack_end(right_box, False, False, 0)
         parent.pack_start(bar, False, False, 0)
@@ -341,11 +357,20 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_mutate=self.persist_and_refresh,
             on_schedule_meeting=self._on_schedule_world_meeting,
         )
+        self.settings_page = SettingsPage(
+            parent_window=self,
+            get_store=lambda: self.store,
+            on_settings_changed=self.persist_and_refresh,
+            on_theme_changed=self._on_theme_setting_changed,
+            on_sync_calendars=self._on_sync_calendars,
+            on_reset_demo=self._on_reset_demo_data,
+        )
 
         self.stack.add_named(self.calendar_views, "calendar")
         self.stack.add_named(self.tasks_page, "tasks")
         self.stack.add_named(self.clocks_page, "clocks")
         self.stack.add_named(self.world_clock_page, "worldclock")
+        self.stack.add_named(self.settings_page, "settings")
 
         parent.pack_start(self.stack, True, True, 0)
 
@@ -389,14 +414,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             cal.set_visible(cal_count == 3 or offset == 0)
 
     def open_settings(self) -> None:
-        open_settings_dialog(
-            parent=self,
-            get_store=lambda: self.store,
-            on_settings_changed=self.persist_and_refresh,
-            on_theme_changed=self._on_theme_setting_changed,
-            on_sync_calendars=self._on_sync_calendars,
-            on_reset_demo=self._on_reset_demo_data,
-        )
+        if self.active_section == "settings":
+            self.switch_section("calendar")
+        else:
+            self.switch_section("settings")
 
     def _on_nav_row_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row is None or self._syncing_ui:
@@ -406,6 +427,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def switch_section(self, section_id: str) -> None:
         self.active_section = section_id
+        if section_id == "settings":
+            self.settings_page.refresh()
         self.stack.set_visible_child_name(section_id)
 
         self._syncing_ui = True
@@ -420,8 +443,18 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def _update_topbar_mode(self) -> None:
         is_cal = self.active_section == "calendar"
+        is_settings = self.active_section == "settings"
+        self.back_to_cal_btn.set_visible(is_settings)
+        self.new_ev_btn.set_visible(not is_settings)
+        self.quick_btn.set_visible(not is_settings)
+        self.sidebar.set_visible(not is_settings)
         self.cal_controls_box.set_visible(is_cal)
         self.section_header_lbl.set_visible(not is_cal)
+        ctx = self.settings_btn.get_style_context()
+        if is_settings:
+            ctx.add_class("cn-topbar-btn-active")
+        else:
+            ctx.remove_class("cn-topbar-btn-active")
         if not is_cal:
             self.section_header_lbl.set_text(SECTION_TITLES.get(self.active_section, __app_name__))
         else:
@@ -1138,6 +1171,13 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         if isinstance(focused, (Gtk.Entry, Gtk.TextView, Gtk.SpinButton)):
             return False
 
+        if key_name == "escape" and self.active_section == "settings":
+            self.switch_section("calendar")
+            return True
+
+        if self.active_section == "settings":
+            return False
+
         if key_name == "t":
             self.switch_section("calendar")
             self.go_today()
@@ -1188,6 +1228,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.tasks_page.refresh()
         self.clocks_page.refresh()
         self.world_clock_page.refresh()
+        self.settings_page.refresh()
 
 
 class ClockensteinApp(Gtk.Application):
@@ -1203,6 +1244,7 @@ class ClockensteinApp(Gtk.Application):
         self.win._sync_sidebar_layout()
         self.win._update_topbar_mode()
         self.win._update_timer_badge()
+        self.win.settings_page.sync_form_visibility()
         self.win.present()
 
 

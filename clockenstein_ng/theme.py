@@ -256,6 +256,24 @@ _GTK3_APP_CSS = b"""
     padding: 8px 10px;
     background-color: alpha(#1E8E5A, 0.12);
 }
+
+.cn-settings-rail {
+    border-right: 1px solid @borders;
+    background-color: @theme_base_color;
+}
+
+.cn-settings-rail-header {
+    padding: 14px 16px 10px 16px;
+    border-bottom: 1px solid alpha(@borders, 0.7);
+}
+
+.cn-topbar-btn-active {
+    border-color: #1E8E5A;
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.14);
+    color: #1E8E5A;
+    font-weight: 600;
+}
 """
 
 
