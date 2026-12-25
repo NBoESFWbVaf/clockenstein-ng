@@ -654,6 +654,39 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   </select>
                 </div>
 
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                  <label className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        Wochenende in der Wochenansicht einklappen
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(settings.collapseWeekend)}
+                      aria-label="Samstag und Sonntag in der Wochenansicht einklappen"
+                      onClick={() =>
+                        onUpdateSettings({ collapseWeekend: !settings.collapseWeekend })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        settings.collapseWeekend
+                          ? 'bg-emerald-700 dark:bg-emerald-600'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          settings.collapseWeekend ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </label>
+                </div>
+
                 <label className="flex items-center gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"

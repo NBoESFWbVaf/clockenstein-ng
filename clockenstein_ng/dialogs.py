@@ -1871,6 +1871,29 @@ class SettingsPage(Gtk.Box):
         work_row.pack_start(Gtk.Label(label="Uhr"), False, False, 0)
         theme_page.pack_start(work_row, False, False, 0)
 
+        wk_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        wk_panel.get_style_context().add_class("cn-panel")
+        wk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        wk_row.set_border_width(4)
+        wk_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        wk_t_lbl = Gtk.Label()
+        wk_t_lbl.set_markup("<b>Wochenende in der Wochenansicht einklappen</b>")
+        wk_t_lbl.set_xalign(0.0)
+        wk_s_lbl = Gtk.Label(
+            label="Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)"
+        )
+        wk_s_lbl.set_xalign(0.0)
+        wk_s_lbl.set_line_wrap(True)
+        wk_s_lbl.get_style_context().add_class("dim-label")
+        wk_txt.pack_start(wk_t_lbl, False, False, 0)
+        wk_txt.pack_start(wk_s_lbl, False, False, 0)
+        wk_row.pack_start(wk_txt, True, True, 0)
+        self._collapse_weekend_switch = Gtk.Switch()
+        self._collapse_weekend_switch.set_valign(Gtk.Align.CENTER)
+        wk_row.pack_end(self._collapse_weekend_switch, False, False, 0)
+        wk_panel.pack_start(wk_row, False, False, 0)
+        theme_page.pack_start(wk_panel, False, False, 0)
+
         self._collapse_off_check = Gtk.CheckButton.new_with_label(
             "Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht einklappen"
         )
@@ -1996,6 +2019,12 @@ class SettingsPage(Gtk.Box):
             settings["workday_end_hour"] = int(self._we_spin.get_value())
             self._on_settings_changed()
 
+        def on_collapse_weekend_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["collapse_weekend"] = sw.get_active()
+            self._on_settings_changed()
+
         def on_collapse_off_toggled(cb: Gtk.CheckButton) -> None:
             if self._updating:
                 return
@@ -2021,6 +2050,7 @@ class SettingsPage(Gtk.Box):
         width_reset_btn.connect("clicked", on_sidebar_width_reset)
         self._ws_spin.connect("value-changed", on_workhours_changed)
         self._we_spin.connect("value-changed", on_workhours_changed)
+        self._collapse_weekend_switch.connect("notify::active", on_collapse_weekend_switched)
         self._collapse_off_check.connect("toggled", on_collapse_off_toggled)
         self._show_kw_check.connect("toggled", on_show_kw_toggled)
         self._sound_check.connect("toggled", on_sound_toggled)
@@ -2708,6 +2738,7 @@ class SettingsPage(Gtk.Box):
             self._width_val_lbl.set_text(f"{sb_w} px")
             self._ws_spin.set_value(int(settings.get("workday_start_hour", 8)))
             self._we_spin.set_value(int(settings.get("workday_end_hour", 18)))
+            self._collapse_weekend_switch.set_active(bool(settings.get("collapse_weekend", False)))
             self._collapse_off_check.set_active(bool(settings.get("collapse_off_hours", False)))
             self._show_kw_check.set_active(bool(settings.get("show_week_numbers", True)))
             self._sound_check.set_active(bool(settings.get("sound_enabled", True)))

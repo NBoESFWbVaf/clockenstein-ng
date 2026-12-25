@@ -4,6 +4,7 @@ import {
   Bell,
   Calendar as CalendarIcon,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   MapPin,
@@ -29,9 +30,9 @@ import {
   formatIsoWeekWithYear,
   formatRecurrenceLabel,
   formatReminderLabel,
-  formatShortGermanDate,
   formatTime,
   GERMAN_MONTHS,
+  GERMAN_WEEKDAYS_FULL,
   GERMAN_WEEKDAYS_SHORT,
   getIsoWeekNumber,
   getMonthGridDays,
@@ -52,6 +53,7 @@ interface CalendarViewsProps {
   workdayStartHour: number;
   workdayEndHour: number;
   collapseOffHours: boolean;
+  collapseWeekend: boolean;
   showDescriptionDay: boolean;
   showDescriptionWeek: boolean;
   showDescriptionAgenda: boolean;
@@ -88,6 +90,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   workdayStartHour,
   workdayEndHour,
   collapseOffHours,
+  collapseWeekend,
   showDescriptionDay,
   showDescriptionWeek,
   showDescriptionAgenda,
@@ -103,6 +106,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   const [yearCols, setYearCols] = useState<number>(4);
   const [timelineViewportHeight, setTimelineViewportHeight] = useState<number>(0);
   const [offHoursCollapsed, setOffHoursCollapsed] = useState<boolean>(collapseOffHours);
+  const [weekendCollapsed, setWeekendCollapsed] = useState<boolean>(collapseWeekend);
   const [collapseProgress, setCollapseProgress] = useState<number>(collapseOffHours ? 1 : 0);
   const collapseProgressRef = useRef<number>(collapseOffHours ? 1 : 0);
   const collapseAnchorRef = useRef<'top' | 'bottom' | 'default'>('default');
@@ -130,6 +134,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     collapseAnchorRef.current = 'default';
     setOffHoursCollapsed(collapseOffHours);
   }, [collapseOffHours]);
+
+  useEffect(() => {
+    setWeekendCollapsed(collapseWeekend);
+  }, [collapseWeekend]);
 
   // Smooth 500ms slide animation when collapsing or expanding off-hours
   useEffect(() => {
@@ -686,10 +694,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               KW
             </div>
           )}
-          {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
+          {GERMAN_WEEKDAYS_FULL.map((wd, i) => (
             <div
               key={wd}
-              className={`py-2.5 px-3 text-xs font-semibold border-r border-slate-200/70 dark:border-slate-800/70 last:border-r-0 ${
+              className={`py-2.5 px-3 text-xs font-semibold truncate border-r border-slate-200/70 dark:border-slate-800/70 last:border-r-0 ${
                 i >= 5
                   ? 'text-slate-500 dark:text-slate-400'
                   : 'text-slate-700 dark:text-slate-300'
@@ -926,11 +934,24 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
       return safeEnd * 60;
     };
 
+    const isWeekWithWeekendCollapsed = viewMode === 'week' && weekendCollapsed && gridDays.length === 7;
+    const visibleGridDays = isWeekWithWeekendCollapsed ? gridDays.slice(0, 5) : gridDays;
+    const weekendDays = viewMode === 'week' && gridDays.length === 7 ? gridDays.slice(5, 7) : [];
+    const weekendEventCount =
+      weekendDays.length > 0
+        ? instances.filter(
+            (inst) =>
+              inst.start <= endOfDay(weekendDays[weekendDays.length - 1]) &&
+              inst.end >= startOfDay(weekendDays[0])
+          ).length
+        : 0;
+    const isWeekendSelected = weekendDays.some((d) => isSameDay(d, selectedDate));
+
     const currentMinutesOfDay = now.getHours() * 60 + now.getMinutes();
     const showDescriptionInTimeline =
       viewMode === 'day' ? showDescriptionDay : showDescriptionWeek;
     timelineMetricsRef.current = {
-      gridDays,
+      gridDays: visibleGridDays,
       visibleStartMin,
       visibleEndMin,
       yToMinute,
@@ -948,7 +969,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
     const earlyHiddenCount =
       p > 0.01
-        ? gridDays.reduce((acc, day) => {
+        ? visibleGridDays.reduce((acc, day) => {
             return (
               acc +
               dayTimedEvents(day).filter((inst) => {
@@ -963,7 +984,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
     const lateHiddenCount =
       p > 0.01
-        ? gridDays.reduce((acc, day) => {
+        ? visibleGridDays.reduce((acc, day) => {
             return (
               acc +
               dayTimedEvents(day).filter((inst) => {
@@ -1022,46 +1043,66 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
         <div
           className="grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111821] shrink-0 pr-2"
           style={{
-            gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+            gridTemplateColumns: `64px repeat(${visibleGridDays.length}, minmax(0, 1fr))`,
           }}
         >
           <div className="py-3 px-2 text-center text-[11px] font-mono text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 flex items-center justify-center">
-            KW {pad2(getIsoWeekNumber(gridDays[0]))}
+            KW {pad2(getIsoWeekNumber(visibleGridDays[0]))}
           </div>
-          {gridDays.map((day) => {
+          {visibleGridDays.map((day, dayIdx) => {
             const isToday = isSameDay(day, now);
             const isSelected = isSameDay(day, selectedDate);
+            const isSundayCollapseHost =
+              viewMode === 'week' && !isWeekWithWeekendCollapsed && dayIdx === 6;
+            const fullWeekday = GERMAN_WEEKDAYS_FULL[(day.getDay() + 6) % 7];
             return (
-              <button
+              <div
                 key={toDateKey(day)}
-                type="button"
-                onClick={() => onSelectDate(day)}
-                className={`py-2.5 px-3 text-left border-r border-slate-200 dark:border-slate-800 last:border-r-0 transition-colors cursor-pointer ${
+                className={`relative flex items-stretch min-w-0 border-r border-slate-200 dark:border-slate-800 last:border-r-0 transition-colors ${
                   isSelected && viewMode === 'week'
                     ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
                     : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
                 }`}
               >
-                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {GERMAN_WEEKDAYS_SHORT[(day.getDay() + 6) % 7]}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span
-                    className={`font-mono tabular-nums text-lg font-semibold leading-none ${
-                      isToday
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {day.getDate()}
-                  </span>
-                  {isToday && (
-                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                      Heute
+                <button
+                  type="button"
+                  onClick={() => onSelectDate(day)}
+                  className={`flex-1 min-w-0 py-2.5 text-left cursor-pointer ${
+                    isSundayCollapseHost ? 'pl-3 pr-8' : 'px-3'
+                  }`}
+                >
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    {fullWeekday}
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-1.5">
+                    <span
+                      className={`font-mono tabular-nums text-lg font-semibold leading-none ${
+                        isToday
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {day.getDate()}
                     </span>
-                  )}
-                </div>
-              </button>
+                    {isToday && (
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                        Heute
+                      </span>
+                    )}
+                  </div>
+                </button>
+                {isSundayCollapseHost && (
+                  <button
+                    type="button"
+                    onClick={() => setWeekendCollapsed(true)}
+                    title="Samstag & Sonntag einklappen"
+                    aria-label="Samstag und Sonntag einklappen"
+                    className="absolute right-1.5 top-2 p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -1070,13 +1111,13 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
         <div
           className="grid border-b border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-[#111821]/40 shrink-0 pr-2"
           style={{
-            gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+            gridTemplateColumns: `64px repeat(${visibleGridDays.length}, minmax(0, 1fr))`,
           }}
         >
           <div className="py-2 px-2 text-[11px] text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800 flex items-center justify-end">
             Ganztägig
           </div>
-          {gridDays.map((day) => {
+          {visibleGridDays.map((day) => {
             const allDays = dayAllDayEvents(day);
             const dayKey = toDateKey(day);
             const isDropTarget = dragOverAllDayKey === dayKey;
@@ -1204,7 +1245,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               ref={timelineGridRef}
               className={`grid relative shrink-0 ${timelineDrag?.active ? 'select-none cursor-grabbing' : ''}`}
               style={{
-                gridTemplateColumns: `64px repeat(${gridDays.length}, minmax(0, 1fr))`,
+                gridTemplateColumns: `64px repeat(${visibleGridDays.length}, minmax(0, 1fr))`,
                 height: `${gridHeightPx}px`,
               }}
             >
@@ -1243,7 +1284,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               </div>
 
               {/* Day columns */}
-              {gridDays.map((day, dayIdx) => {
+              {visibleGridDays.map((day, dayIdx) => {
                 const timed = computePositionedEvents(dayTimedEvents(day));
                 const isToday = isSameDay(day, now);
                 const showGhostInCol = Boolean(
@@ -1508,7 +1549,40 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     );
 
     if (viewMode === 'week') {
-      return timeline;
+      return (
+        <div className="flex h-full min-h-0">
+          <div className="flex-1 min-w-0 h-full">{timeline}</div>
+          {isWeekWithWeekendCollapsed && weekendDays.length === 2 && (
+            <button
+              type="button"
+              onClick={() => setWeekendCollapsed(false)}
+              title={`Samstag (${weekendDays[0].getDate()}.) & Sonntag (${weekendDays[1].getDate()}.) aufklappen`}
+              aria-label="Samstag und Sonntag aufklappen"
+              className={`w-11 shrink-0 border-l border-slate-200 dark:border-slate-800 flex flex-col items-center py-3.5 gap-3 transition-colors cursor-pointer ${
+                isWeekendSelected
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50'
+                  : 'bg-slate-50/80 dark:bg-[#111821] hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <ChevronLeft className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              <span className="[writing-mode:vertical-rl] rotate-180 text-xs font-medium text-slate-600 dark:text-slate-300 tracking-wide whitespace-nowrap select-none">
+                Samstag &amp; Sonntag
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+                {weekendDays[0].getDate()}–{weekendDays[1].getDate()}
+              </span>
+              {weekendEventCount > 0 && (
+                <span
+                  title={`${weekendEventCount} ${weekendEventCount === 1 ? 'Termin' : 'Termine'} am Wochenende`}
+                  className="font-mono tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300"
+                >
+                  {weekendEventCount}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      );
     }
 
     // Day view: Timeline + Right Free-Slot & Summary Rail
@@ -1559,7 +1633,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                 >
                   <div>
                     <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                      {formatShortGermanDate(slot.start)}
+                      {GERMAN_WEEKDAYS_FULL[(slot.start.getDay() + 6) % 7]},{' '}
+                      {pad2(slot.start.getDate())}.{pad2(slot.start.getMonth() + 1)}.
                     </div>
                     <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       {formatTime(slot.start)} – {formatTime(slot.end)}

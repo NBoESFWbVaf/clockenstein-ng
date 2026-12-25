@@ -274,6 +274,40 @@ _GTK3_APP_CSS = b"""
     color: #1E8E5A;
     font-weight: 600;
 }
+
+.cn-weekend-rail {
+    border: none;
+    border-radius: 0;
+    padding: 10px 4px;
+    background-image: none;
+    background-color: alpha(@theme_bg_color, 0.85);
+}
+
+.cn-weekend-rail:hover {
+    background-color: alpha(@theme_fg_color, 0.06);
+}
+
+.cn-weekend-rail-active {
+    background-color: alpha(#1E8E5A, 0.12);
+}
+
+.cn-weekend-count {
+    background-color: alpha(#1E8E5A, 0.18);
+    color: #1E8E5A;
+    border-radius: 4px;
+    padding: 2px 5px;
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.cn-weekend-collapse-btn {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
+    margin: 4px 4px 0 0;
+    border-radius: 4px;
+}
 """
 
 

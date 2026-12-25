@@ -885,6 +885,7 @@ export default function App() {
               workdayStartHour={settings.workdayStartHour}
               workdayEndHour={settings.workdayEndHour}
               collapseOffHours={settings.collapseOffHours}
+              collapseWeekend={Boolean(settings.collapseWeekend)}
               showDescriptionDay={settings.showDescriptionDay}
               showDescriptionWeek={settings.showDescriptionWeek}
               showDescriptionAgenda={settings.showDescriptionAgenda}

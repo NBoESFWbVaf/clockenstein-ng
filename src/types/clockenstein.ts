@@ -239,6 +239,7 @@ export interface AppSettings {
   workdayStartHour: number;
   workdayEndHour: number;
   collapseOffHours: boolean;
+  collapseWeekend: boolean;
   showDescriptionDay: boolean;
   showDescriptionWeek: boolean;
   showDescriptionAgenda: boolean;

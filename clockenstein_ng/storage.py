@@ -440,6 +440,7 @@ def default_store() -> dict[str, Any]:
             "workday_start_hour": 8,
             "workday_end_hour": 18,
             "collapse_off_hours": False,
+            "collapse_weekend": False,
             "show_description_day": True,
             "show_description_week": False,
             "show_description_agenda": True,

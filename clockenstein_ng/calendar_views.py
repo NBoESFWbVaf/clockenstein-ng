@@ -18,6 +18,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from .storage import (
     GERMAN_MONTHS,
+    GERMAN_WEEKDAYS_FULL,
     GERMAN_WEEKDAYS_SHORT,
     find_conflicts,
     find_next_free_slots,
@@ -917,6 +918,8 @@ class CalendarViewsWidget(Gtk.Box):
         self.free_slot_duration = 60
         self._last_collapse_setting: bool | None = None
         self._off_hours_collapsed: bool = bool(store.get("settings", {}).get("collapse_off_hours", False))
+        self._last_weekend_setting: bool | None = None
+        self._weekend_collapsed: bool = bool(store.get("settings", {}).get("collapse_weekend", False))
 
         self.on_select_date = on_select_date
         self.on_change_view = on_change_view
@@ -1011,6 +1014,11 @@ class CalendarViewsWidget(Gtk.Box):
         if self._last_collapse_setting != collapse_setting:
             self._last_collapse_setting = collapse_setting
             self._off_hours_collapsed = collapse_setting
+
+        weekend_setting = bool(store.get("settings", {}).get("collapse_weekend", False))
+        if self._last_weekend_setting != weekend_setting:
+            self._last_weekend_setting = weekend_setting
+            self._weekend_collapsed = weekend_setting
 
         for child in self.content_box.get_children():
             self.content_box.remove(child)
@@ -1256,10 +1264,12 @@ class CalendarViewsWidget(Gtk.Box):
         wd_grid = Gtk.Grid()
         wd_grid.set_column_homogeneous(True)
         wd_grid.set_hexpand(True)
-        for idx, wd in enumerate(GERMAN_WEEKDAYS_SHORT):
+        for idx, wd in enumerate(GERMAN_WEEKDAYS_FULL):
             lbl = Gtk.Label(label=wd)
             lbl.set_hexpand(True)
             lbl.set_xalign(0.0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_width_chars(1)
             lbl.get_style_context().add_class("cn-month-header")
             wd_grid.attach(lbl, idx, 0, 1, 1)
         header_row.pack_start(wd_grid, True, True, 0)
@@ -1386,9 +1396,14 @@ class CalendarViewsWidget(Gtk.Box):
         today = date.today()
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
 
+        is_week_view = (not include_day_rail) and len(days) == 7
+        weekend_days = days[5:7] if is_week_view else []
+        weekend_collapsed = is_week_view and self._weekend_collapsed
+        visible_days = days[:5] if weekend_collapsed else days
+
         # Tages-Kopfzeile
         hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        kw_lbl = Gtk.Label(label=f"KW {days[0].isocalendar().week}")
+        kw_lbl = Gtk.Label(label=f"KW {visible_days[0].isocalendar().week}")
         kw_lbl.set_size_request(TIME_AXIS_WIDTH, -1)
         kw_lbl.get_style_context().add_class("cn-month-header")
         kw_lbl.get_style_context().add_class("cn-mono")
@@ -1396,21 +1411,38 @@ class CalendarViewsWidget(Gtk.Box):
 
         days_hdr_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         days_hdr_grid.set_homogeneous(True)
-        for day in days:
+        for day_idx, day in enumerate(visible_days):
+            cell_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
             btn = Gtk.Button()
             btn.set_relief(Gtk.ReliefStyle.NONE)
             btn.get_style_context().add_class("cn-day-header-btn")
-            wd = GERMAN_WEEKDAYS_SHORT[day.isoweekday() - 1]
+            wd = GERMAN_WEEKDAYS_FULL[day.isoweekday() - 1]
             today_tag = " · Heute" if day == today else ""
             lbl = Gtk.Label()
             if day == today:
-                lbl.set_markup(f"<small>{wd}</small>\n<span foreground='#1E8E5A'><b>{day.day}</b><small>{today_tag}</small></span>")
+                lbl.set_markup(
+                    f"<small>{wd}</small>\n<span foreground='#1E8E5A'><b>{day.day}</b><small>{today_tag}</small></span>"
+                )
             else:
                 lbl.set_markup(f"<small>{wd}</small>\n<b>{day.day}</b>")
             lbl.set_xalign(0.0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_width_chars(1)
             btn.add(lbl)
             btn.connect("clicked", lambda _b, d=day: self.on_select_date(d))
-            days_hdr_grid.pack_start(btn, True, True, 0)
+            cell_box.pack_start(btn, True, True, 0)
+
+            if is_week_view and not weekend_collapsed and day_idx == 6:
+                collapse_btn = Gtk.Button()
+                collapse_btn.set_relief(Gtk.ReliefStyle.NONE)
+                collapse_btn.set_valign(Gtk.Align.START)
+                collapse_btn.get_style_context().add_class("cn-weekend-collapse-btn")
+                collapse_btn.set_tooltip_text("Samstag & Sonntag einklappen")
+                collapse_btn.add(Gtk.Image.new_from_icon_name("pan-end-symbolic", Gtk.IconSize.MENU))
+                collapse_btn.connect("clicked", self._on_toggle_weekend, True)
+                cell_box.pack_end(collapse_btn, False, False, 0)
+
+            days_hdr_grid.pack_start(cell_box, True, True, 0)
         hdr_box.pack_start(days_hdr_grid, True, True, 0)
         timeline_col.pack_start(hdr_box, False, False, 0)
         timeline_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
@@ -1433,7 +1465,7 @@ class CalendarViewsWidget(Gtk.Box):
         ad_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         ad_cols.set_homogeneous(True)
         ad_cols.set_border_width(4)
-        for day in days:
+        for day in visible_days:
             col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             self._attach_day_drop_target(col_box, day, force_all_day=True)
             all_days = [
@@ -1504,7 +1536,7 @@ class CalendarViewsWidget(Gtk.Box):
         top_revealer.set_transition_duration(500)
         if work_start > 0:
             early_count = 0
-            for d in days:
+            for d in visible_days:
                 for _s, e_dt, ev in get_day_instances(self.store, d, only_visible=True):
                     if ev.get("all_day"):
                         continue
@@ -1527,7 +1559,7 @@ class CalendarViewsWidget(Gtk.Box):
 
         canvas = TimelineCanvas(
             store=self.store,
-            days=days,
+            days=visible_days,
             on_click_event=self.on_click_event,
             on_create_slot=self.on_create_slot,
             on_move_event=self.on_move_event,
@@ -1545,7 +1577,7 @@ class CalendarViewsWidget(Gtk.Box):
         bot_revealer.set_transition_duration(500)
         if work_end < 24:
             late_count = 0
-            for d in days:
+            for d in visible_days:
                 for s_dt, _e, ev in get_day_instances(self.store, d, only_visible=True):
                     if ev.get("all_day"):
                         continue
@@ -1596,6 +1628,57 @@ class CalendarViewsWidget(Gtk.Box):
 
         main_box.pack_start(timeline_col, True, True, 0)
 
+        # Eingeklappte Wochenend-Leiste (Samstag & Sonntag) rechts in der Wochenansicht
+        if weekend_collapsed and len(weekend_days) == 2:
+            main_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+            wk_event_ids: set[tuple[str, str]] = set()
+            for wd_day in weekend_days:
+                for s_dt, _e_dt, ev in get_day_instances(self.store, wd_day, only_visible=True):
+                    wk_event_ids.add((str(ev.get("id", "")), s_dt.isoformat()))
+            wk_count = len(wk_event_ids)
+            is_wk_selected = self.selected_date in weekend_days
+
+            wk_rail_btn = Gtk.Button()
+            wk_rail_btn.set_relief(Gtk.ReliefStyle.NONE)
+            wk_rail_btn.set_size_request(42, -1)
+            wk_rail_btn.get_style_context().add_class("cn-weekend-rail")
+            if is_wk_selected:
+                wk_rail_btn.get_style_context().add_class("cn-weekend-rail-active")
+            wk_rail_btn.set_tooltip_text(
+                f"Samstag ({weekend_days[0].day}.) & Sonntag ({weekend_days[1].day}.) aufklappen"
+            )
+            wk_rail_btn.connect("clicked", self._on_toggle_weekend, False)
+
+            rail_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            rail_inner.set_halign(Gtk.Align.CENTER)
+            rail_inner.set_valign(Gtk.Align.START)
+            rail_inner.pack_start(
+                Gtk.Image.new_from_icon_name("pan-start-symbolic", Gtk.IconSize.MENU),
+                False,
+                False,
+                0,
+            )
+            rot_lbl = Gtk.Label(label="Samstag & Sonntag")
+            rot_lbl.set_angle(90)
+            rot_lbl.get_style_context().add_class("dim-label")
+            rail_inner.pack_start(rot_lbl, False, False, 0)
+
+            dates_lbl = Gtk.Label(label=f"{weekend_days[0].day}–{weekend_days[1].day}")
+            dates_lbl.get_style_context().add_class("cn-mono")
+            dates_lbl.get_style_context().add_class("dim-label")
+            rail_inner.pack_start(dates_lbl, False, False, 0)
+
+            if wk_count > 0:
+                cnt_lbl = Gtk.Label(label=str(wk_count))
+                cnt_lbl.get_style_context().add_class("cn-weekend-count")
+                cnt_lbl.set_tooltip_text(
+                    f"{wk_count} {'Termin' if wk_count == 1 else 'Termine'} am Wochenende"
+                )
+                rail_inner.pack_start(cnt_lbl, False, False, 0)
+
+            wk_rail_btn.add(rail_inner)
+            main_box.pack_start(wk_rail_btn, False, False, 0)
+
         # Rechte Seitenleiste in der Tagesansicht (Tagesübersicht + Freie Zeitfenster)
         if include_day_rail:
             main_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
@@ -1603,6 +1686,10 @@ class CalendarViewsWidget(Gtk.Box):
             main_box.pack_start(rail, False, False, 0)
 
         return main_box
+
+    def _on_toggle_weekend(self, _btn: Gtk.Button, collapse: bool) -> None:
+        self._weekend_collapsed = collapse
+        self.render(self.store, self.view_mode, self.selected_date)
 
     def _on_toggle_off_hours(self, _btn: Gtk.Button, collapse: bool) -> None:
         self._off_hours_collapsed = collapse
@@ -1651,7 +1738,7 @@ class CalendarViewsWidget(Gtk.Box):
 
         slots = find_next_free_slots(self.store, self.free_slot_duration, start_day=day, max_slots=5)
         for s_dt, e_dt in slots:
-            wd = GERMAN_WEEKDAYS_SHORT[s_dt.isoweekday() - 1]
+            wd = GERMAN_WEEKDAYS_FULL[s_dt.isoweekday() - 1]
             card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             card.get_style_context().add_class("cn-panel")
             txt = Gtk.Label()

@@ -573,6 +573,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   workdayStartHour: 8,
   workdayEndHour: 18,
   collapseOffHours: false,
+  collapseWeekend: false,
   showDescriptionDay: true,
   showDescriptionWeek: false,
   showDescriptionAgenda: true,
