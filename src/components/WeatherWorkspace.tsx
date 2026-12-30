@@ -187,6 +187,34 @@ function moveWeatherWidget(
   return next;
 }
 
+function isNoOpWeatherMove(
+  layout: WeatherWidgetId[][],
+  widgetId: WeatherWidgetId,
+  target: WeatherDropTarget
+): boolean {
+  let fromRow = -1;
+  let fromCol = -1;
+  for (let r = 0; r < layout.length; r++) {
+    const c = layout[r].indexOf(widgetId);
+    if (c !== -1) {
+      fromRow = r;
+      fromCol = c;
+      break;
+    }
+  }
+  if (fromRow === -1) return true;
+  if (target.kind === 'row') {
+    return (
+      layout[fromRow].length === 1 &&
+      (target.rowIndex === fromRow || target.rowIndex === fromRow + 1)
+    );
+  }
+  return (
+    fromRow === target.rowIndex &&
+    (target.colIndex === fromCol || target.colIndex === fromCol + 1)
+  );
+}
+
 interface WeatherWorkspaceProps {
   locations: WeatherLocation[];
   snapshots: Record<string, WeatherSnapshot>;
@@ -1034,7 +1062,12 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                           activeDay.sunset
                         );
                         const currentUv = snapshot.airQuality?.uvIndex ?? null;
-                        const maxUv = activeDay.uvIndexMax;
+                        const isFutureDay = Boolean(selectedDayDate && selectedDayDate !== todayKey);
+                        const rawMaxUv = activeDay.uvIndexMax;
+                        const maxUv =
+                          !isFutureDay && currentUv !== null
+                            ? Math.max(rawMaxUv, currentUv)
+                            : rawMaxUv;
                         const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
                         const moon = getMoonPhaseInfo(activeDay.date);
                         const uvToneClass =
@@ -1045,7 +1078,6 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                             : uvMeta.tone === 'amber'
                             ? 'text-amber-700 dark:text-amber-400'
                             : 'text-emerald-700 dark:text-emerald-400';
-                        const isFutureDay = Boolean(selectedDayDate && selectedDayDate !== todayKey);
                         const uvDisplayVal = isFutureDay
                           ? maxUv
                           : currentUv !== null
@@ -1544,10 +1576,27 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 );
               };
 
+              const setValidDropTarget = (candidate: WeatherDropTarget | null) => {
+                if (!candidate || !draggingWidgetId) {
+                  if (dropTarget !== null) setDropTarget(null);
+                  return;
+                }
+                if (isNoOpWeatherMove(widgetLayout, draggingWidgetId, candidate)) {
+                  if (dropTarget !== null) setDropTarget(null);
+                  return;
+                }
+                if (!isSameDropTarget(dropTarget, candidate)) {
+                  setDropTarget(candidate);
+                }
+              };
+
               const renderRowGap = (rowIndex: number, isEdge: boolean) => {
                 const target: WeatherDropTarget = { kind: 'row', rowIndex };
-                const active = isSameDropTarget(dropTarget, target);
-                const isDragging = draggingWidgetId !== null;
+                const active =
+                  draggingWidgetId !== null &&
+                  isSameDropTarget(dropTarget, target) &&
+                  !isNoOpWeatherMove(widgetLayout, draggingWidgetId, target);
+
                 return (
                   <div
                     key={`row-gap-${rowIndex}`}
@@ -1555,21 +1604,21 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       if (!draggingWidgetId) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
-                      if (!active) setDropTarget(target);
+                      setValidDropTarget(target);
                     }}
                     onDrop={(e) => handleDropOnTarget(e, target)}
-                    className={`w-full flex items-center justify-center rounded-lg transition-all duration-150 ${
+                    className={`w-full flex items-center justify-center transition-all duration-150 ${
                       active
-                        ? 'h-9 my-1 border-2 border-dashed border-emerald-500 bg-emerald-500/15 dark:bg-emerald-500/20'
-                        : isDragging
-                        ? 'h-6 my-0.5 border border-dashed border-emerald-500/35 bg-emerald-500/5'
+                        ? 'h-14 my-2 rounded-xl border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15'
                         : isEdge
-                        ? 'h-1'
+                        ? draggingWidgetId
+                          ? 'h-3'
+                          : 'h-0'
                         : 'h-4'
                     }`}
                   >
                     {active && (
-                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 pointer-events-none">
+                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300 pointer-events-none">
                         Als eigene Zeile hier platzieren
                       </span>
                     )}
@@ -1577,36 +1626,28 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 );
               };
 
-              const renderColGap = (rowIndex: number, colIndex: number, isEdge: boolean) => {
+              const renderColPlaceholder = (rowIndex: number, colIndex: number) => {
                 const target: WeatherDropTarget = { kind: 'col', rowIndex, colIndex };
-                const active = isSameDropTarget(dropTarget, target);
-                const isDragging = draggingWidgetId !== null;
+                const active =
+                  draggingWidgetId !== null &&
+                  isSameDropTarget(dropTarget, target) &&
+                  !isNoOpWeatherMove(widgetLayout, draggingWidgetId, target);
+                if (!active) return null;
+
                 return (
                   <div
-                    key={`col-gap-${rowIndex}-${colIndex}`}
+                    key={`col-placeholder-${rowIndex}-${colIndex}`}
                     onDragOver={(e) => {
                       if (!draggingWidgetId) return;
                       e.preventDefault();
+                      e.stopPropagation();
                       e.dataTransfer.dropEffect = 'move';
-                      if (!active) setDropTarget(target);
+                      setValidDropTarget(target);
                     }}
                     onDrop={(e) => handleDropOnTarget(e, target)}
-                    className={`hidden lg:flex items-center justify-center shrink-0 rounded-lg transition-all duration-150 ${
-                      active
-                        ? 'w-7 mx-0.5 border-2 border-dashed border-emerald-500 bg-emerald-500/15 dark:bg-emerald-500/20'
-                        : isDragging
-                        ? isEdge
-                          ? 'w-4 border border-dashed border-emerald-500/35 bg-emerald-500/5'
-                          : 'w-5 border border-dashed border-emerald-500/35 bg-emerald-500/5'
-                        : isEdge
-                        ? 'w-0'
-                        : 'w-4'
-                    }`}
-                  >
-                    {active && (
-                      <span className="w-1 h-10 rounded-full bg-emerald-500 pointer-events-none" />
-                    )}
-                  </div>
+                    className="hidden lg:flex w-20 shrink-0 rounded-xl border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 items-center justify-center transition-all duration-150"
+                    aria-hidden="true"
+                  />
                 );
               };
 
@@ -1615,8 +1656,30 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                   {renderRowGap(0, true)}
                   {widgetLayout.map((row, rowIndex) => (
                     <React.Fragment key={`weather-row-${rowIndex}-${row.join('_')}`}>
-                      <div className="flex flex-col lg:flex-row items-stretch gap-y-4 lg:gap-y-0">
-                        {renderColGap(rowIndex, 0, true)}
+                      <div
+                        onDragOver={(e) => {
+                          if (!draggingWidgetId) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (e.target === e.currentTarget) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const relX = Math.max(
+                              0,
+                              Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))
+                            );
+                            const approxCol = Math.round(relX * row.length);
+                            setValidDropTarget({ kind: 'col', rowIndex, colIndex: approxCol });
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (!draggingWidgetId) return;
+                          if (dropTarget) {
+                            handleDropOnTarget(e, dropTarget);
+                          }
+                        }}
+                        className="flex flex-col lg:flex-row items-stretch gap-4"
+                      >
+                        {renderColPlaceholder(rowIndex, 0)}
                         {row.map((widgetId, colIndex) => {
                           const isBeingDragged = draggingWidgetId === widgetId;
                           return (
@@ -1626,35 +1689,45 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                                 onDragStart={(e) => handleWidgetDragStart(e, widgetId)}
                                 onDragEnd={handleWidgetDragEnd}
                                 onDragOver={(e) => {
-                                  if (!draggingWidgetId || draggingWidgetId === widgetId) return;
+                                  if (!draggingWidgetId) return;
                                   e.preventDefault();
+                                  e.stopPropagation();
                                   e.dataTransfer.dropEffect = 'move';
+                                  if (draggingWidgetId === widgetId) {
+                                    setValidDropTarget(null);
+                                    return;
+                                  }
                                   const rect = e.currentTarget.getBoundingClientRect();
                                   const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
                                   const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
                                   let nextTarget: WeatherDropTarget;
-                                  if (relY < 0.18) {
+                                  if (relY < 0.2) {
                                     nextTarget = { kind: 'row', rowIndex };
-                                  } else if (relY > 0.82) {
+                                  } else if (relY > 0.8) {
                                     nextTarget = { kind: 'row', rowIndex: rowIndex + 1 };
                                   } else if (relX < 0.5) {
                                     nextTarget = { kind: 'col', rowIndex, colIndex };
                                   } else {
                                     nextTarget = { kind: 'col', rowIndex, colIndex: colIndex + 1 };
                                   }
-                                  if (!isSameDropTarget(dropTarget, nextTarget)) {
-                                    setDropTarget(nextTarget);
-                                  }
+                                  setValidDropTarget(nextTarget);
                                 }}
                                 onDrop={(e) => {
-                                  if (!draggingWidgetId || draggingWidgetId === widgetId) return;
+                                  if (!draggingWidgetId) return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (dropTarget) {
+                                    handleDropOnTarget(e, dropTarget);
+                                    return;
+                                  }
+                                  if (draggingWidgetId === widgetId) return;
                                   const rect = e.currentTarget.getBoundingClientRect();
                                   const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
                                   const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
                                   const finalTarget: WeatherDropTarget =
-                                    relY < 0.18
+                                    relY < 0.2
                                       ? { kind: 'row', rowIndex }
-                                      : relY > 0.82
+                                      : relY > 0.8
                                       ? { kind: 'row', rowIndex: rowIndex + 1 }
                                       : relX < 0.5
                                       ? { kind: 'col', rowIndex, colIndex }
@@ -1663,13 +1736,13 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                                 }}
                                 className={`flex-1 min-w-0 rounded-xl bg-white dark:bg-[#111821] border p-4 flex flex-col justify-between transition-all ${
                                   isBeingDragged
-                                    ? 'opacity-45 border-emerald-500 ring-2 ring-emerald-500/30 scale-[0.99]'
+                                    ? 'opacity-50 border-emerald-500 ring-2 ring-emerald-500/25'
                                     : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                                 }`}
                               >
                                 {renderWidgetCard(widgetId, row.length)}
                               </section>
-                              {renderColGap(rowIndex, colIndex + 1, colIndex === row.length - 1)}
+                              {renderColPlaceholder(rowIndex, colIndex + 1)}
                             </React.Fragment>
                           );
                         })}

@@ -137,6 +137,32 @@ def move_weather_widget(
     return normalize_weather_layout(next_rows)
 
 
+def is_noop_weather_move(
+    layout: list[list[str]],
+    widget_id: str,
+    kind: str,
+    row_idx: int,
+    col_idx: int = 0,
+) -> bool:
+    """Prueft, ob ein Ziel-Slot ein No-Op fuer das aktuell gezogene Widget waere."""
+    if widget_id not in ALL_WEATHER_WIDGET_IDS:
+        return True
+    source_row = -1
+    source_col = -1
+    for r_i, row in enumerate(layout):
+        if widget_id in row:
+            source_row = r_i
+            source_col = row.index(widget_id)
+            break
+    if source_row == -1:
+        return True
+    if kind == "col" and source_row == row_idx and col_idx in (source_col, source_col + 1):
+        return True
+    if kind == "row" and len(layout[source_row]) == 1 and row_idx in (source_row, source_row + 1):
+        return True
+    return False
+
+
 def get_weather_cache_path() -> Path:
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     cache_dir = cache_home / "clockenstein-ng"
@@ -822,15 +848,27 @@ class AirQualityScaleWidget(Gtk.DrawingArea):
             mx = pad + frac * bar_w
             my = h / 2.0
 
+            ctx = widget.get_style_context()
+            fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+            is_dark = (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue) > 0.5
+
             # Weicher Schatten
             cr.arc(mx, my + 0.6, 7.2, 0, 2.0 * math.pi)
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.35 if is_dark else 0.28)
             cr.fill()
 
-            # Weisser Aussenring
+            # Theme-angepasster Aussenring (dunkel im Dark-Theme, weiss im Light-Theme)
             cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
-            cr.set_source_rgb(1.0, 1.0, 1.0)
+            if is_dark:
+                cr.set_source_rgb(0.11, 0.13, 0.16)
+            else:
+                cr.set_source_rgb(1.0, 1.0, 1.0)
             cr.fill()
+            if is_dark:
+                cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
+                cr.set_source_rgba(0.88, 0.91, 0.95, 0.55)
+                cr.set_line_width(1.0)
+                cr.stroke()
 
             # Farbiger Kern passend zum aktuellen EAQI-Wert
             cr.arc(mx, my, 4.2, 0, 2.0 * math.pi)
@@ -929,15 +967,27 @@ class UvIndexScaleWidget(Gtk.DrawingArea):
         mx = pad + frac * bar_w
         my = h / 2.0
 
+        ctx = widget.get_style_context()
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        is_dark = (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue) > 0.5
+
         # Weicher Schatten
         cr.arc(mx, my + 0.6, 7.2, 0, 2.0 * math.pi)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.35 if is_dark else 0.28)
         cr.fill()
 
-        # Weisser Aussenring
+        # Theme-angepasster Aussenring (dunkel im Dark-Theme, weiss im Light-Theme)
         cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
-        cr.set_source_rgb(1.0, 1.0, 1.0)
+        if is_dark:
+            cr.set_source_rgb(0.11, 0.13, 0.16)
+        else:
+            cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.fill()
+        if is_dark:
+            cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
+            cr.set_source_rgba(0.88, 0.91, 0.95, 0.55)
+            cr.set_line_width(1.0)
+            cr.stroke()
 
         # Farbiger Kern passend zum UV-Wert
         cr.arc(mx, my, 4.2, 0, 2.0 * math.pi)
@@ -1359,8 +1409,11 @@ class WeatherPage(Gtk.Box):
         self._search_visible = False
         self._last_fetch_ts: dict[str, float] = {}
         self._dragging_widget_id: str | None = None
-        self._row_gap_widgets: list[Gtk.EventBox] = []
-        self._col_gap_widgets: list[Gtk.EventBox] = []
+        self._row_placeholder_widgets: list[Gtk.EventBox] = []
+        self._col_placeholder_widgets: dict[int, list[Gtk.EventBox]] = {}
+        self._active_drop_target: tuple[str, int, int] | None = None
+        self._drop_clear_timer_id: int | None = None
+        self._current_layout: list[list[str]] = []
         self._row_size_groups: list[Gtk.SizeGroup] = []
 
         self.connect("destroy", self._on_destroy)
@@ -1479,6 +1532,7 @@ class WeatherPage(Gtk.Box):
 
     def _on_destroy(self, *_args: Any) -> None:
         self._alive = False
+        self._cancel_drop_clear()
 
     def _get_locations(self) -> list[dict[str, Any]]:
         locs = self._get_store().get("weather_locations") or []
@@ -1703,23 +1757,79 @@ class WeatherPage(Gtk.Box):
             self._on_mutate()
         return False
 
-    def _set_drag_gaps_active(self, active: bool) -> None:
+    def _is_dark_theme(self) -> bool:
+        ctx = self.get_style_context()
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        lum = 0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue
+        return lum > 0.5
+
+    def _accent_hex(self, token: str) -> str:
+        dark = self._is_dark_theme()
+        palette = {
+            "emerald": "#34D399" if dark else "#1E8E5A",
+            "sky": "#38BDF8" if dark else "#0284C7",
+            "lime": "#A3E635" if dark else "#65A30D",
+            "amber": "#FBBF24" if dark else "#D97706",
+            "orange": "#FB923C" if dark else "#EA580C",
+            "red": "#F87171" if dark else "#DC2626",
+            "violet": "#A78BFA" if dark else "#7C3AED",
+            "muted": "#9CA3AF" if dark else "#6B7280",
+        }
+        return palette.get(token, palette["emerald"])
+
+    def _theme_adjust_color(self, hex_color: str) -> str:
+        mapping = {
+            "#1E8E5A": "emerald",
+            "#10B981": "emerald",
+            "#0284C7": "sky",
+            "#65A30D": "lime",
+            "#D97706": "amber",
+            "#EA580C": "orange",
+            "#DC2626": "red",
+            "#7C3AED": "violet",
+            "#6B7280": "muted",
+        }
+        tok = mapping.get(hex_color.upper())
+        return self._accent_hex(tok) if tok else hex_color
+
+    def _cancel_drop_clear(self) -> None:
+        if self._drop_clear_timer_id is not None:
+            try:
+                GLib.source_remove(self._drop_clear_timer_id)
+            except Exception:
+                pass
+            self._drop_clear_timer_id = None
+
+    def _schedule_drop_clear(self) -> None:
+        self._cancel_drop_clear()
+        self._drop_clear_timer_id = GLib.timeout_add(180, self._clear_drop_target_idle)
+
+    def _clear_drop_target_idle(self) -> bool:
+        self._drop_clear_timer_id = None
+        if self._alive:
+            self._set_active_drop_target(None)
+        return False
+
+    def _set_active_drop_target(self, target: tuple[str, int, int] | None) -> None:
         if not self._alive:
             return
-        for rg in self._row_gap_widgets:
-            ctx = rg.get_style_context()
-            if active:
-                ctx.add_class("cn-weather-row-gap-dragging")
-            else:
-                ctx.remove_class("cn-weather-row-gap-dragging")
-                ctx.remove_class("cn-weather-row-gap-active")
-        for cg in self._col_gap_widgets:
-            ctx = cg.get_style_context()
-            if active:
-                ctx.add_class("cn-weather-col-gap-dragging")
-            else:
-                ctx.remove_class("cn-weather-col-gap-dragging")
-                ctx.remove_class("cn-weather-col-gap-active")
+        if target is not None and self._dragging_widget_id:
+            if is_noop_weather_move(
+                self._current_layout,
+                self._dragging_widget_id,
+                target[0],
+                target[1],
+                target[2],
+            ):
+                target = None
+        if target == self._active_drop_target:
+            return
+        self._active_drop_target = target
+        for r_idx, ph in enumerate(self._row_placeholder_widgets):
+            ph.set_visible(target == ("row", r_idx, 0))
+        for r_idx, ph_list in self._col_placeholder_widgets.items():
+            for c_idx, ph in enumerate(ph_list):
+                ph.set_visible(target == ("col", r_idx, c_idx))
 
     @staticmethod
     def _make_drag_handle() -> Gtk.Label:
@@ -1728,42 +1838,47 @@ class WeatherPage(Gtk.Box):
         grip.set_tooltip_text("Mit der Maus ziehen, um diese Spalte neu zu platzieren")
         return grip
 
-    def _build_row_gap(self, row_idx: int, is_edge: bool = False) -> Gtk.EventBox:
-        gap_ev = Gtk.EventBox()
-        gap_ev.get_style_context().add_class(
-            "cn-weather-row-gap-edge" if is_edge else "cn-weather-row-gap"
-        )
-        gap_ev.set_hexpand(True)
+    def _build_row_placeholder(self, row_idx: int) -> Gtk.EventBox:
+        ev = Gtk.EventBox()
+        ev.set_hexpand(True)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        box.set_size_request(-1, 48)
+        box.set_hexpand(True)
+        box.get_style_context().add_class("cn-weather-drop-placeholder")
 
         hint_lbl = Gtk.Label()
         hint_lbl.set_markup(
-            "<span size='x-small' foreground='#1E8E5A'><b>Als eigene Zeile hier platzieren</b></span>"
+            f"<small><span foreground='{self._accent_hex('emerald')}'>"
+            "<b>Als eigene Zeile hier platzieren</b></span></small>"
         )
-        hint_lbl.set_no_show_all(True)
-        hint_lbl.set_margin_top(2)
-        hint_lbl.set_margin_bottom(2)
-        gap_ev.add(hint_lbl)
+        hint_lbl.set_halign(Gtk.Align.CENTER)
+        hint_lbl.set_valign(Gtk.Align.CENTER)
+        box.pack_start(hint_lbl, True, True, 0)
+        ev.add(box)
+        ev.show_all()
+        ev.set_no_show_all(True)
+        ev.set_visible(False)
 
-        gap_ev.drag_dest_set(
+        ev.drag_dest_set(
             Gtk.DestDefaults.MOTION | Gtk.DestDefaults.DROP,
             _DND_WEATHER_TARGETS,
             Gdk.DragAction.MOVE,
         )
 
-        def _on_motion(w: Gtk.Widget, ctx: Gdk.DragContext, _x: int, _y: int, time_: int) -> bool:
+        def _on_motion(_w: Gtk.Widget, ctx: Gdk.DragContext, _x: int, _y: int, time_: int) -> bool:
             if not self._dragging_widget_id:
                 return False
+            self._cancel_drop_clear()
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
-            w.get_style_context().add_class("cn-weather-row-gap-active")
-            hint_lbl.set_visible(True)
+            self._set_active_drop_target(("row", row_idx, 0))
             return True
 
-        def _on_leave(w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
-            w.get_style_context().remove_class("cn-weather-row-gap-active")
-            hint_lbl.set_visible(False)
+        def _on_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
+            self._schedule_drop_clear()
 
         def _on_drop(
-            w: Gtk.Widget,
+            _w: Gtk.Widget,
             ctx: Gdk.DragContext,
             _x: int,
             _y: int,
@@ -1771,44 +1886,54 @@ class WeatherPage(Gtk.Box):
             _info: int,
             time_: int,
         ) -> None:
-            w.get_style_context().remove_class("cn-weather-row-gap-active")
-            hint_lbl.set_visible(False)
+            self._cancel_drop_clear()
+            self._set_active_drop_target(None)
             wid = (sel.get_text() or self._dragging_widget_id or "").strip()
-            Gtk.drag_finish(ctx, bool(wid), False, time_)
-            if wid in ALL_WEATHER_WIDGET_IDS:
+            valid = wid in ALL_WEATHER_WIDGET_IDS and not is_noop_weather_move(
+                self._current_layout, wid, "row", row_idx, 0
+            )
+            Gtk.drag_finish(ctx, valid, False, time_)
+            if valid:
                 GLib.idle_add(self._commit_layout_move, wid, "row", row_idx, 0)
 
-        gap_ev.connect("drag-motion", _on_motion)
-        gap_ev.connect("drag-leave", _on_leave)
-        gap_ev.connect("drag-data-received", _on_drop)
-        self._row_gap_widgets.append(gap_ev)
-        return gap_ev
+        ev.connect("drag-motion", _on_motion)
+        ev.connect("drag-leave", _on_leave)
+        ev.connect("drag-data-received", _on_drop)
+        self._row_placeholder_widgets.append(ev)
+        return ev
 
-    def _build_col_gap(self, row_idx: int, col_idx: int, is_edge: bool = False) -> Gtk.EventBox:
-        gap_ev = Gtk.EventBox()
-        gap_ev.get_style_context().add_class(
-            "cn-weather-col-gap-edge" if is_edge else "cn-weather-col-gap"
-        )
-        gap_ev.set_vexpand(True)
+    def _build_col_placeholder(self, row_idx: int, col_idx: int) -> Gtk.EventBox:
+        ev = Gtk.EventBox()
+        ev.set_vexpand(True)
 
-        gap_ev.drag_dest_set(
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        box.set_size_request(58, -1)
+        box.set_vexpand(True)
+        box.get_style_context().add_class("cn-weather-drop-placeholder")
+        ev.add(box)
+        ev.show_all()
+        ev.set_no_show_all(True)
+        ev.set_visible(False)
+
+        ev.drag_dest_set(
             Gtk.DestDefaults.MOTION | Gtk.DestDefaults.DROP,
             _DND_WEATHER_TARGETS,
             Gdk.DragAction.MOVE,
         )
 
-        def _on_motion(w: Gtk.Widget, ctx: Gdk.DragContext, _x: int, _y: int, time_: int) -> bool:
+        def _on_motion(_w: Gtk.Widget, ctx: Gdk.DragContext, _x: int, _y: int, time_: int) -> bool:
             if not self._dragging_widget_id:
                 return False
+            self._cancel_drop_clear()
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
-            w.get_style_context().add_class("cn-weather-col-gap-active")
+            self._set_active_drop_target(("col", row_idx, col_idx))
             return True
 
-        def _on_leave(w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
-            w.get_style_context().remove_class("cn-weather-col-gap-active")
+        def _on_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
+            self._schedule_drop_clear()
 
         def _on_drop(
-            w: Gtk.Widget,
+            _w: Gtk.Widget,
             ctx: Gdk.DragContext,
             _x: int,
             _y: int,
@@ -1816,17 +1941,21 @@ class WeatherPage(Gtk.Box):
             _info: int,
             time_: int,
         ) -> None:
-            w.get_style_context().remove_class("cn-weather-col-gap-active")
+            self._cancel_drop_clear()
+            self._set_active_drop_target(None)
             wid = (sel.get_text() or self._dragging_widget_id or "").strip()
-            Gtk.drag_finish(ctx, bool(wid), False, time_)
-            if wid in ALL_WEATHER_WIDGET_IDS:
+            valid = wid in ALL_WEATHER_WIDGET_IDS and not is_noop_weather_move(
+                self._current_layout, wid, "col", row_idx, col_idx
+            )
+            Gtk.drag_finish(ctx, valid, False, time_)
+            if valid:
                 GLib.idle_add(self._commit_layout_move, wid, "col", row_idx, col_idx)
 
-        gap_ev.connect("drag-motion", _on_motion)
-        gap_ev.connect("drag-leave", _on_leave)
-        gap_ev.connect("drag-data-received", _on_drop)
-        self._col_gap_widgets.append(gap_ev)
-        return gap_ev
+        ev.connect("drag-motion", _on_motion)
+        ev.connect("drag-leave", _on_leave)
+        ev.connect("drag-data-received", _on_drop)
+        self._col_placeholder_widgets.setdefault(row_idx, []).append(ev)
+        return ev
 
     def _wrap_draggable_card(
         self, widget_id: str, card_panel: Gtk.Box, row_idx: int, col_idx: int
@@ -1848,41 +1977,30 @@ class WeatherPage(Gtk.Box):
             Gdk.DragAction.MOVE,
         )
 
-        drop_classes = (
-            "cn-weather-card-drop-top",
-            "cn-weather-card-drop-bottom",
-            "cn-weather-card-drop-left",
-            "cn-weather-card-drop-right",
-        )
-
-        def _clear_card_drop_classes() -> None:
-            pctx = card_panel.get_style_context()
-            for cls in drop_classes:
-                pctx.remove_class(cls)
-
-        def _compute_card_drop_zone(w: Gtk.Widget, x: int, y: int) -> tuple[str, int, int, str]:
+        def _compute_card_drop_target(w: Gtk.Widget, x: int, y: int) -> tuple[str, int, int]:
             alloc = w.get_allocation()
             w_px = max(1, alloc.width)
             h_px = max(1, alloc.height)
             rel_y = float(y) / float(h_px)
             rel_x = float(x) / float(w_px)
-            if rel_y < 0.18:
-                return ("row", row_idx, 0, "cn-weather-card-drop-top")
-            if rel_y > 0.82:
-                return ("row", row_idx + 1, 0, "cn-weather-card-drop-bottom")
+            if rel_y < 0.22:
+                return ("row", row_idx, 0)
+            if rel_y > 0.78:
+                return ("row", row_idx + 1, 0)
             if rel_x < 0.5:
-                return ("col", row_idx, col_idx, "cn-weather-card-drop-left")
-            return ("col", row_idx, col_idx + 1, "cn-weather-card-drop-right")
+                return ("col", row_idx, col_idx)
+            return ("col", row_idx, col_idx + 1)
 
         def _on_drag_begin(_w: Gtk.Widget, _ctx: Gdk.DragContext) -> None:
+            self._cancel_drop_clear()
             self._dragging_widget_id = widget_id
             card_panel.get_style_context().add_class("cn-weather-card-dragging")
-            self._set_drag_gaps_active(True)
 
         def _on_drag_end(_w: Gtk.Widget, _ctx: Gdk.DragContext) -> None:
+            self._cancel_drop_clear()
             self._dragging_widget_id = None
             card_panel.get_style_context().remove_class("cn-weather-card-dragging")
-            self._set_drag_gaps_active(False)
+            self._set_active_drop_target(None)
 
         def _on_drag_data_get(
             _w: Gtk.Widget,
@@ -1896,17 +2014,20 @@ class WeatherPage(Gtk.Box):
         def _on_drag_motion(
             w: Gtk.Widget, ctx: Gdk.DragContext, x: int, y: int, time_: int
         ) -> bool:
-            if not self._dragging_widget_id or self._dragging_widget_id == widget_id:
-                _clear_card_drop_classes()
+            drag_id = self._dragging_widget_id
+            if not drag_id:
+                return False
+            self._cancel_drop_clear()
+            target = _compute_card_drop_target(w, x, y)
+            if is_noop_weather_move(self._current_layout, drag_id, target[0], target[1], target[2]):
+                self._set_active_drop_target(None)
                 return False
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
-            _, _, _, cls = _compute_card_drop_zone(w, x, y)
-            _clear_card_drop_classes()
-            card_panel.get_style_context().add_class(cls)
+            self._set_active_drop_target(target)
             return True
 
         def _on_drag_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
-            _clear_card_drop_classes()
+            self._schedule_drop_clear()
 
         def _on_drag_data_received(
             w: Gtk.Widget,
@@ -1917,14 +2038,19 @@ class WeatherPage(Gtk.Box):
             _info: int,
             time_: int,
         ) -> None:
-            _clear_card_drop_classes()
+            self._cancel_drop_clear()
+            active_target = self._active_drop_target
+            self._set_active_drop_target(None)
             wid = (sel.get_text() or self._dragging_widget_id or "").strip()
-            if not wid or wid == widget_id or wid not in ALL_WEATHER_WIDGET_IDS:
+            if not wid or wid not in ALL_WEATHER_WIDGET_IDS:
                 Gtk.drag_finish(ctx, False, False, time_)
                 return
-            kind, target_r, target_c, _ = _compute_card_drop_zone(w, x, y)
+            target = active_target or _compute_card_drop_target(w, x, y)
+            if is_noop_weather_move(self._current_layout, wid, target[0], target[1], target[2]):
+                Gtk.drag_finish(ctx, False, False, time_)
+                return
             Gtk.drag_finish(ctx, True, False, time_)
-            GLib.idle_add(self._commit_layout_move, wid, kind, target_r, target_c)
+            GLib.idle_add(self._commit_layout_move, wid, target[0], target[1], target[2])
 
         ev.connect("drag-begin", _on_drag_begin)
         ev.connect("drag-end", _on_drag_end)
@@ -1960,7 +2086,6 @@ class WeatherPage(Gtk.Box):
             loc_info.pack_start(reg_lbl, False, False, 0)
 
         name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        name_row.pack_start(self._make_drag_handle(), False, False, 0)
         title_lbl = Gtk.Label()
         title_lbl.set_markup(f"<big><b>{GLib.markup_escape_text(active_loc['name'])}</b></big>")
         title_lbl.set_xalign(0.0)
@@ -1968,7 +2093,9 @@ class WeatherPage(Gtk.Box):
         name_row.pack_start(title_lbl, False, False, 0)
         if active_loc.get("is_default"):
             def_tag = Gtk.Label()
-            def_tag.set_markup("<small><span foreground='#1E8E5A'><b>Standard</b></span></small>")
+            def_tag.set_markup(
+                f"<small><span foreground='{self._accent_hex('emerald')}'><b>Standard</b></span></small>"
+            )
             def_tag.set_valign(Gtk.Align.END)
             name_row.pack_start(def_tag, False, False, 0)
         loc_info.pack_start(name_row, False, False, 0)
@@ -1981,6 +2108,7 @@ class WeatherPage(Gtk.Box):
         loc_info.pack_start(_with_tooltip(model_lbl, WEATHER_ABBR_HELP["MODEL"]), False, False, 0)
         hero_top.pack_start(loc_info, True, True, 0)
 
+        right_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         temp_box.set_valign(Gtk.Align.CENTER)
         temp_box.pack_start(
@@ -1992,7 +2120,12 @@ class WeatherPage(Gtk.Box):
         )
         big_temp.get_style_context().add_class("cn-mono")
         temp_box.pack_start(big_temp, False, False, 0)
-        hero_top.pack_end(temp_box, False, False, 0)
+        right_top.pack_start(temp_box, False, False, 0)
+
+        hero_grip = self._make_drag_handle()
+        hero_grip.set_valign(Gtk.Align.START)
+        right_top.pack_end(hero_grip, False, False, 0)
+        hero_top.pack_end(right_top, False, False, 0)
         hero_inner.pack_start(hero_top, False, False, 0)
 
         hl_txt = ""
@@ -2018,26 +2151,34 @@ class WeatherPage(Gtk.Box):
         metrics_grid.set_column_homogeneous(True)
         rain_prob_today = today_daily.get("precipitation_probability_max", 0) if today_daily else 0
         cloud_cov = cur.get("cloud_cover")
-        hum_val = (
-            f"{cur['humidity']}% · Wolken {cloud_cov}%"
-            if cloud_cov is not None
-            else f"{cur['humidity']}%"
-        )
+        hum_sub = f" · Wolken {cloud_cov}%" if cloud_cov is not None else ""
         metrics_data = [
-            ("Niederschlag", f"{cur['precipitation']:.1f} mm · {rain_prob_today}%", WEATHER_ABBR_HELP["MM"]),
+            (
+                "Niederschlag",
+                f"{cur['precipitation']:.1f} mm",
+                f" · {rain_prob_today}%",
+                WEATHER_ABBR_HELP["MM"],
+            ),
             (
                 "Wind & Böen",
-                f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))} · {round(cur['wind_gusts'])}",
+                f"{round(cur['wind_speed'])} km/h",
+                f" {format_wind_dir(cur.get('wind_direction'))} · {round(cur['wind_gusts'])}",
                 WEATHER_ABBR_HELP["WIND"],
             ),
             (
                 "Luftfeuchtigkeit",
-                hum_val,
+                f"{cur['humidity']}%",
+                hum_sub,
                 "Relative Luftfeuchtigkeit in Prozent sowie aktueller Bewölkungsgrad des Himmels.",
             ),
-            ("Luftdruck", f"{round(cur['pressure'])} hPa", WEATHER_ABBR_HELP["HPA"]),
+            (
+                "Luftdruck",
+                f"{round(cur['pressure'])} hPa",
+                "",
+                WEATHER_ABBR_HELP["HPA"],
+            ),
         ]
-        for idx, (m_title, m_val, m_tip) in enumerate(metrics_data):
+        for idx, (m_title, m_primary, m_secondary, m_tip) in enumerate(metrics_data):
             m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             mt = Gtk.Label()
             mt.set_markup(f"<small>{GLib.markup_escape_text(m_title)}</small>")
@@ -2045,7 +2186,14 @@ class WeatherPage(Gtk.Box):
             mt.set_ellipsize(Pango.EllipsizeMode.END)
             mt.get_style_context().add_class("dim-label")
             mv = Gtk.Label()
-            mv.set_markup(f"<small><b><tt>{GLib.markup_escape_text(m_val)}</tt></b></small>")
+            sec_markup = (
+                f"<span alpha='65%'><tt>{GLib.markup_escape_text(m_secondary)}</tt></span>"
+                if m_secondary
+                else ""
+            )
+            mv.set_markup(
+                f"<small><b><tt>{GLib.markup_escape_text(m_primary)}</tt></b>{sec_markup}</small>"
+            )
             mv.set_xalign(0.0)
             mv.set_ellipsize(Pango.EllipsizeMode.END)
             m_card.pack_start(mt, False, False, 0)
@@ -2063,16 +2211,16 @@ class WeatherPage(Gtk.Box):
     ) -> Gtk.Box:
         sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sun_panel.get_style_context().add_class("cn-panel")
-        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
         sun_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        sun_hdr_row.pack_start(self._make_drag_handle(), False, False, 0)
         sun_hdr = Gtk.Label()
         sun_hdr.set_markup("<small><b>SONNE &amp; UV-INDEX</b></small>")
         sun_hdr.set_xalign(0.0)
         sun_hdr.set_ellipsize(Pango.EllipsizeMode.END)
         sun_hdr.get_style_context().add_class("dim-label")
         sun_hdr_row.pack_start(sun_hdr, True, True, 0)
+        sun_hdr_row.pack_end(self._make_drag_handle(), False, False, 0)
         sun_inner.pack_start(sun_hdr_row, False, False, 0)
 
         sunrise_raw = str(focused_daily.get("sunrise", "")) if focused_daily else ""
@@ -2159,9 +2307,12 @@ class WeatherPage(Gtk.Box):
         sun_inner.pack_start(Gtk.Box(), True, True, 0)
         sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 1)
 
+        is_future_day = bool(self._focus_date_iso and self._focus_date_iso != date.today().isoformat())
         uv_now = float(cur.get("uv_index", 0.0))
-        uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
-        uv_lvl, uv_col, uv_tip = get_uv_meta(max(uv_now, uv_max))
+        raw_uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
+        uv_max = raw_uv_max if is_future_day else max(raw_uv_max, uv_now)
+        uv_lvl, uv_col_raw, uv_tip = get_uv_meta(max(uv_now, uv_max))
+        uv_col = self._theme_adjust_color(uv_col_raw)
 
         uv_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         uv_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -2180,13 +2331,12 @@ class WeatherPage(Gtk.Box):
 
         uv_vals = Gtk.Label()
         uv_vals.set_markup(
-            f"<small>Aktuell:</small> <b><tt>{uv_now:.1f}</tt></b>   "
-            f"<small>Max:</small> <b><tt>{uv_max:.1f}</tt></b>"
+            f"<small><span alpha='70%'>Aktuell:</span></small> <b><tt>{uv_now:.1f}</tt></b>   "
+            f"<small><span alpha='70%'>Max:</span></small> <b><tt>{uv_max:.1f}</tt></b>"
         )
         uv_vals.set_xalign(0.0)
         uv_block.pack_start(uv_vals, False, False, 0)
 
-        is_future_day = bool(self._focus_date_iso and self._focus_date_iso != date.today().isoformat())
         uv_scale_val = uv_max if is_future_day else uv_now
         uv_scale_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         uv_scale_box.pack_start(
@@ -2234,25 +2384,26 @@ class WeatherPage(Gtk.Box):
         aq_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
         aq_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        aq_hdr_row.pack_start(self._make_drag_handle(), False, False, 0)
         aq_hdr = Gtk.Label()
         aq_hdr.set_markup("<small><b>LUFTQUALITÄT &amp; POLLENFLUG</b></small>")
         aq_hdr.set_xalign(0.0)
         aq_hdr.set_ellipsize(Pango.EllipsizeMode.END)
         aq_hdr.get_style_context().add_class("dim-label")
         aq_hdr_row.pack_start(aq_hdr, True, True, 0)
+        aq_hdr_row.pack_end(self._make_drag_handle(), False, False, 0)
         aq_inner.pack_start(aq_hdr_row, False, False, 0)
 
         aq = snap.get("air_quality") or {}
         eaqi = aq.get("european_aqi")
-        eaqi_lbl, eaqi_col = get_eaqi_meta(eaqi)
+        eaqi_lbl, eaqi_col_raw = get_eaqi_meta(eaqi)
+        eaqi_col = self._theme_adjust_color(eaqi_col_raw)
         eaqi_val_txt = str(round(float(eaqi))) if eaqi is not None else "—"
 
         eaqi_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         eaqi_left = Gtk.Label()
         eaqi_left.set_markup(
             f"<span size='x-large'><b><tt>{GLib.markup_escape_text(eaqi_val_txt)}</tt></b></span> "
-            "<small>EAQI</small>"
+            "<small><span alpha='70%'>EAQI</span></small>"
         )
         eaqi_left.set_xalign(0.0)
         eaqi_right = Gtk.Label()
@@ -2335,7 +2486,8 @@ class WeatherPage(Gtk.Box):
         pollen_grid.set_column_homogeneous(True)
         for idx, (pkey, plabel) in enumerate(pollen_defs):
             pval = pollen_map.get(pkey)
-            p_txt, p_col = get_pollen_meta(pval)
+            p_txt, p_col_raw = get_pollen_meta(pval)
+            p_col = self._theme_adjust_color(p_col_raw)
             prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             prow.get_style_context().add_class("cn-weather-pollen-row")
             pl_name = Gtk.Label()
@@ -2369,17 +2521,20 @@ class WeatherPage(Gtk.Box):
             hourly_slice = hourly_all[start_i : start_i + 24]
             h_heading = "NÄCHSTE 24 STUNDEN"
 
+        sky_col = self._accent_hex("sky")
+        emerald_col = self._accent_hex("emerald")
+
         h_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         h_panel.get_style_context().add_class("cn-panel")
 
-        h_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        h_top.pack_start(self._make_drag_handle(), False, False, 0)
+        h_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         h_lbl = Gtk.Label()
         h_lbl.set_markup(f"<small><b>{GLib.markup_escape_text(h_heading)}</b></small>")
         h_lbl.set_xalign(0.0)
         h_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         h_lbl.get_style_context().add_class("dim-label")
         h_top.pack_start(h_lbl, True, True, 0)
+        h_top.pack_end(self._make_drag_handle(), False, False, 0)
         if self._focus_date_iso:
             reset_h_btn = Gtk.Button.new_with_label("24 Std.")
             reset_h_btn.set_tooltip_text("Zurück zu den nächsten 24 Stunden")
@@ -2389,11 +2544,11 @@ class WeatherPage(Gtk.Box):
 
         h_scroll = Gtk.ScrolledWindow()
         h_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        h_scroll.set_overlay_scrolling(False)
+        h_scroll.set_overlay_scrolling(True)
         h_scroll.set_propagate_natural_width(False)
         h_scroll.set_min_content_width(140)
         h_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        h_strip.set_margin_bottom(8)
+        h_strip.set_margin_bottom(10)
         for idx, h in enumerate(hourly_slice):
             is_now = (not self._focus_date_iso) and idx == 0
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
@@ -2404,7 +2559,9 @@ class WeatherPage(Gtk.Box):
 
             hh_lbl = Gtk.Label()
             if is_now:
-                hh_lbl.set_markup("<small><span foreground='#1E8E5A'><b>Jetzt</b></span></small>")
+                hh_lbl.set_markup(
+                    f"<small><span foreground='{emerald_col}'><b>Jetzt</b></span></small>"
+                )
             else:
                 hh_lbl.set_markup(f"<small><tt>{GLib.markup_escape_text(h['time'][11:16])}</tt></small>")
                 hh_lbl.get_style_context().add_class("dim-label")
@@ -2423,7 +2580,7 @@ class WeatherPage(Gtk.Box):
             mm_part = f" · {precip_mm:.1f}" if precip_mm >= 0.1 else ""
             p_lbl = Gtk.Label()
             p_lbl.set_markup(
-                f"<span size='x-small' foreground='#0284C7'><tt>{rain_p}%{mm_part}</tt></span>"
+                f"<span size='x-small' foreground='{sky_col}'><tt>{rain_p}%{mm_part}</tt></span>"
             )
 
             w_lbl = Gtk.Label()
@@ -2445,17 +2602,19 @@ class WeatherPage(Gtk.Box):
     def _build_daily_card(
         self, daily: list[dict[str, Any]], unit: str, row_cols: int
     ) -> Gtk.Box:
+        sky_col = self._accent_hex("sky")
+
         d_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         d_panel.get_style_context().add_class("cn-panel")
 
-        d_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        d_hdr_row.pack_start(self._make_drag_handle(), False, False, 0)
+        d_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         d_hdr = Gtk.Label()
         d_hdr.set_markup("<small><b>7-TAGE-VORHERSAGE</b></small>")
         d_hdr.set_xalign(0.0)
         d_hdr.set_ellipsize(Pango.EllipsizeMode.END)
         d_hdr.get_style_context().add_class("dim-label")
         d_hdr_row.pack_start(d_hdr, True, True, 0)
+        d_hdr_row.pack_end(self._make_drag_handle(), False, False, 0)
         if row_cols <= 2:
             d_hint = Gtk.Label()
             d_hint.set_markup(
@@ -2487,17 +2646,9 @@ class WeatherPage(Gtk.Box):
             if is_sel:
                 row_btn.get_style_context().add_class("cn-weather-day-row-selected")
 
-            r_box = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL,
-                spacing=14 if row_cols == 1 else (10 if row_cols == 2 else 8),
-            )
-
             day_title, short_date = _format_day_row_labels(d_iso)
             day_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-            if row_cols == 1:
-                day_col.set_size_request(210, -1)
-            elif row_cols == 2:
-                day_col.set_size_request(124, -1)
+            day_col.set_valign(Gtk.Align.CENTER)
             dt_l = Gtk.Label()
             dt_l.set_markup(f"<b>{GLib.markup_escape_text(day_title)}</b>")
             dt_l.set_xalign(0.0)
@@ -2513,7 +2664,7 @@ class WeatherPage(Gtk.Box):
             day_col.pack_start(ds_l, False, False, 0)
 
             icon_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-            icon_box.set_size_request(44 if row_cols == 1 else 34, -1)
+            icon_box.set_valign(Gtk.Align.CENTER)
             icon_box.pack_start(
                 WeatherIconWidget(dwmo["icon_key"], size=32 if row_cols <= 2 else 28),
                 True,
@@ -2521,34 +2672,11 @@ class WeatherPage(Gtk.Box):
                 0,
             )
 
-            r_box.pack_start(day_col, row_cols >= 3, row_cols >= 3, 0)
-            r_box.pack_start(icon_box, False, False, 0)
-
-            if row_cols <= 2:
-                rain_prob = int(day_item["precipitation_probability_max"])
-                rain_sum = float(day_item["precipitation_sum"])
-                rain_suffix = (
-                    f" <span alpha='65%'>· {rain_sum:.1f} mm</span>"
-                    if (rain_sum >= 0.1 and row_cols == 1)
-                    else ""
-                )
-                rain_l = Gtk.Label()
-                rain_l.set_markup(
-                    f"<small><span foreground='#0284C7'><tt>{rain_prob}%</tt></span>{rain_suffix}</small>"
-                )
-                rain_l.set_xalign(0.0)
-                rain_l.set_size_request(130 if row_cols == 1 else 46, -1)
-                r_box.pack_start(rain_l, False, False, 0)
-
-            if row_cols == 1:
-                wind_l = Gtk.Label()
-                wind_l.set_markup(f"<small><tt>{round(day_item['wind_gusts_max'])} km/h</tt></small>")
-                wind_l.set_xalign(0.0)
-                wind_l.set_size_request(82, -1)
-                wind_l.get_style_context().add_class("dim-label")
-                r_box.pack_start(wind_l, False, False, 0)
-
-            temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8 if row_cols <= 2 else 4)
+            temp_box = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL,
+                spacing=8 if row_cols <= 2 else 4,
+            )
+            temp_box.set_valign(Gtk.Align.CENTER)
             tmin_l = Gtk.Label()
             tmin_l.set_markup(
                 f"<small><tt>{GLib.markup_escape_text(format_temp(day_item['temp_min'], unit, False))}</tt></small>"
@@ -2572,13 +2700,57 @@ class WeatherPage(Gtk.Box):
                     week_min,
                     week_max,
                 )
-                range_bar.set_size_request(70 if row_cols == 1 else 46, 7)
+                range_bar.set_size_request(60 if row_cols == 1 else 44, 7)
                 temp_box.pack_start(range_bar, True, True, 0)
             temp_box.pack_start(tmax_l, False, False, 0)
 
-            r_box.pack_start(temp_box, row_cols <= 2, row_cols <= 2, 0)
+            if row_cols <= 2:
+                r_grid = Gtk.Grid(column_spacing=10)
+                r_grid.set_column_homogeneous(True)
 
-            row_btn.add(r_box)
+                rain_prob = int(day_item["precipitation_probability_max"])
+                rain_sum = float(day_item["precipitation_sum"])
+                rain_suffix = (
+                    f" <span alpha='65%'>· {rain_sum:.1f} mm</span>"
+                    if (rain_sum >= 0.1 and row_cols == 1)
+                    else ""
+                )
+                rain_l = Gtk.Label()
+                rain_l.set_markup(
+                    f"<small><span foreground='{sky_col}'><tt>{rain_prob}%</tt></span>{rain_suffix}</small>"
+                )
+                rain_l.set_xalign(0.0)
+                rain_l.set_valign(Gtk.Align.CENTER)
+                rain_l.set_ellipsize(Pango.EllipsizeMode.END)
+
+                if row_cols == 1:
+                    wind_l = Gtk.Label()
+                    wind_l.set_markup(
+                        f"<small><tt>{round(day_item['wind_gusts_max'])} km/h</tt></small>"
+                    )
+                    wind_l.set_xalign(0.0)
+                    wind_l.set_valign(Gtk.Align.CENTER)
+                    wind_l.get_style_context().add_class("dim-label")
+
+                    r_grid.attach(day_col, 0, 0, 3, 1)
+                    r_grid.attach(icon_box, 3, 0, 1, 1)
+                    r_grid.attach(rain_l, 4, 0, 2, 1)
+                    r_grid.attach(wind_l, 6, 0, 2, 1)
+                    r_grid.attach(temp_box, 8, 0, 4, 1)
+                else:
+                    r_grid.attach(day_col, 0, 0, 4, 1)
+                    r_grid.attach(icon_box, 4, 0, 1, 1)
+                    r_grid.attach(rain_l, 5, 0, 2, 1)
+                    r_grid.attach(temp_box, 7, 0, 5, 1)
+
+                row_btn.add(r_grid)
+            else:
+                r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                r_box.pack_start(day_col, True, True, 0)
+                r_box.pack_start(icon_box, False, False, 0)
+                r_box.pack_end(temp_box, False, False, 0)
+                row_btn.add(r_box)
+
             row_btn.connect("clicked", self._on_select_day_row, d_iso)
             rows_box.pack_start(row_btn, False, False, 0)
 
@@ -2595,10 +2767,13 @@ class WeatherPage(Gtk.Box):
         active_loc = self.get_active_location()
         layout = self._get_weather_layout()
 
+        self._cancel_drop_clear()
         self._reset_layout_btn.set_visible(not is_default_weather_layout(layout))
         self._dragging_widget_id = None
-        self._row_gap_widgets = []
-        self._col_gap_widgets = []
+        self._active_drop_target = None
+        self._row_placeholder_widgets = []
+        self._col_placeholder_widgets = {}
+        self._current_layout = layout
         self._row_size_groups = []
 
         # Vertikale Orts-Liste in der Seitenleiste aktualisieren
@@ -2787,36 +2962,31 @@ class WeatherPage(Gtk.Box):
                 return self._build_hourly_card(snap, unit)
             return self._build_daily_card(daily, unit, row_cols)
 
-        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        grid_box.pack_start(self._build_row_gap(0, is_edge=True), False, False, 0)
+        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        grid_box.pack_start(self._build_row_placeholder(0), False, False, 0)
 
         for r_idx, row_ids in enumerate(layout):
             row_cols = len(row_ids)
-            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row_box.set_homogeneous(False)
             row_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
             self._row_size_groups.append(row_size_group)
 
-            row_box.pack_start(self._build_col_gap(r_idx, 0, is_edge=True), False, False, 0)
+            row_box.pack_start(self._build_col_placeholder(r_idx, 0), False, False, 0)
             for c_idx, wid in enumerate(row_ids):
                 panel = _build_card_for_id(wid, row_cols)
                 wrapped = self._wrap_draggable_card(wid, panel, r_idx, c_idx)
                 row_size_group.add_widget(wrapped)
                 row_box.pack_start(wrapped, True, True, 0)
                 row_box.pack_start(
-                    self._build_col_gap(r_idx, c_idx + 1, is_edge=(c_idx == row_cols - 1)),
+                    self._build_col_placeholder(r_idx, c_idx + 1),
                     False,
                     False,
                     0,
                 )
 
             grid_box.pack_start(row_box, False, False, 0)
-            grid_box.pack_start(
-                self._build_row_gap(r_idx + 1, is_edge=(r_idx == len(layout) - 1)),
-                False,
-                False,
-                0,
-            )
+            grid_box.pack_start(self._build_row_placeholder(r_idx + 1), False, False, 0)
 
         self._body.pack_start(grid_box, False, False, 0)
         self._body.show_all()

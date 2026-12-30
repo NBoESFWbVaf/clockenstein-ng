@@ -1,3 +1,16 @@
+clockenstein-ng (1.23.0-1) unstable; urgency=medium
+
+  * Wetteransicht (GTK3 & Web-Vorschau): Dynamische Kanban-artige
+    Platzhalteflaechen beim Verschieben von Spalten und Zeilen inklusive
+    No-Op-Unterdrueckung und Anti-Flacker-Timer in GTK3.
+  * Visuelle Angleichung zwischen GTK3-App und Web-Vorschau: einheitliche
+    Ziehgriffe oben rechts, kontrastreiche Dark-Theme-Akzente (Regen-% und
+    Status-Labels), proportionales 12-Spalten-Raster in der 7-Tage-Vorhersage,
+    dunkel-angepasste EAQI-/UV-Skalenmarker, Overlay-Scrollbar im
+    24-Stunden-Streifen und konsistentes heutiges UV-Tagesmaximum.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 11:05:00 +0100
+
 clockenstein-ng (1.22.0-1) unstable; urgency=medium
 
   * Wetteransicht (GTK3 & Web-Vorschau): Alle Spalten/Module lassen sich nun

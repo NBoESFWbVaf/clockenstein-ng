@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Kanban-artige Platzhalteflächen beim Drag-and-Drop in der Wetteransicht (GTK3 & Web-Vorschau):** Beim Verschieben einer Wetter-Kachel öffnet sich nun dynamisch genau an der aktiven Zielposition eine gestrichelte smaragdgrüne Platzhaltefläche (Spalten-Platzhalter daneben oder Zeilen-Platzhalter darüber/darunter) und schiebt benachbarte Karten flüssig beiseite — identisch zum Kanban-Board und ohne unnötige No-Op-Slots.
+- **Visuelle Angleichung von GTK3-App & Web-Vorschau (insbesondere Dark-Theme):**
+  - Ziehgriffe (`⋮⋮`) sitzen in allen fünf Wetterkarten einheitlich oben rechts; der Ortsname in „Aktuelles Wetter“ schließt linksbündig ab.
+  - Kontraststarke Dark-Theme-Akzentfarben in GTK3 (u. a. helles Himmelblau `#38BDF8` für Regenwahrscheinlichkeiten und helles Smaragdgrün `#34D399` für Status-Badges) sowie dunkel-angepasster Marker-Ring auf den EAQI- und UV-Farbskalen.
+  - Proportionales 12-Spalten-Raster in der 7-Tage-Vorhersage (kein überbreiter Temperaturbalken mehr), feinere Werte-Hierarchie bei den Kennzahlen, dezente Overlay-Scrollbar im 24-Stunden-Streifen und konsistentes heutiges UV-Tagesmaximum (`Max ≥ Aktuell`).
+
 ## [1.22.0] - 2026-12-30
 
 ### Hinzugefügt & Verbessert

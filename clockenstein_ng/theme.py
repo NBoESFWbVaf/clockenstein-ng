@@ -408,12 +408,12 @@ _GTK3_APP_CSS = b"""
 }
 
 .cn-weather-card-dragging {
-    opacity: 0.55;
+    opacity: 0.52;
 }
 
 .cn-weather-drag-handle {
-    opacity: 0.55;
-    padding: 0px 4px;
+    opacity: 0.52;
+    padding: 2px 5px;
     border-radius: 4px;
     font-weight: 700;
 }
@@ -423,72 +423,10 @@ _GTK3_APP_CSS = b"""
     background-color: alpha(@theme_fg_color, 0.08);
 }
 
-.cn-weather-row-gap {
-    min-height: 12px;
-    border-radius: 6px;
-    background-color: transparent;
-}
-
-.cn-weather-row-gap-edge {
-    min-height: 10px;
-    border-radius: 6px;
-    background-color: transparent;
-}
-
-.cn-weather-row-gap-dragging {
-    min-height: 18px;
-    border: 1px dashed alpha(@borders, 0.75);
-    background-color: alpha(@theme_bg_color, 0.35);
-    border-radius: 6px;
-}
-
-.cn-weather-row-gap-active {
-    min-height: 28px;
+.cn-weather-drop-placeholder {
+    border-radius: 8px;
     border: 2px dashed #1E8E5A;
-    background-color: alpha(#1E8E5A, 0.16);
-    border-radius: 6px;
-}
-
-.cn-weather-col-gap {
-    min-width: 12px;
-    border-radius: 6px;
-    background-color: transparent;
-}
-
-.cn-weather-col-gap-edge {
-    min-width: 8px;
-    border-radius: 6px;
-    background-color: transparent;
-}
-
-.cn-weather-col-gap-dragging {
-    min-width: 16px;
-    border: 1px dashed alpha(@borders, 0.75);
-    background-color: alpha(@theme_bg_color, 0.35);
-    border-radius: 6px;
-}
-
-.cn-weather-col-gap-active {
-    min-width: 24px;
-    border: 2px dashed #1E8E5A;
-    background-color: alpha(#1E8E5A, 0.16);
-    border-radius: 6px;
-}
-
-.cn-weather-card-drop-left {
-    box-shadow: inset 3px 0 0 0 #1E8E5A;
-}
-
-.cn-weather-card-drop-right {
-    box-shadow: inset -3px 0 0 0 #1E8E5A;
-}
-
-.cn-weather-card-drop-top {
-    box-shadow: inset 0 3px 0 0 #1E8E5A;
-}
-
-.cn-weather-card-drop-bottom {
-    box-shadow: inset 0 -3px 0 0 #1E8E5A;
+    background-color: alpha(#1E8E5A, 0.14);
 }
 """
 
