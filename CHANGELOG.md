@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Ortsverwaltung in der Wetter-Seitenleiste (GTK3 & Web-Vorschau):** In der Wetteransicht werden die Mini-Kalender in der linken Seitenleiste ausgeblendet; stattdessen sitzen dort nun übersichtlich die gespeicherten Orte inklusive „Aktualisieren“, „Stand …“-Zeitstempel und „+ Ort hinzufügen“ mit integrierter Ortssuche.
+- **UV-Index-Farbskala mit beweglichem Marker (GTK3 & Web-Vorschau):** Zeigt im Bereich „Sonne & UV-Index“ eine durchgängige WHO-Farbskala von „Niedrig“ (Grün) über „Hoch“ (Orange) bis „Extrem“ (Violett) mit beweglichem Marker für den aktuellen UV-Wert sowie optionaler Tagesmaximum-Markierung.
+
 ## [1.20.1] - 2026-12-30
 
 ### Behoben

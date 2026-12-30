@@ -38,6 +38,7 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   deckSidebarSlotRef?: (node: HTMLDivElement | null) => void;
+  weatherSidebarSlotRef?: (node: HTMLDivElement | null) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -57,6 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
   deckSidebarSlotRef,
+  weatherSidebarSlotRef,
 }) => {
   const [miniMonthDate, setMiniMonthDate] = React.useState<Date>(
     () => new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)
@@ -149,6 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const isDeckSection = activeSection === 'deck';
+  const isWeatherSection = activeSection === 'weather';
 
   return (
     <>
@@ -201,10 +204,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Contextual Middle Area: Deck Boards Sidebar (in Deck view) or Mini Calendars */}
+        {/* Contextual Middle Area: Deck Boards, Weather Locations, or Mini Calendars */}
         {isDeckSection ? (
           <div
             ref={deckSidebarSlotRef}
+            className="flex-1 min-h-0 flex flex-col overflow-hidden select-text"
+          />
+        ) : isWeatherSection ? (
+          <div
+            ref={weatherSidebarSlotRef}
             className="flex-1 min-h-0 flex flex-col overflow-hidden select-text"
           />
         ) : (

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ChevronDown,
@@ -73,6 +74,8 @@ interface WeatherWorkspaceProps {
   onAddLocation: (loc: Omit<WeatherLocation, 'isDefault'>) => void;
   onRemoveLocation: (locationId: string) => void;
   onSetDefaultLocation: (locationId: string) => void;
+  sidebarPortalTarget?: HTMLDivElement | null;
+  onCloseMobileSidebar?: () => void;
 }
 
 function formatClockHHMM(iso: string | undefined): string {
@@ -141,6 +144,8 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   onAddLocation,
   onRemoveLocation,
   onSetDefaultLocation,
+  sidebarPortalTarget,
+  onCloseMobileSidebar,
 }) => {
   const defaultLocation = useMemo(
     () => locations.find((l) => l.isDefault) || locations[0] || null,
@@ -303,190 +308,209 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())} Uhr`;
   }, [snapshot?.fetchedAt]);
 
-  return (
-    <div className="h-full overflow-y-auto bg-slate-50 dark:bg-[#0B1117]">
-      <div className="max-w-7xl mx-auto p-4 lg:p-6 space-y-5">
-        {/* Location Switcher & Actions Bar */}
-        <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              {locations.map((loc) => {
-                const isActive = activeLocation?.id === loc.id;
-                const locSnap = snapshots[loc.id];
-                const hasAlerts = (locSnap?.alerts.length || 0) > 0;
-                return (
-                  <div
-                    key={loc.id}
-                    className={`inline-flex items-center rounded-lg border text-xs transition-colors ${
-                      isActive
-                        ? 'border-emerald-600/60 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D131B] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
+  const sidebarLocationsPanel = (
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Sidebar Header: ORTE + Aktualisieren + Stand */}
+      <div className="px-3.5 pt-3.5 pb-2.5 border-b border-slate-200/80 dark:border-slate-800 space-y-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Orte
+          </span>
+          {activeLocation && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => onRefreshLocation(activeLocation)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Aktualisieren</span>
+            </button>
+          )}
+        </div>
+        {fetchedTimeLabel && (
+          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            Stand {fetchedTimeLabel}
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable Locations List + Add Location & Inline Search */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+        <div className="space-y-1.5">
+          {locations.map((loc) => {
+            const isActive = activeLocation?.id === loc.id;
+            const locSnap = snapshots[loc.id];
+            const hasAlerts = (locSnap?.alerts.length || 0) > 0;
+            return (
+              <div
+                key={loc.id}
+                className={`flex items-center gap-1 rounded-lg border text-xs transition-colors ${
+                  isActive
+                    ? 'border-emerald-600/60 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100'
+                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0D131B] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveLocationId(loc.id);
+                    setSelectedDayDate(null);
+                    onClearFocusDate();
+                    onCloseMobileSidebar?.();
+                  }}
+                  className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    {loc.isDefault && (
+                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
+                    )}
+                    <span className="font-medium truncate">{loc.name}</span>
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    {hasAlerts && (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    )}
+                    {locSnap && (
+                      <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                        {formatTemp(locSnap.current.temperature, unit, false)}
+                      </span>
+                    )}
+                  </span>
+                </button>
+
+                {!loc.isDefault && (
+                  <button
+                    type="button"
+                    title="Als Standard-Standort festlegen"
+                    aria-label={`${loc.name} als Standard-Standort festlegen`}
+                    onClick={() => onSetDefaultLocation(loc.id)}
+                    className="p-1 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer shrink-0"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLocationId(loc.id);
-                        setSelectedDayDate(null);
-                        onClearFocusDate();
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-medium cursor-pointer"
-                    >
-                      {loc.isDefault && (
-                        <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
-                      )}
-                      <span className="truncate max-w-[140px]">{loc.name}</span>
-                      {locSnap && (
-                        <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-                          {formatTemp(locSnap.current.temperature, unit, false)}
-                        </span>
-                      )}
-                      {hasAlerts && (
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                      )}
-                    </button>
+                    <Star className="w-3 h-3" />
+                  </button>
+                )}
 
-                    {!loc.isDefault && (
-                      <button
-                        type="button"
-                        title="Als Standard-Standort festlegen"
-                        aria-label={`${loc.name} als Standard-Standort festlegen`}
-                        onClick={() => onSetDefaultLocation(loc.id)}
-                        className="p-1 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer"
-                      >
-                        <Star className="w-3 h-3" />
-                      </button>
-                    )}
+                {locations.length > 1 && (
+                  <button
+                    type="button"
+                    title="Standort entfernen"
+                    aria-label={`${loc.name} entfernen`}
+                    onClick={() => onRemoveLocation(loc.id)}
+                    className="p-1 pr-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-                    {locations.length > 1 && (
-                      <button
-                        type="button"
-                        title="Standort entfernen"
-                        aria-label={`${loc.name} entfernen`}
-                        onClick={() => onRemoveLocation(loc.id)}
-                        className="p-1 pr-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+        <button
+          type="button"
+          onClick={() => setSearchOpen((v) => !v)}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Ort hinzufügen</span>
+        </button>
 
+        {/* Inline Open-Meteo Geocoding Search inside Sidebar */}
+        {searchOpen && (
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Ort suchen…"
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+              />
               <button
                 type="button"
-                onClick={() => setSearchOpen((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                aria-label="Suche schließen"
+                onClick={() => {
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                  setSearchResults([]);
+                }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Ort hinzufügen</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {fetchedTimeLabel && (
-                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  Stand {fetchedTimeLabel}
-                </span>
-              )}
-              {activeLocation && (
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => onRefreshLocation(activeLocation)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                  <span>Aktualisieren</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Inline Open-Meteo Geocoding Search */}
-          {searchOpen && (
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Stadt oder Postleitzahl suchen (z. B. Hamburg, München, Wien, Zürich)..."
-                  className="w-full pl-9 pr-9 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
-                />
-                <button
-                  type="button"
-                  aria-label="Suche schließen"
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setSearchQuery('');
-                    setSearchResults([]);
-                  }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+            {searchLoading && (
+              <div className="flex items-center gap-1.5 px-1 py-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Suche Orte…</span>
               </div>
+            )}
 
-              {searchLoading && (
-                <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Suche Orte über Open-Meteo…</span>
-                </div>
-              )}
+            {searchError && (
+              <div className="px-1 py-1 text-[11px] text-rose-600 dark:text-rose-400">
+                {searchError}
+              </div>
+            )}
 
-              {searchError && (
-                <div className="px-2 py-1.5 text-xs text-rose-600 dark:text-rose-400">
-                  {searchError}
-                </div>
-              )}
-
-              {!searchLoading && searchResults.length > 0 && (
-                <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-[#0D131B]">
-                  {searchResults.map((res) => {
-                    const alreadyAdded = locations.some((l) => l.id === res.id);
-                    return (
-                      <button
-                        key={res.id}
-                        type="button"
-                        onClick={() => handleSelectGeocodingResult(res)}
-                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                              {res.name}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                              {[res.admin1, res.country].filter(Boolean).join(' · ')}
-                            </div>
-                          </div>
+            {!searchLoading && searchResults.length > 0 && (
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-[#0D131B]">
+                {searchResults.slice(0, 6).map((res) => {
+                  const alreadyAdded = locations.some((l) => l.id === res.id);
+                  return (
+                    <button
+                      key={res.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectGeocodingResult(res);
+                        onCloseMobileSidebar?.();
+                      }}
+                      className="w-full px-2.5 py-2 text-left flex items-start justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {res.name}
                         </div>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                          {alreadyAdded
-                            ? 'Bereits gespeichert'
-                            : `${res.latitude.toFixed(2)}°, ${res.longitude.toFixed(2)}°`}
-                        </span>
-                      </button>
-                    );
-                  })}
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {[res.admin1, res.country].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium shrink-0 mt-0.5">
+                        {alreadyAdded ? 'Aktiv' : '+'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {!searchLoading &&
+              !searchError &&
+              searchQuery.trim().length >= 2 &&
+              searchResults.length === 0 && (
+                <div className="px-1 py-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Keine passenden Orte gefunden.
                 </div>
               )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
-              {!searchLoading &&
-                !searchError &&
-                searchQuery.trim().length >= 2 &&
-                searchResults.length === 0 && (
-                  <div className="px-2 py-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    Keine passenden Orte gefunden.
-                  </div>
-                )}
-            </div>
-          )}
-        </section>
+  return (
+    <div className="h-full overflow-y-auto bg-slate-50 dark:bg-[#0B1117]">
+      {sidebarPortalTarget && createPortal(sidebarLocationsPanel, sidebarPortalTarget)}
+      <div className="max-w-7xl mx-auto p-4 lg:p-6 space-y-5">
+        {/* Fallback bar only if sidebar portal is unavailable */}
+        {!sidebarPortalTarget && (
+          <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 overflow-hidden">
+            {sidebarLocationsPanel}
+          </section>
+        )}
 
         {/* Empty State (if no locations exist) */}
         {!activeLocation && (
@@ -863,43 +887,102 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       </div>
 
                       {/* UV Index */}
-                      <div
-                        className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5"
-                        title={WEATHER_ABBR_HELP.UV}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-help">
-                            <Sun className="w-5 h-5 text-amber-500" />
-                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                              UV-Index
-                            </span>
-                          </span>
-                          <span className={`text-xs font-semibold ${uvToneClass}`}>
-                            {uvMeta.label}
-                          </span>
-                        </div>
+                      {(() => {
+                        const isFutureDay = Boolean(selectedDayDate && selectedDayDate !== todayKey);
+                        const uvDisplayVal = isFutureDay
+                          ? maxUv
+                          : currentUv !== null
+                          ? currentUv
+                          : maxUv;
+                        const uvScalePct = Math.max(0, Math.min(100, (uvDisplayVal / 11) * 100));
+                        const uvMaxPct = Math.max(0, Math.min(100, (maxUv / 11) * 100));
+                        const uvDotColor =
+                          uvDisplayVal < 3
+                            ? '#10B981'
+                            : uvDisplayVal < 6
+                            ? '#EAB308'
+                            : uvDisplayVal < 8
+                            ? '#F97316'
+                            : uvDisplayVal < 11
+                            ? '#DC2626'
+                            : '#7C3AED';
+                        const showPeakTick = !isFutureDay && maxUv > uvDisplayVal + 0.35;
 
-                        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
-                          {currentUv !== null && (
-                            <div className="text-xs text-slate-600 dark:text-slate-300">
-                              Aktuell:{' '}
-                              <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                                {currentUv.toFixed(1)}
+                        return (
+                          <div
+                            className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2"
+                            title={WEATHER_ABBR_HELP.UV}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-help">
+                                <Sun className="w-5 h-5 text-amber-500" />
+                                <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                                  UV-Index
+                                </span>
+                              </span>
+                              <span className={`text-xs font-semibold ${uvToneClass}`}>
+                                {uvMeta.label}
                               </span>
                             </div>
-                          )}
-                          <div className="text-xs text-slate-600 dark:text-slate-300">
-                            Max:{' '}
-                            <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                              {maxUv.toFixed(1)}
-                            </span>
-                          </div>
-                        </div>
 
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                          {uvMeta.advice}
-                        </p>
-                      </div>
+                            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
+                              {currentUv !== null && (
+                                <div className="text-xs text-slate-600 dark:text-slate-300">
+                                  Aktuell:{' '}
+                                  <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                    {currentUv.toFixed(1)}
+                                  </span>
+                                </div>
+                              )}
+                              <div className="text-xs text-slate-600 dark:text-slate-300">
+                                Max:{' '}
+                                <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                  {maxUv.toFixed(1)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* UV-Index Color Scale: Niedrig (0) -> Extrem (11+) */}
+                            <div
+                              className="space-y-1 cursor-help"
+                              title={`UV-Index: Aktuell ${currentUv !== null ? currentUv.toFixed(1) : '—'} · Tagesmaximum ${maxUv.toFixed(1)} (${uvMeta.label}) · Skala: 0–2 Niedrig · 3–5 Mäßig · 6–7 Hoch · 8–10 Sehr hoch · 11+ Extrem`}
+                            >
+                              <div className="relative h-4 flex items-center">
+                                <div
+                                  className="w-full h-2 rounded-full shadow-inner"
+                                  style={{
+                                    background:
+                                      'linear-gradient(90deg, #10B981 0%, #EAB308 27%, #F97316 55%, #DC2626 78%, #7C3AED 100%)',
+                                  }}
+                                />
+                                {showPeakTick && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-3.5 rounded-full bg-slate-900/70 dark:bg-white/80"
+                                    style={{ left: `${uvMaxPct}%` }}
+                                  />
+                                )}
+                                <span
+                                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
+                                  style={{
+                                    left: `${uvScalePct}%`,
+                                    backgroundColor: uvDotColor,
+                                  }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                <span>Niedrig</span>
+                                <span>Hoch</span>
+                                <span>Extrem</span>
+                              </div>
+                            </div>
+
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                              {uvMeta.advice}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })()}

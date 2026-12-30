@@ -326,6 +326,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         # Seite 2: Dock-Slot fuer die Deck-Kanban-Boards-Spalte mit allen Funktionen
         self.deck_boards_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.sidebar_content_stack.add_named(self.deck_boards_slot, "deck_boards")
+
+        # Seite 3: Dock-Slot fuer die Wetter-Standorte (Orte, Aktualisieren, Stand, Ort hinzufuegen)
+        self.weather_locations_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.sidebar_content_stack.add_named(self.weather_locations_slot, "weather_locations")
         self.sidebar_content_stack.set_visible_child_name("calendars")
 
         sidebar.pack_start(self.sidebar_content_stack, True, True, 0)
@@ -390,6 +394,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             get_store=lambda: self.store,
             on_mutate=self.persist_and_refresh,
             on_snapshot_updated=self._on_weather_snapshot_updated,
+            external_sidebar=True,
+        )
+        self.weather_locations_slot.pack_start(
+            self.weather_page.get_locations_sidebar_widget(), True, True, 0
         )
         self.settings_page = SettingsPage(
             parent_window=self,
@@ -537,14 +545,18 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         is_cal = self.active_section == "calendar"
         is_settings = self.active_section == "settings"
         is_deck = self.active_section == "deck"
+        is_weather = self.active_section == "weather"
         self.back_to_cal_btn.set_visible(is_settings)
         self.new_ev_btn.set_visible(not is_settings)
         self.quick_btn.set_visible(not is_settings)
         self.sidebar.set_visible(not is_settings)
         if hasattr(self, "sidebar_content_stack"):
-            self.sidebar_content_stack.set_visible_child_name(
-                "deck_boards" if is_deck else "calendars"
-            )
+            if is_deck:
+                self.sidebar_content_stack.set_visible_child_name("deck_boards")
+            elif is_weather:
+                self.sidebar_content_stack.set_visible_child_name("weather_locations")
+            else:
+                self.sidebar_content_stack.set_visible_child_name("calendars")
         self.cal_controls_box.set_visible(is_cal)
         self.section_header_lbl.set_visible(not is_cal)
         ctx = self.settings_btn.get_style_context()

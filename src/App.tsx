@@ -161,6 +161,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [deckSidebarSlot, setDeckSidebarSlot] = useState<HTMLDivElement | null>(null);
+  const [weatherSidebarSlot, setWeatherSidebarSlot] = useState<HTMLDivElement | null>(null);
 
   // Modals
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -1081,6 +1082,7 @@ export default function App() {
             mobileOpen={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
             deckSidebarSlotRef={setDeckSidebarSlot}
+            weatherSidebarSlotRef={setWeatherSidebarSlot}
           />
         )}
 
@@ -1202,6 +1204,8 @@ export default function App() {
               onAddLocation={handleAddWeatherLocation}
               onRemoveLocation={handleRemoveWeatherLocation}
               onSetDefaultLocation={handleSetDefaultWeatherLocation}
+              sidebarPortalTarget={weatherSidebarSlot}
+              onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
             />
           )}
 

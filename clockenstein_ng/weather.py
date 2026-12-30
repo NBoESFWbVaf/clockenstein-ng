@@ -735,6 +735,112 @@ class AirQualityScaleWidget(Gtk.DrawingArea):
         return False
 
 
+class UvIndexScaleWidget(Gtk.DrawingArea):
+    """Farbskala fuer den UV-Index (0 Niedrig -> 11+ Extrem) mit beweglichem Marker."""
+
+    _SCALE_STOPS: tuple[tuple[float, float, float, float], ...] = (
+        (0.00, 0.063, 0.725, 0.506),  # Niedrig (#10B981)
+        (0.27, 0.918, 0.702, 0.031),  # Maessig (#EAB308)
+        (0.55, 0.976, 0.451, 0.086),  # Hoch (#F97316)
+        (0.78, 0.863, 0.149, 0.149),  # Sehr hoch (#DC2626)
+        (1.00, 0.486, 0.227, 0.929),  # Extrem (#7C3AED)
+    )
+
+    def __init__(self, value: float, max_value: float | None = None) -> None:
+        super().__init__()
+        self._value = max(0.0, float(value))
+        self._max_value = max(0.0, float(max_value)) if max_value is not None else None
+        self.set_size_request(120, 18)
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    @staticmethod
+    def _color_for_uv(val: float) -> tuple[float, float, float]:
+        if val < 3.0:
+            return (0.063, 0.725, 0.506)  # #10B981
+        if val < 6.0:
+            return (0.918, 0.702, 0.031)  # #EAB308
+        if val < 8.0:
+            return (0.976, 0.451, 0.086)  # #F97316
+        if val < 11.0:
+            return (0.863, 0.149, 0.149)  # #DC2626
+        return (0.486, 0.227, 0.929)      # #7C3AED
+
+    @classmethod
+    def _sample_gradient(cls, t: float) -> tuple[float, float, float]:
+        t = max(0.0, min(1.0, t))
+        stops = cls._SCALE_STOPS
+        for idx in range(len(stops) - 1):
+            p0, r0, g0, b0 = stops[idx]
+            p1, r1, g1, b1 = stops[idx + 1]
+            if t <= p1:
+                local = 0.0 if p1 <= p0 else (t - p0) / (p1 - p0)
+                return (
+                    r0 + (r1 - r0) * local,
+                    g0 + (g1 - g0) * local,
+                    b0 + (b1 - b0) * local,
+                )
+        _, r_end, g_end, b_end = stops[-1]
+        return (r_end, g_end, b_end)
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
+        w = float(alloc.width)
+        h = float(alloc.height)
+        pad = 7.0
+        bar_w = max(20.0, w - 2.0 * pad)
+        bar_h = 8.0
+        bar_y = (h - bar_h) / 2.0
+
+        cr.save()
+        _rounded_bar(cr, pad, bar_y, bar_w, bar_h, bar_h / 2.0)
+        cr.clip()
+        steps = 64
+        step_w = bar_w / float(steps)
+        for i in range(steps):
+            t = (i + 0.5) / float(steps)
+            r, g, b = self._sample_gradient(t)
+            cr.set_source_rgb(r, g, b)
+            cr.rectangle(pad + i * step_w, bar_y, step_w + 0.75, bar_h)
+            cr.fill()
+        cr.restore()
+
+        # Optionaler Tagesmaximum-Strich, wenn Max deutlich ueber dem aktuellen Wert liegt
+        if self._max_value is not None and self._max_value > self._value + 0.35:
+            max_frac = max(0.0, min(1.0, self._max_value / 11.0))
+            tx = pad + max_frac * bar_w
+            ctx = widget.get_style_context()
+            fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.75)
+            cr.set_line_width(2.0)
+            cr.move_to(tx, (h - 13.0) / 2.0)
+            cr.line_to(tx, (h + 13.0) / 2.0)
+            cr.stroke()
+
+        frac = max(0.0, min(1.0, self._value / 11.0))
+        mx = pad + frac * bar_w
+        my = h / 2.0
+
+        # Weicher Schatten
+        cr.arc(mx, my + 0.6, 7.2, 0, 2.0 * math.pi)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+        cr.fill()
+
+        # Weisser Aussenring
+        cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill()
+
+        # Farbiger Kern passend zum UV-Wert
+        cr.arc(mx, my, 4.2, 0, 2.0 * math.pi)
+        cr.set_source_rgb(*self._color_for_uv(self._value))
+        cr.fill()
+        return False
+
+
 def search_weather_locations(query: str) -> list[dict[str, Any]]:
     q = query.strip()
     if len(q) < 2:
@@ -1131,11 +1237,13 @@ class WeatherPage(Gtk.Box):
         get_store: Callable[[], dict[str, Any]],
         on_mutate: Callable[[], None],
         on_snapshot_updated: Callable[[str, dict[str, Any]], None],
+        external_sidebar: bool = False,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._get_store = get_store
         self._on_mutate = on_mutate
         self._on_snapshot_updated = on_snapshot_updated
+        self._external_sidebar = external_sidebar
 
         self._snapshots: dict[str, dict[str, Any]] = load_weather_cache()
         self._loading_ids: set[str] = set()
@@ -1148,69 +1256,93 @@ class WeatherPage(Gtk.Box):
 
         self.connect("destroy", self._on_destroy)
 
-        # Obere Standort- & Aktionsleiste in eigener Karte (wie Web-Vorschau)
-        bar_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        bar_outer.get_style_context().add_class("cn-panel")
-        bar_outer.get_style_context().add_class("cn-weather-bar")
-        bar_outer.set_margin_start(18)
-        bar_outer.set_margin_end(18)
-        bar_outer.set_margin_top(14)
-        bar_outer.set_margin_bottom(10)
+        # Seitenleisten-Widget fuer Orte, Aktualisieren, Stand & Ort hinzufuegen
+        sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._sidebar_widget = sidebar_box
 
-        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sb_hdr_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        sb_hdr_wrap.set_margin_start(12)
+        sb_hdr_wrap.set_margin_end(12)
+        sb_hdr_wrap.set_margin_top(10)
+        sb_hdr_wrap.set_margin_bottom(8)
 
-        self._loc_buttons_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        loc_scroll = Gtk.ScrolledWindow()
-        loc_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        loc_scroll.set_overlay_scrolling(False)
-        loc_scroll.set_hexpand(True)
-        loc_scroll.add(self._loc_buttons_box)
-        top_bar.pack_start(loc_scroll, True, True, 0)
-
-        self._stand_lbl = Gtk.Label()
-        self._stand_lbl.get_style_context().add_class("cn-mono")
-        self._stand_lbl.get_style_context().add_class("dim-label")
-        top_bar.pack_end(self._stand_lbl, False, False, 4)
+        sb_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sb_title = Gtk.Label()
+        sb_title.set_markup("<small><b>ORTE</b></small>")
+        sb_title.set_xalign(0.0)
+        sb_title.get_style_context().add_class("dim-label")
+        sb_hdr_row.pack_start(sb_title, True, True, 0)
 
         self._refresh_btn = Gtk.Button.new_with_label("Aktualisieren")
         self._refresh_btn.connect("clicked", lambda *_: self.refresh_active_location(force=True))
-        top_bar.pack_end(self._refresh_btn, False, False, 0)
+        sb_hdr_row.pack_end(self._refresh_btn, False, False, 0)
+        sb_hdr_wrap.pack_start(sb_hdr_row, False, False, 0)
 
-        bar_outer.pack_start(top_bar, False, False, 0)
+        self._stand_lbl = Gtk.Label()
+        self._stand_lbl.set_xalign(0.0)
+        self._stand_lbl.get_style_context().add_class("cn-mono")
+        self._stand_lbl.get_style_context().add_class("dim-label")
+        sb_hdr_wrap.pack_start(self._stand_lbl, False, False, 0)
 
-        # Inline-Ortssuche (Open-Meteo Geocoding)
+        sidebar_box.pack_start(sb_hdr_wrap, False, False, 0)
+        sidebar_box.pack_start(
+            Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0
+        )
+
+        sb_scroll = Gtk.ScrolledWindow()
+        sb_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sb_scroll.set_overlay_scrolling(False)
+
+        sb_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sb_inner.set_margin_start(10)
+        sb_inner.set_margin_end(10)
+        sb_inner.set_margin_top(10)
+        sb_inner.set_margin_bottom(10)
+
+        self._loc_buttons_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sb_inner.pack_start(self._loc_buttons_box, False, False, 0)
+
+        self._add_loc_btn = Gtk.Button.new_with_label("+ Ort hinzufügen")
+        self._add_loc_btn.connect("clicked", self._on_toggle_search)
+        sb_inner.pack_start(self._add_loc_btn, False, False, 2)
+
+        # Inline-Ortssuche (Open-Meteo Geocoding) direkt in der Seitenleiste
         self._search_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._search_panel.set_no_show_all(True)
 
         self._search_panel.pack_start(
             Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2
         )
-        s_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._search_entry = Gtk.Entry()
-        self._search_entry.set_placeholder_text(
-            "Stadt oder Ort suchen (z. B. Hamburg, München, Wien)…"
-        )
+        self._search_entry.set_placeholder_text("Ort suchen (z. B. Hamburg)…")
         self._search_entry.connect("activate", self._on_run_search)
+        self._search_panel.pack_start(self._search_entry, False, False, 0)
+
+        s_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         s_go = Gtk.Button.new_with_label("Suchen")
         s_go.get_style_context().add_class("cn-primary-btn")
         s_go.connect("clicked", self._on_run_search)
         s_close = Gtk.Button.new_with_label("Schließen")
         s_close.connect("clicked", self._on_toggle_search)
-        s_row.pack_start(self._search_entry, True, True, 0)
-        s_row.pack_start(s_go, False, False, 0)
-        s_row.pack_start(s_close, False, False, 0)
-        self._search_panel.pack_start(s_row, False, False, 0)
+        s_btn_row.pack_start(s_go, True, True, 0)
+        s_btn_row.pack_end(s_close, False, False, 0)
+        self._search_panel.pack_start(s_btn_row, False, False, 0)
 
         self._search_status_lbl = Gtk.Label()
         self._search_status_lbl.set_xalign(0.0)
+        self._search_status_lbl.set_line_wrap(True)
         self._search_status_lbl.get_style_context().add_class("dim-label")
         self._search_panel.pack_start(self._search_status_lbl, False, False, 0)
 
         self._search_results_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self._search_panel.pack_start(self._search_results_box, False, False, 0)
-        bar_outer.pack_start(self._search_panel, False, False, 0)
+        sb_inner.pack_start(self._search_panel, False, False, 0)
 
-        self.pack_start(bar_outer, False, False, 0)
+        sb_scroll.add(sb_inner)
+        sidebar_box.pack_start(sb_scroll, True, True, 0)
+
+        if not self._external_sidebar:
+            self.pack_start(sidebar_box, False, False, 0)
 
         # Scrollbarer Hauptinhalt
         scrolled = Gtk.ScrolledWindow()
@@ -1219,10 +1351,14 @@ class WeatherPage(Gtk.Box):
         self._body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._body.set_margin_start(18)
         self._body.set_margin_end(18)
-        self._body.set_margin_top(4)
+        self._body.set_margin_top(14 if self._external_sidebar else 4)
         self._body.set_margin_bottom(24)
         scrolled.add(self._body)
         self.pack_start(scrolled, True, True, 0)
+
+    def get_locations_sidebar_widget(self) -> Gtk.Widget:
+        """Liefert das vertikale Orts-Seitenleisten-Widget fuer ClockensteinWindow."""
+        return self._sidebar_widget
 
     def _on_destroy(self, *_args: Any) -> None:
         self._alive = False
@@ -1359,17 +1495,25 @@ class WeatherPage(Gtk.Box):
                     return False
                 self._search_status_lbl.set_text(f"{len(hits)} Treffer:")
                 for item in hits[:6]:
-                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                     sub = ", ".join(p for p in [item.get("admin1"), item.get("country")] if p)
+                    lbl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
                     lbl = Gtk.Label()
-                    lbl.set_markup(
-                        f"<b>{GLib.markup_escape_text(item['name'])}</b>"
-                        + (f"  <small>{GLib.markup_escape_text(sub)}</small>" if sub else "")
-                    )
+                    lbl.set_markup(f"<small><b>{GLib.markup_escape_text(item['name'])}</b></small>")
                     lbl.set_xalign(0.0)
-                    add_b = Gtk.Button.new_with_label("Hinzufügen")
+                    lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    lbl_box.pack_start(lbl, False, False, 0)
+                    if sub:
+                        sub_lbl = Gtk.Label()
+                        sub_lbl.set_markup(f"<span size='x-small'>{GLib.markup_escape_text(sub)}</span>")
+                        sub_lbl.set_xalign(0.0)
+                        sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                        sub_lbl.get_style_context().add_class("dim-label")
+                        lbl_box.pack_start(sub_lbl, False, False, 0)
+                    add_b = Gtk.Button.new_with_label("+")
+                    add_b.set_tooltip_text(f"{item['name']} hinzufügen")
                     add_b.connect("clicked", self._on_add_location_hit, item)
-                    row.pack_start(lbl, True, True, 0)
+                    row.pack_start(lbl_box, True, True, 0)
                     row.pack_end(add_b, False, False, 0)
                     self._search_results_box.pack_start(row, False, False, 0)
                 self._search_results_box.show_all()
@@ -1429,7 +1573,7 @@ class WeatherPage(Gtk.Box):
         locs = self._get_locations()
         active_loc = self.get_active_location()
 
-        # Standort-Leiste aktualisieren (mit direktem Stern & Entfernen + "+ Ort hinzufügen")
+        # Vertikale Orts-Liste in der Seitenleiste aktualisieren
         for ch in self._loc_buttons_box.get_children():
             self._loc_buttons_box.remove(ch)
 
@@ -1439,7 +1583,7 @@ class WeatherPage(Gtk.Box):
             loc_snap = self._snapshots.get(lid)
             has_alerts = bool(loc_snap and loc_snap.get("alerts"))
 
-            chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
             chip.get_style_context().add_class(
                 "cn-weather-loc-chip-active" if is_act else "cn-weather-loc-chip"
             )
@@ -1447,22 +1591,33 @@ class WeatherPage(Gtk.Box):
             main_btn = Gtk.Button()
             main_btn.set_relief(Gtk.ReliefStyle.NONE)
             main_btn.get_style_context().add_class("cn-weather-chip-btn")
+            main_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             star_markup = "<span foreground='#F59E0B'>★</span> " if loc.get("is_default") else ""
-            temp_part = (
-                f"  <span alpha='70%'><tt>{GLib.markup_escape_text(format_temp(loc_snap['current']['temperature'], unit, with_unit=False))}</tt></span>"
-                if loc_snap and loc_snap.get("current")
-                else ""
-            )
-            alert_part = " <span foreground='#D97706'>⚠</span>" if has_alerts else ""
-            lbl = Gtk.Label()
-            lbl.set_markup(
-                f"{star_markup}<b>{GLib.markup_escape_text(loc['name'])}</b>{temp_part}{alert_part}"
+            name_lbl = Gtk.Label()
+            name_lbl.set_markup(
+                f"{star_markup}<b>{GLib.markup_escape_text(loc['name'])}</b>"
                 if is_act
-                else f"{star_markup}{GLib.markup_escape_text(loc['name'])}{temp_part}{alert_part}"
+                else f"{star_markup}{GLib.markup_escape_text(loc['name'])}"
             )
-            main_btn.add(lbl)
+            name_lbl.set_xalign(0.0)
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            main_row.pack_start(name_lbl, True, True, 0)
+
+            right_parts: list[str] = []
+            if has_alerts:
+                right_parts.append("<span foreground='#D97706'>⚠</span>")
+            if loc_snap and loc_snap.get("current"):
+                right_parts.append(
+                    f"<span alpha='75%'><tt>{GLib.markup_escape_text(format_temp(loc_snap['current']['temperature'], unit, with_unit=False))}</tt></span>"
+                )
+            if right_parts:
+                meta_lbl = Gtk.Label()
+                meta_lbl.set_markup(" ".join(right_parts))
+                main_row.pack_end(meta_lbl, False, False, 0)
+
+            main_btn.add(main_row)
             main_btn.connect("clicked", self._on_select_location, lid)
-            chip.pack_start(main_btn, False, False, 0)
+            chip.pack_start(main_btn, True, True, 0)
 
             if not loc.get("is_default"):
                 star_btn = Gtk.Button.new_with_label("☆")
@@ -1482,9 +1637,6 @@ class WeatherPage(Gtk.Box):
 
             self._loc_buttons_box.pack_start(chip, False, False, 0)
 
-        add_loc_btn = Gtk.Button.new_with_label("+ Ort hinzufügen")
-        add_loc_btn.connect("clicked", self._on_toggle_search)
-        self._loc_buttons_box.pack_start(add_loc_btn, False, False, 2)
         self._loc_buttons_box.show_all()
 
         # Hauptbereich neu aufbauen
@@ -1493,8 +1645,9 @@ class WeatherPage(Gtk.Box):
 
         if active_loc is None:
             self._stand_lbl.set_text("")
+            self._refresh_btn.set_sensitive(False)
             empty_lbl = Gtk.Label(
-                label="Noch kein Wetter-Standort gespeichert. Klicke oben auf „+ Ort hinzufügen“, um eine Stadt zu suchen."
+                label="Noch kein Wetter-Standort gespeichert. Klicke links auf „+ Ort hinzufügen“, um eine Stadt zu suchen."
             )
             empty_lbl.set_xalign(0.0)
             empty_lbl.set_line_wrap(True)
@@ -1830,14 +1983,48 @@ class WeatherPage(Gtk.Box):
             f"<small>Max:</small> <b><tt>{uv_max:.1f}</tt></b>"
         )
         uv_vals.set_xalign(0.0)
+        uv_block.pack_start(uv_vals, False, False, 0)
+
+        # Farbskala "Niedrig (0)" -> "Extrem (11+)" mit beweglichem UV-Marker
+        is_future_day = bool(self._focus_date_iso and self._focus_date_iso != date.today().isoformat())
+        uv_scale_val = uv_max if is_future_day else uv_now
+        uv_scale_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        uv_scale_box.pack_start(
+            UvIndexScaleWidget(uv_scale_val, None if is_future_day else uv_max),
+            False,
+            False,
+            0,
+        )
+        uv_scale_labels = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        uv_sl_left = Gtk.Label()
+        uv_sl_left.set_markup("<span size='x-small'>Niedrig</span>")
+        uv_sl_left.set_xalign(0.0)
+        uv_sl_left.get_style_context().add_class("dim-label")
+        uv_sl_mid = Gtk.Label()
+        uv_sl_mid.set_markup("<span size='x-small'>Hoch</span>")
+        uv_sl_mid.set_xalign(0.5)
+        uv_sl_mid.get_style_context().add_class("dim-label")
+        uv_sl_right = Gtk.Label()
+        uv_sl_right.set_markup("<span size='x-small'>Extrem</span>")
+        uv_sl_right.set_xalign(1.0)
+        uv_sl_right.get_style_context().add_class("dim-label")
+        uv_scale_labels.pack_start(uv_sl_left, True, True, 0)
+        uv_scale_labels.pack_start(uv_sl_mid, True, True, 0)
+        uv_scale_labels.pack_end(uv_sl_right, True, True, 0)
+        uv_scale_box.pack_start(uv_scale_labels, False, False, 0)
+        uv_block.pack_start(uv_scale_box, False, False, 0)
+
         uv_tip_l = Gtk.Label()
         uv_tip_l.set_markup(f"<small>{GLib.markup_escape_text(uv_tip)}</small>")
         uv_tip_l.set_xalign(0.0)
         uv_tip_l.set_line_wrap(True)
         uv_tip_l.get_style_context().add_class("dim-label")
-        uv_block.pack_start(uv_vals, False, False, 0)
         uv_block.pack_start(uv_tip_l, False, False, 0)
-        sun_inner.pack_start(_with_tooltip(uv_block, WEATHER_ABBR_HELP["UV"]), False, False, 0)
+        uv_full_tip = (
+            f"UV-Index: Aktuell {uv_now:.1f} · Max {uv_max:.1f} ({uv_lvl})\n"
+            f"{WEATHER_ABBR_HELP['UV']}"
+        )
+        sun_inner.pack_start(_with_tooltip(uv_block, uv_full_tip), False, False, 0)
         sun_panel.pack_start(sun_inner, True, True, 0)
 
         # --- Spalte 3: Luftqualität & Pollenflug ---
