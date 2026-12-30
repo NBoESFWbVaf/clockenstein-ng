@@ -51,6 +51,10 @@ CLOCKENSTEIN_DECK_CSS = b"""
     background-color: @theme_base_color;
     border-right: 1px solid @borders;
 }
+.deck-sidebar-embedded {
+    background-color: transparent;
+    border-right: none;
+}
 .deck-group-sidebar {
     background-color: @theme_base_color;
     border-left: 1px solid @borders;
@@ -127,10 +131,12 @@ class DeckKanbanPage(Gtk.Box):
         self,
         parent_window: Gtk.Window,
         on_card_count_changed: Callable[[], None] | None = None,
+        external_sidebar: bool = False,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._parent_window = parent_window
         self._on_card_count_changed = on_card_count_changed
+        self._external_sidebar = external_sidebar
         self._tr = setup_i18n("de")
 
         cache_dir = Path.home() / ".cache" / "clockenstein-ng"
@@ -219,16 +225,19 @@ class DeckKanbanPage(Gtk.Box):
         toolbar.get_style_context().add_class("deck-embedded-toolbar")
         self._toolbar = toolbar
 
-        self._sidebar_toggle = Gtk.ToggleButton()
-        self._sidebar_toggle.set_active(True)
-        self._sidebar_toggle_icon = Gtk.Image.new_from_icon_name(
-            self._pick_icon_name("pan-start-symbolic", "sidebar-show-symbolic", "view-list-symbolic"),
-            Gtk.IconSize.BUTTON,
-        )
-        self._sidebar_toggle.set_image(self._sidebar_toggle_icon)
-        self._sidebar_toggle.set_tooltip_text(self._tr._("Collapse Boards Sidebar"))
-        self._sidebar_toggle.connect("toggled", self._on_sidebar_toggled)
-        toolbar.pack_start(self._sidebar_toggle, False, False, 0)
+        self._sidebar_toggle: Gtk.ToggleButton | None = None
+        self._sidebar_toggle_icon: Gtk.Image | None = None
+        if not self._external_sidebar:
+            self._sidebar_toggle = Gtk.ToggleButton()
+            self._sidebar_toggle.set_active(True)
+            self._sidebar_toggle_icon = Gtk.Image.new_from_icon_name(
+                self._pick_icon_name("pan-start-symbolic", "sidebar-show-symbolic", "view-list-symbolic"),
+                Gtk.IconSize.BUTTON,
+            )
+            self._sidebar_toggle.set_image(self._sidebar_toggle_icon)
+            self._sidebar_toggle.set_tooltip_text(self._tr._("Collapse Boards Sidebar"))
+            self._sidebar_toggle.connect("toggled", self._on_sidebar_toggled)
+            toolbar.pack_start(self._sidebar_toggle, False, False, 0)
 
         self._active_board_label = Gtk.Label(label="Deck Kanban")
         self._active_board_label.set_xalign(0.0)
@@ -336,20 +345,22 @@ class DeckKanbanPage(Gtk.Box):
         self._error_bar.set_no_show_all(True)
         self.pack_start(self._error_bar, False, False, 0)
 
-        # Main workspace: collapsible 'Meine Boards' sidebar + KanbanBoardViewGtk3
+        # Main workspace: optional internal 'Meine Boards' sidebar + KanbanBoardViewGtk3
         content_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
 
-        self._sidebar_revealer = Gtk.Revealer()
-        self._sidebar_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT)
-        self._sidebar_revealer.set_transition_duration(180)
-        sidebar_widget = self._build_boards_sidebar()
-        sidebar_widget.show_all()
-        self._sidebar_revealer.add(sidebar_widget)
-        self._sidebar_revealer.set_reveal_child(True)
-        self._sidebar_revealer.set_visible(True)
-        self._sidebar_revealer.set_no_show_all(True)
-        self._sidebar_revealer.connect("notify::child-revealed", self._on_sidebar_revealed_changed)
-        content_box.pack_start(self._sidebar_revealer, False, False, 0)
+        self._boards_sidebar_widget = self._build_boards_sidebar(embedded=self._external_sidebar)
+        self._sidebar_revealer: Gtk.Revealer | None = None
+        if not self._external_sidebar:
+            self._sidebar_revealer = Gtk.Revealer()
+            self._sidebar_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT)
+            self._sidebar_revealer.set_transition_duration(180)
+            self._boards_sidebar_widget.show_all()
+            self._sidebar_revealer.add(self._boards_sidebar_widget)
+            self._sidebar_revealer.set_reveal_child(True)
+            self._sidebar_revealer.set_visible(True)
+            self._sidebar_revealer.set_no_show_all(True)
+            self._sidebar_revealer.connect("notify::child-revealed", self._on_sidebar_revealed_changed)
+            content_box.pack_start(self._sidebar_revealer, False, False, 0)
 
         self._board_view = KanbanBoardViewGtk3(
             parent_window=self._parent_window,
@@ -361,10 +372,17 @@ class DeckKanbanPage(Gtk.Box):
         content_box.pack_start(self._board_view, True, True, 0)
         self.pack_start(content_box, True, True, 0)
 
-    def _build_boards_sidebar(self) -> Gtk.Box:
+    def get_boards_sidebar_widget(self) -> Gtk.Box:
+        """Return the Boards sidebar widget for docking into ClockensteinWindow's main sidebar."""
+        return self._boards_sidebar_widget
+
+    def _build_boards_sidebar(self, embedded: bool = False) -> Gtk.Box:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sidebar.set_size_request(236, -1)
+        if not embedded:
+            sidebar.set_size_request(236, -1)
         sidebar.get_style_context().add_class("deck-sidebar")
+        if embedded:
+            sidebar.get_style_context().add_class("deck-sidebar-embedded")
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         top_row.set_margin_start(12)
@@ -558,6 +576,8 @@ class DeckKanbanPage(Gtk.Box):
     # ------------------------------------------------------------------
 
     def _on_sidebar_toggled(self, button: Gtk.ToggleButton) -> None:
+        if self._sidebar_revealer is None or self._sidebar_toggle is None or self._sidebar_toggle_icon is None:
+            return
         expanded = button.get_active()
         if expanded:
             self._sidebar_revealer.set_visible(True)

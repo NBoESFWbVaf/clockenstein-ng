@@ -136,6 +136,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [deckSidebarSlot, setDeckSidebarSlot] = useState<HTMLDivElement | null>(null);
 
   // Modals
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -892,6 +893,7 @@ export default function App() {
             sidebarWidth={settings.sidebarWidth}
             mobileOpen={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
+            deckSidebarSlotRef={setDeckSidebarSlot}
           />
         )}
 
@@ -988,6 +990,8 @@ export default function App() {
               onToggleTheme={(mode) =>
                 setSettings((prev) => ({ ...prev, theme: mode }))
               }
+              sidebarPortalTarget={deckSidebarSlot}
+              onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
             />
           )}
 

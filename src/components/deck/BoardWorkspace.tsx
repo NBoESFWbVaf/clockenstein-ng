@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Archive,
@@ -73,6 +74,7 @@ interface BoardWorkspaceProps {
   clarifyCardIds: number[];
   onParkStack: (stackId: number, insertSlot?: number) => void;
   onUnparkStack: (stackId: number, insertSlot?: number) => void;
+  sidebarPortalTarget?: HTMLElement | null;
   t: TranslationCatalog;
 }
 
@@ -213,6 +215,7 @@ export function BoardWorkspace({
   clarifyCardIds,
   onParkStack,
   onUnparkStack,
+  sidebarPortalTarget,
   t,
 }: BoardWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -951,12 +954,10 @@ export function BoardWorkspace({
           ? t.sidebar.offlineCacheFull
           : t.sidebar.unconfiguredFull;
 
-  return (
-    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
-      <div className="flex-1 flex flex-col lg:flex-row w-full min-h-0 overflow-hidden">
-        {/* Collapsible Left Boards Sidebar ("Meine Boards" / "My Boards") */}
-        {sidebarOpen && (
-        <aside className="w-full lg:w-[260px] shrink-0 overflow-y-auto bg-white dark:bg-[#111821] border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-6">
+  const isDockedSidebar = sidebarPortalTarget !== undefined;
+
+  const boardsSidebarBody = (
+    <>
           <div className="space-y-6">
             {/* Deck Boards Section */}
             <div>
@@ -1306,32 +1307,65 @@ export function BoardWorkspace({
               </p>
             </div>
           </div>
-        </aside>
+    </>
+  );
+
+  return (
+    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
+      {isDockedSidebar &&
+        sidebarPortalTarget &&
+        createPortal(
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col justify-between gap-6">
+            {boardsSidebarBody}
+          </div>,
+          sidebarPortalTarget
+        )}
+      <div className="flex-1 flex flex-col lg:flex-row w-full min-h-0 overflow-hidden">
+        {/* Collapsible Left Boards Sidebar (fallback when not docked into main app sidebar) */}
+        {!isDockedSidebar && sidebarOpen && (
+          <aside className="w-full lg:w-[260px] shrink-0 overflow-y-auto bg-white dark:bg-[#111821] border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-6">
+            {boardsSidebarBody}
+          </aside>
         )}
 
         {/* Main Kanban Viewport */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {/* Workspace Control Toolbar: Left (Boards Toggle + Labels), Center (Cross-Board Search), Right (Controls + Column Group Toggle) */}
+          {/* Workspace Control Toolbar: Left (Active Board / Toggle + Labels), Center (Cross-Board Search), Right (Controls + Column Group Toggle) */}
           <div
             data-segment-id="1"
             className={`bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 ${segOutline}`}
           >
             <SegmentBadge id={1} active={showSegmentOverlay} position="tl" />
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSidebarOpen((prev) => !prev)}
-                title={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
-                aria-label={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {sidebarOpen ? (
-                  <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">{t.sidebar.boards}</span>
-              </button>
+            <div className="flex items-center gap-2 shrink-0 min-w-0">
+              {!isDockedSidebar ? (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen((prev) => !prev)}
+                  title={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
+                  aria-label={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {sidebarOpen ? (
+                    <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">{t.sidebar.boards}</span>
+                </button>
+              ) : (
+                activeBoard && (
+                  <div className="inline-flex items-center gap-2 pr-1 min-w-0 max-w-[200px]">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/15"
+                      style={{ backgroundColor: normalizeBoardHex(activeBoard.color) }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {activeBoard.title}
+                    </span>
+                  </div>
+                )
+              )}
 
               <select
                 aria-label={t.toolbar.allLabels}

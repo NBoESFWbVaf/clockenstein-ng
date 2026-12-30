@@ -22,6 +22,8 @@ interface DeckWorkspaceProps {
   onChangeBoards: React.Dispatch<React.SetStateAction<DeckBoard[]>>;
   resolvedTheme: ThemeMode;
   onToggleTheme: (next: ThemeMode) => void;
+  sidebarPortalTarget?: HTMLElement | null;
+  onCloseMobileSidebar?: () => void;
 }
 
 const DECK_PLUGINS_KEY = 'clockenstein_deck_plugins_v1';
@@ -43,6 +45,8 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   onChangeBoards,
   resolvedTheme,
   onToggleTheme,
+  sidebarPortalTarget,
+  onCloseMobileSidebar,
 }) => {
   const [subView, setSubView] = useState<'board' | 'plugins'>('board');
   const [language, setLanguage] = useState<LanguageCode>('de');
@@ -781,11 +785,21 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
 
   return (
     <div className="h-full min-h-0 flex flex-col overflow-hidden relative">
-      {subView === 'board' ? (
+      <div
+        className={
+          subView === 'board'
+            ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+            : 'hidden'
+        }
+      >
         <BoardWorkspace
           boards={boards}
           activeBoardId={activeBoard?.id ?? activeBoardId}
-          onSelectBoard={setActiveBoardId}
+          onSelectBoard={(boardId) => {
+            setActiveBoardId(boardId);
+            setSubView('board');
+            onCloseMobileSidebar?.();
+          }}
           goaAccount={goaAccount}
           connectionState={connectionState}
           onChangeConnectionState={setConnectionState}
@@ -794,7 +808,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
           language={language}
           onChangeLanguage={setLanguage}
           plugins={plugins}
-          onOpenPluginsView={() => setSubView('plugins')}
+          onOpenPluginsView={() => {
+            setSubView('plugins');
+            onCloseMobileSidebar?.();
+          }}
           onSyncNow={handleSyncNow}
           onMoveCard={handleMoveCard}
           onMoveCardToBoard={handleMoveCardToBoard}
@@ -815,9 +832,12 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
           clarifyCardIds={clarifyCardIds}
           onParkStack={handleParkStack}
           onUnparkStack={handleUnparkStack}
+          sidebarPortalTarget={sidebarPortalTarget}
           t={t}
         />
-      ) : (
+      </div>
+
+      {subView === 'plugins' && (
         <PluginManagerView
           plugins={plugins}
           language={language}
