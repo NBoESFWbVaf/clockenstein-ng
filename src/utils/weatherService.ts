@@ -245,6 +245,75 @@ export function alertMeetsMinSeverity(
   return ALERT_SEVERITY_RANK[severity] >= ALERT_SEVERITY_RANK[minSeverity];
 }
 
+export interface MoonPhaseInfo {
+  phase: number; // 0 = Neumond, 0.25 = Erstes Viertel, 0.5 = Vollmond, 0.75 = Letztes Viertel
+  ageDays: number;
+  illumination: number; // 0..100
+  label: string;
+  nextMilestone: string;
+}
+
+const SYNODIC_MONTH_DAYS = 29.530588853;
+const NEW_MOON_EPOCH_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+
+export function getMoonPhaseInfo(dateIso?: string): MoonPhaseInfo {
+  let targetMs: number;
+  if (dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+    const [y, m, d] = dateIso.split('-').map(Number);
+    targetMs = Date.UTC(y, m - 1, d, 12, 0, 0);
+  } else {
+    const now = new Date();
+    targetMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+  }
+
+  const daysSinceNew = (targetMs - NEW_MOON_EPOCH_MS) / 86_400_000;
+  const ageDays =
+    ((daysSinceNew % SYNODIC_MONTH_DAYS) + SYNODIC_MONTH_DAYS) % SYNODIC_MONTH_DAYS;
+  const phase = ageDays / SYNODIC_MONTH_DAYS;
+  const illumination = Math.round(((1 - Math.cos(2 * Math.PI * phase)) / 2) * 100);
+
+  let label: string;
+  if (phase < 0.035 || phase >= 0.965) {
+    label = 'Neumond';
+  } else if (phase < 0.215) {
+    label = 'Zunehmende Sichel';
+  } else if (phase < 0.285) {
+    label = 'Erstes Viertel';
+  } else if (phase < 0.465) {
+    label = 'Zunehmender Mond';
+  } else if (phase < 0.535) {
+    label = 'Vollmond';
+  } else if (phase < 0.715) {
+    label = 'Abnehmender Mond';
+  } else if (phase < 0.785) {
+    label = 'Letztes Viertel';
+  } else {
+    label = 'Abnehmende Sichel';
+  }
+
+  const daysToFull = Math.max(
+    1,
+    Math.round((((0.5 - phase + 1) % 1) * SYNODIC_MONTH_DAYS))
+  );
+  const daysToNew = Math.max(
+    1,
+    Math.round((((1 - phase) % 1) * SYNODIC_MONTH_DAYS))
+  );
+
+  let nextMilestone: string;
+  if (phase >= 0.465 && phase <= 0.535) {
+    nextMilestone = 'Heute Vollmond';
+  } else if (phase < 0.035 || phase >= 0.965) {
+    nextMilestone = 'Heute Neumond';
+  } else if (daysToFull <= daysToNew) {
+    nextMilestone = `Vollmond in ${daysToFull} ${daysToFull === 1 ? 'Tag' : 'Tagen'}`;
+  } else {
+    nextMilestone = `Neumond in ${daysToNew} ${daysToNew === 1 ? 'Tag' : 'Tagen'}`;
+  }
+
+  return { phase, ageDays, illumination, label, nextMilestone };
+}
+
 function normalizeBrightSkySeverity(raw: string | undefined): WeatherAlertSeverity {
   const s = String(raw || '').toLowerCase();
   if (s === 'extreme') return 'extreme';

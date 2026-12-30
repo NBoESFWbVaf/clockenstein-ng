@@ -12,6 +12,7 @@ import {
 import { AppSettings, ThemeMode } from '../types/clockenstein';
 import { triggerFileDownload } from '../utils/icsUtils';
 import { getAllInstallerArtifacts } from '../utils/linuxInstallerUtils';
+import { APP_VERSION } from '../version';
 
 interface InstallWorkspaceProps {
   settings: AppSettings;
@@ -174,7 +175,7 @@ export const InstallWorkspace: React.FC<InstallWorkspaceProps> = ({
               <span>Weg B: Natives Debian-Paket (.deb) bauen &amp; installieren</span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Baut über <span className="font-mono text-slate-700 dark:text-slate-300">meson.build</span> und <span className="font-mono text-slate-700 dark:text-slate-300">debian/</span> ein reguläres <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein-ng_1.0.0-1_all.deb</span> und installiert es sauber über <span className="font-mono text-slate-700 dark:text-slate-300">apt</span>:
+              Baut über <span className="font-mono text-slate-700 dark:text-slate-300">meson.build</span> und <span className="font-mono text-slate-700 dark:text-slate-300">debian/</span> ein reguläres <span className="font-mono text-slate-700 dark:text-slate-300">clockenstein-ng_{APP_VERSION}-1_all.deb</span> und installiert es sauber über <span className="font-mono text-slate-700 dark:text-slate-300">apt</span>:
             </p>
             <div className="relative p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto">
               <code>./install.sh --deb</code>

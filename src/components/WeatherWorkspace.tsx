@@ -31,13 +31,14 @@ import {
   formatWindDirection,
   getAlertSeverityMeta,
   getEaqiMeta,
+  getMoonPhaseInfo,
   getPollenLevelMeta,
   getUvRiskMeta,
   getWmoWeatherMeta,
   searchWeatherLocations,
   type WeatherGeocodingResult,
 } from '../utils/weatherService';
-import { WeatherIcon } from './WeatherIcon';
+import { MoonPhaseIcon, WeatherIcon } from './WeatherIcon';
 
 interface WeatherWorkspaceProps {
   locations: WeatherLocation[];
@@ -658,8 +659,8 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <WeatherIcon iconKey={curMeta.iconKey} className="w-10 h-10 shrink-0" />
+                        <div className="flex items-center gap-3 shrink-0">
+                          <WeatherIcon iconKey={curMeta.iconKey} className="w-14 h-14 shrink-0" />
                           <div className="font-mono tabular-nums text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
                             {formatTemp(snapshot.current.temperature, unit)}
                           </div>
@@ -751,13 +752,18 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 </h3>
 
                 {todayForecast && (() => {
+                  const activeDay =
+                    (selectedDayDate
+                      ? snapshot.daily.find((d) => d.date === selectedDayDate)
+                      : null) || todayForecast;
                   const daylight = formatDaylightDuration(
-                    todayForecast.sunrise,
-                    todayForecast.sunset
+                    activeDay.sunrise,
+                    activeDay.sunset
                   );
                   const currentUv = snapshot.airQuality?.uvIndex ?? null;
-                  const maxUv = todayForecast.uvIndexMax;
+                  const maxUv = activeDay.uvIndexMax;
                   const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
+                  const moon = getMoonPhaseInfo(activeDay.date);
                   const uvToneClass =
                     uvMeta.tone === 'rose'
                       ? 'text-rose-700 dark:text-rose-400'
@@ -768,20 +774,20 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       : 'text-emerald-700 dark:text-emerald-400';
 
                   return (
-                    <div className="flex-1 flex flex-col justify-between gap-4">
+                    <div className="flex-1 flex flex-col justify-between gap-3.5">
                       {/* Sunrise / Sunset + Daylight bar */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunrise className="w-4 h-4 text-amber-500 shrink-0" />
+                            <Sunrise className="w-5 h-5 text-amber-500 shrink-0" />
                             <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(todayForecast.sunrise)}
+                              {formatClockHHMM(activeDay.sunrise)}
                             </span>
                           </span>
                           <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunset className="w-4 h-4 text-orange-500 shrink-0" />
+                            <Sunset className="w-5 h-5 text-orange-500 shrink-0" />
                             <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(todayForecast.sunset)}
+                              {formatClockHHMM(activeDay.sunset)}
                             </span>
                           </span>
                         </div>
@@ -798,11 +804,33 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         </div>
                       </div>
 
+                      {/* Moon Phase */}
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
+                        <MoonPhaseIcon
+                          phase={moon.phase}
+                          illumination={moon.illumination}
+                          className="w-10 h-10 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {moon.label}
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                              {moon.illumination}%
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            Mondphase · {moon.nextMilestone}
+                          </div>
+                        </div>
+                      </div>
+
                       {/* UV Index */}
                       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
-                            <Sun className="w-4 h-4 text-amber-500" />
+                            <Sun className="w-5 h-5 text-amber-500" />
                             <span>UV-Index</span>
                           </span>
                           <span className={`text-xs font-semibold ${uvToneClass}`}>
@@ -965,7 +993,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                     <div
                       key={pt.time}
                       title={`${hourLabel} Uhr · ${meta.label} · Wind ${Math.round(pt.windSpeed)} km/h`}
-                      className={`w-[74px] shrink-0 rounded-lg border px-2 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center ${
+                      className={`w-[80px] shrink-0 rounded-lg border px-2 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center ${
                         isNow
                           ? 'border-emerald-600/50 bg-emerald-50/50 dark:bg-emerald-950/30'
                           : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]'
@@ -981,7 +1009,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         {isNow ? 'Jetzt' : hourLabel}
                       </span>
 
-                      <WeatherIcon iconKey={meta.iconKey} className="w-5 h-5" />
+                      <WeatherIcon iconKey={meta.iconKey} className="w-8 h-8" />
 
                       <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {formatTemp(pt.temperature, unit, false)}
@@ -1038,7 +1066,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       onClick={() =>
                         setSelectedDayDate((prev) => (prev === day.date ? null : day.date))
                       }
-                      className={`w-full py-2.5 px-2.5 -mx-2.5 rounded-lg grid grid-cols-[minmax(120px,1.2fr)_32px_minmax(70px,0.8fr)_minmax(76px,0.8fr)_minmax(130px,1.4fr)] items-center gap-2 text-left transition-colors cursor-pointer ${
+                      className={`w-full py-2.5 px-2.5 -mx-2.5 rounded-lg grid grid-cols-[minmax(120px,1.2fr)_42px_minmax(70px,0.8fr)_minmax(76px,0.8fr)_minmax(130px,1.4fr)] items-center gap-2 text-left transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-emerald-50/70 dark:bg-emerald-950/35'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -1054,7 +1082,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       </div>
 
                       <div className="flex items-center justify-center">
-                        <WeatherIcon iconKey={meta.iconKey} className="w-5 h-5" />
+                        <WeatherIcon iconKey={meta.iconKey} className="w-7 h-7" />
                       </div>
 
                       <div className="font-mono tabular-nums text-xs text-sky-700 dark:text-sky-400">

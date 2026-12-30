@@ -48,3 +48,67 @@ export const WeatherIcon: React.FC<WeatherIconProps> = ({ iconKey, className = '
       return <CloudLightning className={`${className} text-amber-600 dark:text-amber-400`} />;
   }
 };
+
+interface MoonPhaseIconProps {
+  phase: number;
+  illumination: number;
+  className?: string;
+}
+
+export const MoonPhaseIcon: React.FC<MoonPhaseIconProps> = ({
+  phase,
+  illumination,
+  className = 'w-9 h-9',
+}) => {
+  const r = 14;
+  const cx = 18;
+  const cy = 18;
+  const topY = cy - r;
+  const botY = cy + r;
+  const rx = Math.max(0.01, Math.abs(Math.cos(2 * Math.PI * phase)) * r);
+  const isWaxing = phase < 0.5;
+  const isGibbous = phase >= 0.25 && phase < 0.75;
+
+  let litPath: string | null = null;
+  if (illumination > 1 && illumination < 99) {
+    if (isWaxing) {
+      const termSweep = isGibbous ? 1 : 0;
+      litPath = `M ${cx} ${topY} A ${r} ${r} 0 0 1 ${cx} ${botY} A ${rx.toFixed(2)} ${r} 0 0 ${termSweep} ${cx} ${topY} Z`;
+    } else {
+      const termSweep = isGibbous ? 0 : 1;
+      litPath = `M ${cx} ${topY} A ${r} ${r} 0 0 0 ${cx} ${botY} A ${rx.toFixed(2)} ${r} 0 0 ${termSweep} ${cx} ${topY} Z`;
+    }
+  }
+
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Shadowed moon disc */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={r}
+        className="fill-slate-700 dark:fill-slate-800 stroke-slate-400/70 dark:stroke-slate-600"
+        strokeWidth="1.25"
+      />
+      {/* Illuminated portion */}
+      {illumination >= 99 ? (
+        <circle cx={cx} cy={cy} r={r - 0.5} fill="#FDE68A" />
+      ) : litPath ? (
+        <path d={litPath} fill="#FDE68A" />
+      ) : null}
+      {/* Subtle outer rim */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill="none"
+        className="stroke-slate-400/60 dark:stroke-slate-500/70"
+        strokeWidth="1.1"
+      />
+    </svg>
+  );
+};

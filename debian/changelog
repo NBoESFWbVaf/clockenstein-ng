@@ -1,3 +1,43 @@
+clockenstein-ng (1.19.0-1) unstable; urgency=medium
+
+  * Mondphasen-Anzeige in der Spalte "Sonne & UV-Index" fuer GTK3 und
+    Web-Vorschau (astronomische Phasenberechnung, Vektorgrafik,
+    Beleuchtungsgrad in Prozent und naechster Voll-/Neumond).
+  * Alle Wetter-Icons im Wettermodul (Aktuell, Sonne/UV, 24h- und
+    7-Tage-Vorhersage) deutlich vergroessert.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 09:55:00 +0100
+
+clockenstein-ng (1.18.1-1) unstable; urgency=medium
+
+  * Spaltenausrichtung in der GTK3-Wochen- und Tagesansicht behoben
+    (homogenes Grid, aeussere Spaltentrenner, kompakter zweizeiliger
+    Wetter-Chip und automatischer Scrollbar-Breitenausgleich).
+  * Groessere Wetter-Icons in Monats-, Wochen- und Tagesansicht (GTK3 & Web).
+  * Paketierung: clockenstein_ng/weather.py in meson.build ergaenzt und
+    Ausfuehrungsrechte fuer install.sh, debian/rules und bin/* gesetzt.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 09:45:00 +0100
+
+clockenstein-ng (1.18.0-1) unstable; urgency=medium
+
+  * Neues Wettermodul fuer GTK3 und Web-Vorschau (Open-Meteo DWD ICON,
+    24h- und 7-Tage-Prognose, Sonne & UV-Index, Luftqualitaet & Pollenflug,
+    DWD-Unwetterwarnungen mit Desktop-Benachrichtigung, Mehrfach-Standorte,
+    kompakte Kalender-Vorschau und farbige Cairo-Vektor-Wettericons;
+    standardmaessig deaktiviert mit eigenem Einstellungs-Reiter).
+  * Alle Checkboxen in den Einstellungen durch Toggle-Schalter ersetzt.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 08:50:00 +0100
+
+clockenstein-ng (1.17.0-1) unstable; urgency=medium
+
+  * Nextcloud Deck Kanban farblich an clockenstein-ng angepasst und
+    Board-Spalte mit allen Funktionen in der Deck-Ansicht anstelle der
+    Mini-Kalender in die linke Seitenleiste verschoben.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 06:20:00 +0100
+
 clockenstein-ng (1.16.0-1) unstable; urgency=medium
 
   * RFC-5545-Einladungen und Anhaenge fuer Nextcloud in GTK3 und Web-Vorschau:

@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -220,8 +220,72 @@ def alert_meets_min_severity(severity: str, min_severity: str) -> bool:
     )
 
 
+_SYNODIC_MONTH_DAYS = 29.530588853
+_NEW_MOON_EPOCH_TS = datetime(2000, 1, 6, 18, 14, 0, tzinfo=timezone.utc).timestamp()
+
+
+def get_moon_phase_info(date_iso: str | None = None) -> dict[str, Any]:
+    """Astronomische Mondphase, Beleuchtung (%) und naechster Voll-/Neumond."""
+    try:
+        if date_iso and len(date_iso) >= 10:
+            y, m, d = [int(p) for p in date_iso[:10].split("-")]
+            target_ts = datetime(y, m, d, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+        else:
+            today_d = date.today()
+            target_ts = datetime(
+                today_d.year, today_d.month, today_d.day, 12, 0, 0, tzinfo=timezone.utc
+            ).timestamp()
+    except (ValueError, TypeError):
+        today_d = date.today()
+        target_ts = datetime(
+            today_d.year, today_d.month, today_d.day, 12, 0, 0, tzinfo=timezone.utc
+        ).timestamp()
+
+    days_since_new = (target_ts - _NEW_MOON_EPOCH_TS) / 86400.0
+    age_days = days_since_new % _SYNODIC_MONTH_DAYS
+    phase = age_days / _SYNODIC_MONTH_DAYS
+    illumination = round(((1.0 - math.cos(2.0 * math.pi * phase)) / 2.0) * 100.0)
+
+    if phase < 0.035 or phase >= 0.965:
+        label = "Neumond"
+    elif phase < 0.215:
+        label = "Zunehmende Sichel"
+    elif phase < 0.285:
+        label = "Erstes Viertel"
+    elif phase < 0.465:
+        label = "Zunehmender Mond"
+    elif phase < 0.535:
+        label = "Vollmond"
+    elif phase < 0.715:
+        label = "Abnehmender Mond"
+    elif phase < 0.785:
+        label = "Letztes Viertel"
+    else:
+        label = "Abnehmende Sichel"
+
+    days_to_full = max(1, round(((0.5 - phase) % 1.0) * _SYNODIC_MONTH_DAYS))
+    days_to_new = max(1, round(((1.0 - phase) % 1.0) * _SYNODIC_MONTH_DAYS))
+
+    if 0.465 <= phase <= 0.535:
+        next_milestone = "Heute Vollmond"
+    elif phase < 0.035 or phase >= 0.965:
+        next_milestone = "Heute Neumond"
+    elif days_to_full <= days_to_new:
+        next_milestone = f"Vollmond in {days_to_full} {'Tag' if days_to_full == 1 else 'Tagen'}"
+    else:
+        next_milestone = f"Neumond in {days_to_new} {'Tag' if days_to_new == 1 else 'Tagen'}"
+
+    return {
+        "phase": phase,
+        "age_days": age_days,
+        "illumination": illumination,
+        "label": label,
+        "next_milestone": next_milestone,
+    }
+
+
 # ------------------------------------------------------------------
-# CAIRO-VEKTOR-WIDGETS (Wetter-Icons, Regen-, Tageslicht- & Temp-Balken)
+# CAIRO-VEKTOR-WIDGETS (Wetter-Icons, Mondphase, Regen-, Tageslicht- & Temp-Balken)
 # ------------------------------------------------------------------
 def _rounded_bar(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
     if w <= 0 or h <= 0:
@@ -373,6 +437,73 @@ class WeatherIconWidget(Gtk.DrawingArea):
             cr.stroke()
         else:
             self._draw_cloud(cr, cx, cy, 1.0 * u, (0.580, 0.639, 0.722))
+        return False
+
+
+class MoonPhaseWidget(Gtk.DrawingArea):
+    """Praezise Cairo-Vektorzeichnung der aktuellen Mondphase (Nordhalbkugel)."""
+
+    def __init__(self, phase: float, illumination: int, size: int = 38) -> None:
+        super().__init__()
+        self._phase = float(phase) % 1.0
+        self._illumination = int(illumination)
+        self.set_size_request(size, size)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_halign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        s = float(min(alloc.width, alloc.height))
+        cx = alloc.width / 2.0
+        cy = alloc.height / 2.0
+        r = max(4.0, s * 0.42)
+
+        dark_col = (0.200, 0.255, 0.333)  # #334155 Slate-700
+        lit_col = (0.992, 0.902, 0.541)   # #FDE68A Warm Moon Gold
+
+        # 1. Dunkle Grundscheibe
+        cr.arc(cx, cy, r, 0, 2.0 * math.pi)
+        cr.set_source_rgb(*dark_col)
+        cr.fill()
+
+        # 2. Beleuchtete Flaeche exakt innerhalb der Mondscheibe clippen
+        cr.save()
+        cr.arc(cx, cy, r - 0.4, 0, 2.0 * math.pi)
+        cr.clip()
+        if self._illumination >= 99:
+            cr.set_source_rgb(*lit_col)
+            cr.rectangle(cx - r, cy - r, 2.0 * r, 2.0 * r)
+            cr.fill()
+        elif self._illumination > 1:
+            k = math.cos(2.0 * math.pi * self._phase)
+            # Beleuchtete Haelfte (zunehmend rechts, abnehmend links)
+            cr.set_source_rgb(*lit_col)
+            if self._phase < 0.5:
+                cr.rectangle(cx, cy - r, r + 1.0, 2.0 * r)
+            else:
+                cr.rectangle(cx - r - 1.0, cy - r, r + 1.0, 2.0 * r)
+            cr.fill()
+            # Terminator-Ellipse (Sichel ausstanzen oder gibbous erweitern)
+            rx = abs(k) * r
+            if rx > 0.35:
+                cr.save()
+                cr.translate(cx, cy)
+                cr.scale(rx / r, 1.0)
+                cr.arc(0.0, 0.0, r, 0, 2.0 * math.pi)
+                if k > 0.0:
+                    cr.set_source_rgb(*dark_col)
+                else:
+                    cr.set_source_rgb(*lit_col)
+                cr.fill()
+                cr.restore()
+        cr.restore()
+
+        # 3. Dezenter Aussenrand
+        cr.arc(cx, cy, r, 0, 2.0 * math.pi)
+        cr.set_source_rgba(0.580, 0.639, 0.722, 0.65)
+        cr.set_line_width(1.1)
+        cr.stroke()
         return False
 
 
@@ -1343,9 +1474,9 @@ class WeatherPage(Gtk.Box):
         hero_top.pack_start(loc_info, True, True, 0)
 
         # Vektor-Wettericon + grosse Temperatur rechts
-        temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        temp_box.set_valign(Gtk.Align.START)
-        temp_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=38), False, False, 0)
+        temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        temp_box.set_valign(Gtk.Align.CENTER)
+        temp_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=56), False, False, 0)
         big_temp = Gtk.Label()
         big_temp.set_markup(
             f"<span size='xx-large'><b>{GLib.markup_escape_text(format_temp(cur['temperature'], unit))}</b></span>"
@@ -1430,14 +1561,14 @@ class WeatherPage(Gtk.Box):
         sun_times_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        sr_box.pack_start(WeatherIconWidget("sunrise", size=16), False, False, 0)
+        sr_box.pack_start(WeatherIconWidget("sunrise", size=22), False, False, 0)
         sr_l = Gtk.Label()
         sr_l.set_markup(f"<b><tt>{GLib.markup_escape_text(sr_hhmm)}</tt></b>")
         sr_box.pack_start(sr_l, False, False, 0)
         sun_row.pack_start(sr_box, False, False, 0)
 
         ss_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        ss_box.pack_start(WeatherIconWidget("sunset", size=16), False, False, 0)
+        ss_box.pack_start(WeatherIconWidget("sunset", size=22), False, False, 0)
         ss_l = Gtk.Label()
         ss_l.set_markup(f"<b><tt>{GLib.markup_escape_text(ss_hhmm)}</tt></b>")
         ss_box.pack_start(ss_l, False, False, 0)
@@ -1471,17 +1602,49 @@ class WeatherPage(Gtk.Box):
         sun_times_block.pack_start(dl_row, False, False, 0)
         sun_inner.pack_start(sun_times_block, False, False, 0)
 
+        # Mondphase
+        sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 1)
+        moon_date_iso = str(focused_daily.get("date", "")) if focused_daily else None
+        moon = get_moon_phase_info(moon_date_iso)
+        moon_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        moon_row.pack_start(
+            MoonPhaseWidget(moon["phase"], moon["illumination"], size=38), False, False, 0
+        )
+        moon_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        moon_info.set_valign(Gtk.Align.CENTER)
+        moon_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        moon_name = Gtk.Label()
+        moon_name.set_markup(f"<small><b>{GLib.markup_escape_text(moon['label'])}</b></small>")
+        moon_name.set_xalign(0.0)
+        moon_name.set_ellipsize(Pango.EllipsizeMode.END)
+        moon_illum = Gtk.Label()
+        moon_illum.set_markup(f"<small><tt>{moon['illumination']}%</tt></small>")
+        moon_illum.get_style_context().add_class("dim-label")
+        moon_top.pack_start(moon_name, True, True, 0)
+        moon_top.pack_end(moon_illum, False, False, 0)
+        moon_sub = Gtk.Label()
+        moon_sub.set_markup(
+            f"<small>Mondphase · {GLib.markup_escape_text(moon['next_milestone'])}</small>"
+        )
+        moon_sub.set_xalign(0.0)
+        moon_sub.set_ellipsize(Pango.EllipsizeMode.END)
+        moon_sub.get_style_context().add_class("dim-label")
+        moon_info.pack_start(moon_top, False, False, 0)
+        moon_info.pack_start(moon_sub, False, False, 0)
+        moon_row.pack_start(moon_info, True, True, 0)
+        sun_inner.pack_start(moon_row, False, False, 0)
+
         # Vertikaler Abstandshalter fuer gleichmaessige Hoehenverteilung
         sun_inner.pack_start(Gtk.Box(), True, True, 0)
 
-        sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+        sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 1)
         uv_now = float(cur.get("uv_index", 0.0))
         uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
         uv_lvl, uv_col, uv_tip = get_uv_meta(max(uv_now, uv_max))
 
         uv_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         uv_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        uv_left.pack_start(WeatherIconWidget("sun", size=15), False, False, 0)
+        uv_left.pack_start(WeatherIconWidget("sun", size=22), False, False, 0)
         uv_t = Gtk.Label()
         uv_t.set_markup("<small><b>UV-Index</b></small>")
         uv_left.pack_start(uv_t, False, False, 0)
@@ -1639,7 +1802,7 @@ class WeatherPage(Gtk.Box):
         for idx, h in enumerate(hourly_slice):
             is_now = (not self._focus_date_iso) and idx == 0
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-            col.set_size_request(76, -1)
+            col.set_size_request(82, -1)
             col.get_style_context().add_class(
                 "cn-weather-hour-card-now" if is_now else "cn-weather-hour-card"
             )
@@ -1652,7 +1815,7 @@ class WeatherPage(Gtk.Box):
                 hh_lbl.get_style_context().add_class("dim-label")
 
             hwmo = get_wmo_meta(h["weather_code"], h["is_day"])
-            icon_w = WeatherIconWidget(hwmo["icon_key"], size=22)
+            icon_w = WeatherIconWidget(hwmo["icon_key"], size=34)
 
             t_lbl = Gtk.Label()
             t_lbl.set_markup(
@@ -1740,8 +1903,8 @@ class WeatherPage(Gtk.Box):
 
             # Spalte 2: Vektor-Icon
             icon_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-            icon_box.set_size_request(36, -1)
-            icon_box.pack_start(WeatherIconWidget(dwmo["icon_key"], size=22), True, False, 0)
+            icon_box.set_size_request(44, -1)
+            icon_box.pack_start(WeatherIconWidget(dwmo["icon_key"], size=32), True, False, 0)
 
             # Spalte 3: Regenwahrscheinlichkeit & mm
             rain_prob = int(day_item["precipitation_probability_max"])

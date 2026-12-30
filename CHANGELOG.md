@@ -7,6 +7,36 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Mondphasen in „Sonne & UV-Index“ (GTK3 & Web-Vorschau):** Zeigt für den aktuellen bzw. gewählten Vorhersagetag eine präzise astronomische Mondphasen-Vektorgrafik (Cairo in GTK3, SVG in der Web-Vorschau), die deutsche Phasenbezeichnung, den Beleuchtungsgrad in Prozent sowie den Countdown zum nächsten Voll- oder Neumond.
+- **Größere Wetter-Icons im Wettermodul (GTK3 & Web-Vorschau):** Aktuelles Haupt-Icon, Sonnenauf-/-untergangs- und UV-Symbole sowie alle Icons in der 24h-Stunden- und 7-Tage-Vorhersage wurden deutlich vergrößert.
+
+## [1.18.1] - 2026-12-30
+
+### Behoben & Verbessert
+- **Kalender-Spaltenausrichtung (GTK3):** Die vertikale Trennlinie in der Wochen- und Tages-Kopfzeile liegt nun wieder am äußeren Rand jeder Tagesspalte statt zwischen Wochentag und Wetteranzeige. Kopfzeile und Ganztägig-Leiste nutzen exakt homogene `Gtk.Grid`-Spalten inklusive dynamischem Breitenausgleich für die vertikale Scrollleiste und die linke Zeitachse.
+- **Größere Wetter-Icons im Kalender (GTK3 & Web-Vorschau):** Wetter- und Warnsymbole in der Monats-, Wochen- und Tagesansicht wurden vergrößert; die Regenwahrscheinlichkeit wird in der Wochen-/Tages-Kopfzeile kompakt unter der Temperatur gestapelt.
+- **Paketierung (`meson.build` & Rechte):** `clockenstein_ng/weather.py` in `meson.build` für `.deb`-Pakete ergänzt sowie Ausführungsrechte (`+x`) für `install.sh`, `debian/rules` und die Starter in `bin/` wiederhergestellt.
+
+## [1.18.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Wettermodul (GTK3 & Web-Vorschau):**
+  - Kostenlose, schlüssellose Wetterdaten über Open-Meteo (DWD ICON-Modell), Luftqualität & Pollenflug sowie DWD-Unwetterwarnungen (Bright Sky mit WMO-Fallback) inklusive nativer Desktop-Benachrichtigungen über `clockenstein-ng-agent`.
+  - Aktuelles Wetter mit Bewölkungsgrad, 3-spaltiger Kopfbereich („Aktuell“, „Sonne & UV-Index“ mit Tageslichtbalken, „Luftqualität & Pollenflug“ mit 4 Schadstoff-Karten), 24h-Stundenprognose als Mini-Karten mit „Jetzt“-Hervorhebung, blauen Regenbalken und sauberem Scrollbalken-Abstand sowie 7-Tage-Prognose mit Zeilentrennern und proportionalen Min-Max-Temperaturbalken.
+  - Verwaltung mehrerer Standorte mit Standard-Standort, kompakte Wetter-Vorschau in der Kalenderansicht sowie scharfe, farbige Cairo-Vektor-Wettericons in GTK3 (ohne fehlerhafte System-Emojis).
+  - Per Standard deaktiviert (`modules.weather: false`); bei Aktivierung erscheint automatisch ein eigener Reiter „Wetter“ in den Einstellungen.
+- **Einheitliche Toggle-Schalter in den Einstellungen (GTK3 & Web-Vorschau):** Alle Checkboxen in den Einstellungsreitern wurden durch moderne Toggle-Schalter (`Gtk.Switch` bzw. barrierefreie Switch-Komponenten) ersetzt.
+
+## [1.17.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Nextcloud Deck Kanban (GTK3 & Web-Vorschau):**
+  - Vollständige farbliche Angleichung der Kanban-Oberfläche (Boards, Listen, Karten, Badges, Aktionen) an das Design- und Smaragdgrün-Farbsystem von `clockenstein-ng`.
+  - In der Deck-Ansicht werden die Mini-Kalender in der linken Seitenleiste ausgeblendet und stattdessen die komplette Board-Spalte inklusive aller Board-Aktionen dorthin verschoben.
+
 ## [1.16.0] - 2026-12-23
 
 ### Hinzugefügt
