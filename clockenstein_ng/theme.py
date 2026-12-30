@@ -308,6 +308,70 @@ _GTK3_APP_CSS = b"""
     margin: 4px 4px 0 0;
     border-radius: 4px;
 }
+
+.cn-weather-bar {
+    padding: 8px 12px;
+}
+
+.cn-weather-loc-chip {
+    border: 1px solid @borders;
+    border-radius: 6px;
+    background-color: alpha(@theme_bg_color, 0.75);
+    padding: 1px 2px;
+}
+
+.cn-weather-loc-chip-active {
+    border: 1px solid #1E8E5A;
+    border-radius: 6px;
+    background-color: alpha(#1E8E5A, 0.14);
+    padding: 1px 2px;
+}
+
+.cn-weather-chip-btn {
+    border: none;
+    background: transparent;
+    padding: 3px 6px;
+    min-height: 0;
+    min-width: 0;
+}
+
+.cn-weather-subcard {
+    border: 1px solid alpha(@borders, 0.85);
+    border-radius: 6px;
+    background-color: alpha(@theme_bg_color, 0.65);
+    padding: 5px 4px;
+}
+
+.cn-weather-hour-card {
+    border: 1px solid alpha(@borders, 0.85);
+    border-radius: 8px;
+    background-color: alpha(@theme_bg_color, 0.55);
+    padding: 8px 6px;
+}
+
+.cn-weather-hour-card-now {
+    border: 1px solid alpha(#1E8E5A, 0.7);
+    border-radius: 8px;
+    background-color: alpha(#1E8E5A, 0.12);
+    padding: 8px 6px;
+}
+
+.cn-weather-day-row {
+    border: none;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+
+.cn-weather-day-row-selected {
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.14);
+    border-radius: 6px;
+}
+
+.cn-weather-pollen-row {
+    border-bottom: 1px solid alpha(@borders, 0.45);
+    padding-bottom: 2px;
+}
 """
 
 

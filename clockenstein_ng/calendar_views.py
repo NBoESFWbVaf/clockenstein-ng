@@ -28,7 +28,7 @@ from .storage import (
     parse_dt,
     start_of_week,
 )
-from .weather import format_temp, get_wmo_meta
+from .weather import WeatherIconWidget, format_temp, get_wmo_meta
 from .theme import hex_to_rgba_tuple
 
 HOUR_HEIGHT = 40
@@ -967,19 +967,21 @@ class CalendarViewsWidget(Gtk.Box):
         btn = Gtk.Button()
         btn.set_relief(Gtk.ReliefStyle.NONE)
         btn.set_valign(Gtk.Align.CENTER)
+        chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        if has_alert:
+            al_lbl = Gtk.Label()
+            al_lbl.set_markup("<small><span foreground='#D97706'>⚠</span></small>")
+            chip_box.pack_start(al_lbl, False, False, 0)
+        chip_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=14), False, False, 0)
         lbl = Gtk.Label()
-        alert_mark = "<span foreground='#D97706'>⚠ </span>" if has_alert else ""
         if compact:
-            lbl.set_markup(
-                f"<small>{alert_mark}{wmo['emoji']} <b>{t_max}</b></small>"
-            )
+            lbl.set_markup(f"<small><b>{t_max}</b></small>")
         else:
-            rain_part = f" · 💧{rain_p}%" if rain_p >= 20 else ""
-            lbl.set_markup(
-                f"<small>{alert_mark}{wmo['emoji']} <b>{t_max}</b>/{t_min}{rain_part}</small>"
-            )
+            rain_part = f" · <span foreground='#0284C7'>{rain_p}%</span>" if rain_p >= 20 else ""
+            lbl.set_markup(f"<small><b>{t_max}</b>/{t_min}{rain_part}</small>")
         lbl.get_style_context().add_class("cn-mono")
-        btn.add(lbl)
+        chip_box.pack_start(lbl, False, False, 0)
+        btn.add(chip_box)
         btn.set_tooltip_text(
             f"{wmo['label']} · Max {t_max} / Min {t_min} · Regen {rain_p}% (Klicken für Wetterdetails)"
         )

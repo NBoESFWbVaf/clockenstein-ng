@@ -82,36 +82,61 @@ def _http_get_json(url: str, timeout: float = 10.0) -> Any:
 def get_wmo_meta(code: int, is_day: bool = True) -> dict[str, str]:
     c = int(code or 0)
     if c == 0:
-        return {"label": "Klar" if is_day else "Klare Nacht", "emoji": "☀️" if is_day else "🌙"}
+        return {
+            "label": "Klar" if is_day else "Klare Nacht",
+            "emoji": "☀" if is_day else "☾",
+            "icon_key": "sun" if is_day else "moon",
+        }
     if c == 1:
-        return {"label": "Überwiegend klar", "emoji": "🌤️" if is_day else "🌙"}
+        return {
+            "label": "Überwiegend klar",
+            "emoji": "☀" if is_day else "☾",
+            "icon_key": "cloud-sun" if is_day else "moon",
+        }
     if c == 2:
-        return {"label": "Teilweise bewölkt", "emoji": "⛅" if is_day else "☁️"}
+        return {
+            "label": "Teilweise bewölkt",
+            "emoji": "⛅" if is_day else "☁",
+            "icon_key": "cloud-sun" if is_day else "cloud",
+        }
     if c == 3:
-        return {"label": "Bedeckt", "emoji": "☁️"}
+        return {"label": "Bedeckt", "emoji": "☁", "icon_key": "cloud"}
     if c in (45, 48):
-        return {"label": "Nebel" if c == 45 else "Nebel mit Reif", "emoji": "🌫️"}
+        return {
+            "label": "Nebel" if c == 45 else "Nebel mit Reif",
+            "emoji": "≡",
+            "icon_key": "fog",
+        }
     if c in (51, 53, 55):
         labels = {51: "Leichter Nieselregen", 53: "Nieselregen", 55: "Starker Nieselregen"}
-        return {"label": labels[c], "emoji": "🌦️"}
+        return {"label": labels[c], "emoji": "🌦", "icon_key": "drizzle"}
     if c in (56, 57, 66, 67):
-        return {"label": "Gefrierender Regen", "emoji": "🌧️"}
+        return {"label": "Gefrierender Regen", "emoji": "🌧", "icon_key": "rain"}
     if c in (61, 63, 65):
         labels = {61: "Leichter Regen", 63: "Regen", 65: "Starker Regen"}
-        return {"label": labels[c], "emoji": "🌧️"}
+        return {"label": labels[c], "emoji": "🌧", "icon_key": "rain"}
     if c in (71, 73, 75, 77):
-        labels = {71: "Leichter Schneefall", 73: "Schneefall", 75: "Starker Schneefall", 77: "Schneegriesel"}
-        return {"label": labels[c], "emoji": "❄️"}
+        labels = {
+            71: "Leichter Schneefall",
+            73: "Schneefall",
+            75: "Starker Schneefall",
+            77: "Schneegriesel",
+        }
+        return {"label": labels[c], "emoji": "❄", "icon_key": "snow"}
     if c in (80, 81, 82):
-        labels = {80: "Leichte Regenschauer", 81: "Regenschauer", 82: "Heftige Regenschauer"}
-        return {"label": labels[c], "emoji": "🌦️"}
+        labels = {
+            80: "Leichte Regenschauer",
+            81: "Regenschauer",
+            82: "Heftige Regenschauer",
+        }
+        return {"label": labels[c], "emoji": "🌦", "icon_key": "drizzle" if c == 80 else "rain"}
     if c in (85, 86):
-        return {"label": "Schneeschauer", "emoji": "🌨️"}
+        return {"label": "Schneeschauer", "emoji": "❄", "icon_key": "snow"}
     if c == 95:
-        return {"label": "Gewitter", "emoji": "⛈️"}
+        return {"label": "Gewitter", "emoji": "⛈", "icon_key": "thunder"}
     if c in (96, 99):
-        return {"label": "Schweres Gewitter mit Hagel", "emoji": "⛈️"}
-    return {"label": "Wechselhaft", "emoji": "⛅"}
+        return {"label": "Schweres Gewitter mit Hagel", "emoji": "⛈", "icon_key": "thunder"}
+    return {"label": "Wechselhaft", "emoji": "⛅", "icon_key": "cloud-sun"}
 
 
 def format_temp(celsius: float | None, unit: str = "celsius", with_unit: bool = True) -> str:
@@ -193,6 +218,228 @@ def alert_meets_min_severity(severity: str, min_severity: str) -> bool:
     return SEVERITY_RANK.get(str(severity).lower(), 1) >= SEVERITY_RANK.get(
         str(min_severity).lower(), 2
     )
+
+
+# ------------------------------------------------------------------
+# CAIRO-VEKTOR-WIDGETS (Wetter-Icons, Regen-, Tageslicht- & Temp-Balken)
+# ------------------------------------------------------------------
+def _rounded_bar(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+    if w <= 0 or h <= 0:
+        return
+    rad = min(r, w / 2.0, h / 2.0)
+    cr.new_sub_path()
+    cr.arc(x + w - rad, y + rad, rad, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, math.pi / 2.0)
+    cr.arc(x + rad, y + h - rad, rad, math.pi / 2.0, math.pi)
+    cr.arc(x + rad, y + rad, rad, math.pi, 3.0 * math.pi / 2.0)
+    cr.close_path()
+
+
+class WeatherIconWidget(Gtk.DrawingArea):
+    """Scharfe farbige Cairo-Vektor-Wettericons (1:1 zur Lucide-Vorschau, ohne Emoji-Fehler)."""
+
+    def __init__(self, icon_key: str, size: int = 22) -> None:
+        super().__init__()
+        self._icon_key = icon_key
+        self._size = size
+        self.set_size_request(size, size)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_halign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    def _draw_cloud(self, cr: Any, cx: float, cy: float, scale: float, color: tuple[float, float, float]) -> None:
+        cr.save()
+        cr.translate(cx, cy)
+        cr.scale(scale, scale)
+        cr.set_source_rgb(*color)
+        # Sanfte stilisierte Wolke aus 3 Kreisen + Basis
+        cr.new_path()
+        cr.arc(-3.6, 1.4, 3.3, 0, 2 * math.pi)
+        cr.new_sub_path()
+        cr.arc(0.4, -0.8, 4.3, 0, 2 * math.pi)
+        cr.new_sub_path()
+        cr.arc(4.2, 1.6, 3.0, 0, 2 * math.pi)
+        cr.fill()
+        _rounded_bar(cr, -4.6, 0.6, 9.8, 4.1, 2.0)
+        cr.fill()
+        cr.restore()
+
+    def _draw_sun_disc(self, cr: Any, cx: float, cy: float, radius: float, rays: bool = True) -> None:
+        cr.save()
+        cr.set_source_rgb(0.961, 0.620, 0.043)  # #F59E0B Amber
+        cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        cr.fill()
+        if rays:
+            cr.set_line_width(max(1.2, radius * 0.28))
+            cr.set_line_cap(1)  # CAIRO_LINE_CAP_ROUND
+            for i in range(8):
+                ang = i * math.pi / 4.0
+                r1 = radius * 1.42
+                r2 = radius * 1.92
+                cr.move_to(cx + math.cos(ang) * r1, cy + math.sin(ang) * r1)
+                cr.line_to(cx + math.cos(ang) * r2, cy + math.sin(ang) * r2)
+            cr.stroke()
+        cr.restore()
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        s = float(min(alloc.width, alloc.height))
+        cx = alloc.width / 2.0
+        cy = alloc.height / 2.0
+        u = s / 24.0
+        key = self._icon_key
+        cr.set_line_cap(1)
+        cr.set_line_join(1)
+
+        if key == "sun":
+            self._draw_sun_disc(cr, cx, cy, 4.6 * u, rays=True)
+        elif key == "moon":
+            cr.save()
+            cr.set_source_rgb(0.506, 0.549, 0.973)  # #818CF8 Indigo
+            cr.arc(cx, cy, 6.8 * u, 0.35 * math.pi, 1.78 * math.pi)
+            cr.arc_negative(cx + 3.2 * u, cy - 2.2 * u, 5.4 * u, 1.55 * math.pi, 0.55 * math.pi)
+            cr.close_path()
+            cr.fill()
+            cr.restore()
+        elif key == "cloud-sun":
+            self._draw_sun_disc(cr, cx + 3.6 * u, cy - 3.6 * u, 3.2 * u, rays=True)
+            self._draw_cloud(cr, cx - 1.2 * u, cy + 2.2 * u, 0.95 * u, (0.580, 0.639, 0.722))
+        elif key == "cloud":
+            self._draw_cloud(cr, cx, cy + 0.5 * u, 1.12 * u, (0.580, 0.639, 0.722))
+        elif key == "fog":
+            self._draw_cloud(cr, cx, cy - 2.5 * u, 0.92 * u, (0.580, 0.639, 0.722))
+            cr.set_source_rgb(0.580, 0.639, 0.722)
+            cr.set_line_width(max(1.4, 1.7 * u))
+            for idx, (x1, x2, dy) in enumerate([(-6.5, 6.5, 4.0), (-5.0, 5.5, 7.0), (-3.5, 4.0, 9.8)]):
+                cr.move_to(cx + x1 * u, cy + dy * u)
+                cr.line_to(cx + x2 * u, cy + dy * u)
+            cr.stroke()
+        elif key == "drizzle":
+            self._draw_cloud(cr, cx, cy - 2.8 * u, 0.96 * u, (0.580, 0.639, 0.722))
+            cr.set_source_rgb(0.220, 0.741, 0.973)  # #38BDF8 Sky-400
+            cr.set_line_width(max(1.5, 1.8 * u))
+            for dx in (-3.2, 2.2):
+                cr.move_to(cx + dx * u, cy + 3.4 * u)
+                cr.line_to(cx + (dx - 1.3) * u, cy + 7.2 * u)
+            cr.stroke()
+        elif key == "rain":
+            self._draw_cloud(cr, cx, cy - 3.0 * u, 0.96 * u, (0.486, 0.545, 0.635))
+            cr.set_source_rgb(0.055, 0.647, 0.914)  # #0EA5E9 Sky-500
+            cr.set_line_width(max(1.5, 1.85 * u))
+            for dx in (-4.4, 0.0, 4.4):
+                cr.move_to(cx + dx * u, cy + 3.0 * u)
+                cr.line_to(cx + (dx - 1.8) * u, cy + 8.6 * u)
+            cr.stroke()
+        elif key == "snow":
+            self._draw_cloud(cr, cx, cy - 3.0 * u, 0.96 * u, (0.580, 0.639, 0.722))
+            cr.set_source_rgb(0.490, 0.827, 0.988)  # #7DD3FC Sky-300
+            for sx, sy in [(-4.2, 5.2), (0.0, 7.6), (4.2, 5.2)]:
+                cr.arc(cx + sx * u, cy + sy * u, max(1.3, 1.55 * u), 0, 2 * math.pi)
+                cr.fill()
+        elif key == "thunder":
+            self._draw_cloud(cr, cx, cy - 3.4 * u, 0.96 * u, (0.392, 0.455, 0.545))
+            cr.set_source_rgb(0.961, 0.620, 0.043)  # #F59E0B Amber
+            cr.new_path()
+            cr.move_to(cx + 0.6 * u, cy + 1.5 * u)
+            cr.line_to(cx - 2.4 * u, cy + 6.0 * u)
+            cr.line_to(cx + 0.3 * u, cy + 6.0 * u)
+            cr.line_to(cx - 1.4 * u, cy + 10.6 * u)
+            cr.line_to(cx + 3.0 * u, cy + 4.8 * u)
+            cr.line_to(cx + 0.4 * u, cy + 4.8 * u)
+            cr.close_path()
+            cr.fill()
+        elif key in ("sunrise", "sunset"):
+            col = (0.961, 0.620, 0.043) if key == "sunrise" else (0.976, 0.451, 0.086)
+            cr.set_source_rgb(*col)
+            cr.set_line_width(max(1.3, 1.6 * u))
+            # Horizontlinie
+            cr.move_to(cx - 8.0 * u, cy + 4.2 * u)
+            cr.line_to(cx + 8.0 * u, cy + 4.2 * u)
+            cr.stroke()
+            # Halb-Sonne ueber Horizont
+            cr.arc(cx, cy + 4.2 * u, 4.5 * u, math.pi, 2.0 * math.pi)
+            cr.fill()
+            # Kleiner Pfeil oben (Aufgang hoch / Untergang runter)
+            cr.move_to(cx, cy - 7.8 * u)
+            cr.line_to(cx, cy - 2.5 * u)
+            if key == "sunrise":
+                cr.move_to(cx - 2.6 * u, cy - 5.2 * u)
+                cr.line_to(cx, cy - 7.8 * u)
+                cr.line_to(cx + 2.6 * u, cy - 5.2 * u)
+            else:
+                cr.move_to(cx - 2.6 * u, cy - 5.0 * u)
+                cr.line_to(cx, cy - 2.5 * u)
+                cr.line_to(cx + 2.6 * u, cy - 5.0 * u)
+            cr.stroke()
+        else:
+            self._draw_cloud(cr, cx, cy, 1.0 * u, (0.580, 0.639, 0.722))
+        return False
+
+
+class MiniProgressBarWidget(Gtk.DrawingArea):
+    """Schlanker runder Cairo-Fortschrittsbalken (Tageslicht-Amber oder Regen-Blau)."""
+
+    def __init__(
+        self,
+        fraction: float,
+        fill_rgb: tuple[float, float, float],
+        height: int = 6,
+    ) -> None:
+        super().__init__()
+        self._fraction = max(0.0, min(1.0, float(fraction)))
+        self._fill_rgb = fill_rgb
+        self.set_size_request(24, height)
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        w = float(alloc.width)
+        h = float(alloc.height)
+        ctx = widget.get_style_context()
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.14)
+        _rounded_bar(cr, 0.0, 0.0, w, h, h / 2.0)
+        cr.fill()
+        if self._fraction > 0.0:
+            fw = max(h, w * self._fraction)
+            cr.set_source_rgb(*self._fill_rgb)
+            _rounded_bar(cr, 0.0, 0.0, min(w, fw), h, h / 2.0)
+            cr.fill()
+        return False
+
+
+class TempRangeBarWidget(Gtk.DrawingArea):
+    """Proportionaler Min-Max-Temperaturbalken fuer die 7-Tage-Vorhersage."""
+
+    def __init__(self, day_min: float, day_max: float, week_min: float, week_max: float) -> None:
+        super().__init__()
+        span = max(1.0, float(week_max) - float(week_min))
+        self._left = max(0.0, min(1.0, (float(day_min) - float(week_min)) / span))
+        self._width = max(0.06, min(1.0 - self._left, (float(day_max) - float(day_min)) / span))
+        self.set_size_request(90, 7)
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        w = float(alloc.width)
+        h = float(alloc.height)
+        ctx = widget.get_style_context()
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.14)
+        _rounded_bar(cr, 0.0, 0.0, w, h, h / 2.0)
+        cr.fill()
+        sx = w * self._left
+        sw = max(h, w * self._width)
+        if sx + sw > w:
+            sx = max(0.0, w - sw)
+        cr.set_source_rgb(0.118, 0.557, 0.353)  # #1E8E5A Emerald
+        _rounded_bar(cr, sx, 0.0, sw, h, h / 2.0)
+        cr.fill()
+        return False
 
 
 def search_weather_locations(query: str) -> list[dict[str, Any]]:
@@ -362,6 +609,7 @@ def fetch_weather_snapshot(location: dict[str, Any]) -> dict[str, Any]:
                 "temperature_2m",
                 "apparent_temperature",
                 "relative_humidity_2m",
+                "cloud_cover",
                 "precipitation",
                 "weather_code",
                 "wind_speed_10m",
@@ -539,6 +787,9 @@ def fetch_weather_snapshot(location: dict[str, Any]) -> dict[str, Any]:
                 cur.get("apparent_temperature", cur.get("temperature_2m", 0.0)) or 0.0
             ),
             "humidity": int(round(float(cur.get("relative_humidity_2m", 0) or 0))),
+            "cloud_cover": int(round(float(cur.get("cloud_cover", 0) or 0)))
+            if cur.get("cloud_cover") is not None
+            else None,
             "precipitation": float(cur.get("precipitation", 0.0) or 0.0),
             "weather_code": int(cur.get("weather_code", 0) or 0),
             "wind_speed": float(cur.get("wind_speed_10m", 0.0) or 0.0),
@@ -563,14 +814,24 @@ def _format_german_day_header(day_iso: str) -> str:
     today = date.today()
     wd = GERMAN_WEEKDAYS_FULL[d.isoweekday() - 1]
     if d == today:
-        return f"Heute · {wd}, {d.day}. {GERMAN_MONTHS[d.month - 1]}"
-    if (d - today).days == 1:
-        return f"Morgen · {wd}, {d.day}. {GERMAN_MONTHS[d.month - 1]}"
-    return f"{wd}, {d.day}. {GERMAN_MONTHS[d.month - 1]}"
+        return f"Heute ({wd})"
+    return f"{wd}, {d.day:02d}.{d.month:02d}."
+
+
+def _format_day_row_labels(day_iso: str) -> tuple[str, str]:
+    try:
+        d = date.fromisoformat(day_iso[:10])
+    except ValueError:
+        return (day_iso, "")
+    today = date.today()
+    wd = GERMAN_WEEKDAYS_FULL[d.isoweekday() - 1]
+    title = f"Heute ({wd})" if d == today else wd
+    short_date = f"{d.day:02d}.{d.month:02d}."
+    return (title, short_date)
 
 
 class WeatherPage(Gtk.Box):
-    """Nativer GTK3-Arbeitsbereich fuer das Wettermodul (1:1 zur Web-Vorschau)."""
+    """Nativer GTK3-Arbeitsbereich fuer das Wettermodul (optisch 1:1 zur Web-Vorschau)."""
 
     def __init__(
         self,
@@ -590,47 +851,52 @@ class WeatherPage(Gtk.Box):
         self._focus_date_iso: str | None = None
         self._alive = True
         self._search_visible = False
-        self._search_results: list[dict[str, Any]] = []
         self._last_fetch_ts: dict[str, float] = {}
 
         self.connect("destroy", self._on_destroy)
 
-        # Obere Standort- & Aktionsleiste
+        # Obere Standort- & Aktionsleiste in eigener Karte (wie Web-Vorschau)
+        bar_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        bar_outer.get_style_context().add_class("cn-panel")
+        bar_outer.get_style_context().add_class("cn-weather-bar")
+        bar_outer.set_margin_start(18)
+        bar_outer.set_margin_end(18)
+        bar_outer.set_margin_top(14)
+        bar_outer.set_margin_bottom(10)
+
         top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        top_bar.set_margin_start(18)
-        top_bar.set_margin_end(18)
-        top_bar.set_margin_top(14)
-        top_bar.set_margin_bottom(10)
 
         self._loc_buttons_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         loc_scroll = Gtk.ScrolledWindow()
         loc_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        loc_scroll.set_overlay_scrolling(False)
         loc_scroll.set_hexpand(True)
         loc_scroll.add(self._loc_buttons_box)
         top_bar.pack_start(loc_scroll, True, True, 0)
 
-        self._add_loc_btn = Gtk.Button.new_with_label("+ Ort")
-        self._add_loc_btn.connect("clicked", self._on_toggle_search)
-        top_bar.pack_end(self._add_loc_btn, False, False, 0)
+        self._stand_lbl = Gtk.Label()
+        self._stand_lbl.get_style_context().add_class("cn-mono")
+        self._stand_lbl.get_style_context().add_class("dim-label")
+        top_bar.pack_end(self._stand_lbl, False, False, 4)
 
         self._refresh_btn = Gtk.Button.new_with_label("Aktualisieren")
         self._refresh_btn.connect("clicked", lambda *_: self.refresh_active_location(force=True))
         top_bar.pack_end(self._refresh_btn, False, False, 0)
 
-        self.pack_start(top_bar, False, False, 0)
+        bar_outer.pack_start(top_bar, False, False, 0)
 
         # Inline-Ortssuche (Open-Meteo Geocoding)
         self._search_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self._search_panel.get_style_context().add_class("cn-panel")
-        self._search_panel.set_margin_start(18)
-        self._search_panel.set_margin_end(18)
-        self._search_panel.set_margin_bottom(10)
         self._search_panel.set_no_show_all(True)
 
+        self._search_panel.pack_start(
+            Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2
+        )
         s_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        s_row.set_border_width(8)
         self._search_entry = Gtk.Entry()
-        self._search_entry.set_placeholder_text("Stadt oder Ort suchen (z. B. Hamburg, München, Wien)…")
+        self._search_entry.set_placeholder_text(
+            "Stadt oder Ort suchen (z. B. Hamburg, München, Wien)…"
+        )
         self._search_entry.connect("activate", self._on_run_search)
         s_go = Gtk.Button.new_with_label("Suchen")
         s_go.get_style_context().add_class("cn-primary-btn")
@@ -644,19 +910,14 @@ class WeatherPage(Gtk.Box):
 
         self._search_status_lbl = Gtk.Label()
         self._search_status_lbl.set_xalign(0.0)
-        self._search_status_lbl.set_margin_start(10)
-        self._search_status_lbl.set_margin_end(10)
         self._search_status_lbl.get_style_context().add_class("dim-label")
         self._search_panel.pack_start(self._search_status_lbl, False, False, 0)
 
         self._search_results_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self._search_results_box.set_margin_start(8)
-        self._search_results_box.set_margin_end(8)
-        self._search_results_box.set_margin_bottom(8)
         self._search_panel.pack_start(self._search_results_box, False, False, 0)
-        self.pack_start(self._search_panel, False, False, 0)
+        bar_outer.pack_start(self._search_panel, False, False, 0)
 
-        self.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        self.pack_start(bar_outer, False, False, 0)
 
         # Scrollbarer Hauptinhalt
         scrolled = Gtk.ScrolledWindow()
@@ -665,7 +926,7 @@ class WeatherPage(Gtk.Box):
         self._body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._body.set_margin_start(18)
         self._body.set_margin_end(18)
-        self._body.set_margin_top(16)
+        self._body.set_margin_top(4)
         self._body.set_margin_bottom(24)
         scrolled.add(self._body)
         self.pack_start(scrolled, True, True, 0)
@@ -717,7 +978,11 @@ class WeatherPage(Gtk.Box):
         if loc_id in self._loading_ids:
             return
         now_ts = time.time()
-        if not force and loc_id in self._snapshots and (now_ts - self._last_fetch_ts.get(loc_id, 0.0)) < 600:
+        if (
+            not force
+            and loc_id in self._snapshots
+            and (now_ts - self._last_fetch_ts.get(loc_id, 0.0)) < 600
+        ):
             return
 
         self._loading_ids.add(loc_id)
@@ -748,7 +1013,9 @@ class WeatherPage(Gtk.Box):
 
             GLib.idle_add(_apply)
 
-        threading.Thread(target=_worker, daemon=True, name=f"clockenstein-weather-{loc_id}").start()
+        threading.Thread(
+            target=_worker, daemon=True, name=f"clockenstein-weather-{loc_id}"
+        ).start()
 
     def refresh_active_location(self, force: bool = False) -> None:
         loc = self.get_active_location()
@@ -767,7 +1034,6 @@ class WeatherPage(Gtk.Box):
             self._search_panel.show_all()
             self._search_entry.grab_focus()
         else:
-            self._search_results = []
             self._search_status_lbl.set_text("")
             for ch in self._search_results_box.get_children():
                 self._search_results_box.remove(ch)
@@ -847,6 +1113,20 @@ class WeatherPage(Gtk.Box):
         self._on_mutate()
         self.refresh()
 
+    def _on_remove_location(self, _btn: Gtk.Button, loc_id: str) -> None:
+        store = self._get_store()
+        locs = store.setdefault("weather_locations", [])
+        if len(locs) <= 1:
+            return
+        remaining = [loc for loc in locs if loc.get("id") != loc_id]
+        if remaining and not any(loc.get("is_default") for loc in remaining):
+            remaining[0]["is_default"] = True
+        store["weather_locations"] = remaining
+        if self._active_location_id == loc_id and remaining:
+            self._active_location_id = remaining[0]["id"]
+        self._on_mutate()
+        self.refresh()
+
     def refresh(self) -> None:
         if not self._alive:
             return
@@ -856,25 +1136,62 @@ class WeatherPage(Gtk.Box):
         locs = self._get_locations()
         active_loc = self.get_active_location()
 
-        # Standort-Leiste aktualisieren
+        # Standort-Leiste aktualisieren (mit direktem Stern & Entfernen + "+ Ort hinzufügen")
         for ch in self._loc_buttons_box.get_children():
             self._loc_buttons_box.remove(ch)
 
         for loc in locs:
             lid = loc["id"]
             is_act = active_loc is not None and active_loc["id"] == lid
-            snap = self._snapshots.get(lid)
-            star = "★ " if loc.get("is_default") else ""
-            temp_txt = (
-                f" · {format_temp(snap['current']['temperature'], unit, with_unit=False)}"
-                if snap and snap.get("current")
+            loc_snap = self._snapshots.get(lid)
+            has_alerts = bool(loc_snap and loc_snap.get("alerts"))
+
+            chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            chip.get_style_context().add_class(
+                "cn-weather-loc-chip-active" if is_act else "cn-weather-loc-chip"
+            )
+
+            main_btn = Gtk.Button()
+            main_btn.set_relief(Gtk.ReliefStyle.NONE)
+            main_btn.get_style_context().add_class("cn-weather-chip-btn")
+            star_markup = "<span foreground='#F59E0B'>★</span> " if loc.get("is_default") else ""
+            temp_part = (
+                f"  <span alpha='70%'><tt>{GLib.markup_escape_text(format_temp(loc_snap['current']['temperature'], unit, with_unit=False))}</tt></span>"
+                if loc_snap and loc_snap.get("current")
                 else ""
             )
-            btn = Gtk.Button.new_with_label(f"{star}{loc['name']}{temp_txt}")
-            if is_act:
-                btn.get_style_context().add_class("cn-primary-btn")
-            btn.connect("clicked", self._on_select_location, lid)
-            self._loc_buttons_box.pack_start(btn, False, False, 0)
+            alert_part = " <span foreground='#D97706'>⚠</span>" if has_alerts else ""
+            lbl = Gtk.Label()
+            lbl.set_markup(
+                f"{star_markup}<b>{GLib.markup_escape_text(loc['name'])}</b>{temp_part}{alert_part}"
+                if is_act
+                else f"{star_markup}{GLib.markup_escape_text(loc['name'])}{temp_part}{alert_part}"
+            )
+            main_btn.add(lbl)
+            main_btn.connect("clicked", self._on_select_location, lid)
+            chip.pack_start(main_btn, False, False, 0)
+
+            if not loc.get("is_default"):
+                star_btn = Gtk.Button.new_with_label("☆")
+                star_btn.set_relief(Gtk.ReliefStyle.NONE)
+                star_btn.get_style_context().add_class("cn-weather-chip-btn")
+                star_btn.set_tooltip_text(f"{loc['name']} als Standard-Standort festlegen")
+                star_btn.connect("clicked", self._on_set_default_location, lid)
+                chip.pack_start(star_btn, False, False, 0)
+
+            if len(locs) > 1:
+                rm_btn = Gtk.Button.new_with_label("×")
+                rm_btn.set_relief(Gtk.ReliefStyle.NONE)
+                rm_btn.get_style_context().add_class("cn-weather-chip-btn")
+                rm_btn.set_tooltip_text(f"{loc['name']} entfernen")
+                rm_btn.connect("clicked", self._on_remove_location, lid)
+                chip.pack_start(rm_btn, False, False, 0)
+
+            self._loc_buttons_box.pack_start(chip, False, False, 0)
+
+        add_loc_btn = Gtk.Button.new_with_label("+ Ort hinzufügen")
+        add_loc_btn.connect("clicked", self._on_toggle_search)
+        self._loc_buttons_box.pack_start(add_loc_btn, False, False, 2)
         self._loc_buttons_box.show_all()
 
         # Hauptbereich neu aufbauen
@@ -882,8 +1199,9 @@ class WeatherPage(Gtk.Box):
             self._body.remove(ch)
 
         if active_loc is None:
+            self._stand_lbl.set_text("")
             empty_lbl = Gtk.Label(
-                label="Noch kein Wetter-Standort gespeichert. Klicke oben auf „+ Ort“, um eine Stadt hinzuzufügen."
+                label="Noch kein Wetter-Standort gespeichert. Klicke oben auf „+ Ort hinzufügen“, um eine Stadt zu suchen."
             )
             empty_lbl.set_xalign(0.0)
             empty_lbl.set_line_wrap(True)
@@ -898,11 +1216,13 @@ class WeatherPage(Gtk.Box):
 
         self._refresh_btn.set_sensitive(not is_loading)
         self._refresh_btn.set_label("Lädt…" if is_loading else "Aktualisieren")
+        fetched_short = str(snap.get("fetched_at", ""))[11:16] if snap else ""
+        self._stand_lbl.set_text(f"Stand {fetched_short} Uhr" if fetched_short else "")
 
         if err:
             err_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             err_box.get_style_context().add_class("cn-panel")
-            err_box.set_border_width(10)
+            err_box.set_border_width(8)
             e_lbl = Gtk.Label()
             e_lbl.set_markup(
                 f"<span foreground='#DC2626'><b>Wetterdaten konnten nicht geladen werden:</b></span> "
@@ -976,227 +1296,279 @@ class WeatherPage(Gtk.Box):
         cur = snap["current"]
         daily = snap.get("daily") or []
         today_daily = daily[0] if daily else {}
+        if self._focus_date_iso:
+            focused_daily = next((d for d in daily if d.get("date") == self._focus_date_iso), today_daily)
+        else:
+            focused_daily = today_daily
         wmo = get_wmo_meta(cur.get("weather_code", 0), cur.get("is_day", True))
 
         top_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         top_grid.set_homogeneous(True)
 
-        # Spalte 1: Aktuelles Wetter (Hero-Karte + 2x2 Kennzahlen)
-        hero_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        # --- Spalte 1: Aktuelles Wetter ---
+        hero_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         hero_panel.get_style_context().add_class("cn-panel")
         hero_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        hero_inner.set_border_width(12)
 
-        hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         loc_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        sub_place = ", ".join(p for p in [active_loc.get("admin1"), active_loc.get("country")] if p)
+        sub_place = " · ".join(p for p in [active_loc.get("admin1"), active_loc.get("country")] if p)
+        if sub_place:
+            reg_lbl = Gtk.Label()
+            reg_lbl.set_markup(f"<small>{GLib.markup_escape_text(sub_place)}</small>")
+            reg_lbl.set_xalign(0.0)
+            reg_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            reg_lbl.get_style_context().add_class("dim-label")
+            loc_info.pack_start(reg_lbl, False, False, 0)
+
+        name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title_lbl = Gtk.Label()
         title_lbl.set_markup(f"<big><b>{GLib.markup_escape_text(active_loc['name'])}</b></big>")
         title_lbl.set_xalign(0.0)
         title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        meta_lbl = Gtk.Label()
-        fetched_short = str(snap.get("fetched_at", ""))[11:16]
-        sub_prefix = f"{sub_place} · " if sub_place else ""
-        meta_lbl.set_markup(
-            f"<small>{GLib.markup_escape_text(sub_prefix)}"
-            f"{GLib.markup_escape_text(str(snap.get('model', 'Open-Meteo')))} · "
-            f"{GLib.markup_escape_text(fetched_short or '—')} Uhr</small>"
-        )
-        meta_lbl.set_xalign(0.0)
-        meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        meta_lbl.get_style_context().add_class("dim-label")
-        loc_info.pack_start(title_lbl, False, False, 0)
-        loc_info.pack_start(meta_lbl, False, False, 0)
+        name_row.pack_start(title_lbl, False, False, 0)
+        if active_loc.get("is_default"):
+            def_tag = Gtk.Label()
+            def_tag.set_markup("<small><span foreground='#1E8E5A'><b>Standard</b></span></small>")
+            def_tag.set_valign(Gtk.Align.END)
+            name_row.pack_start(def_tag, False, False, 0)
+        loc_info.pack_start(name_row, False, False, 0)
+
+        model_lbl = Gtk.Label()
+        model_lbl.set_markup(f"<small>{GLib.markup_escape_text(str(snap.get('model', 'Open-Meteo')))}</small>")
+        model_lbl.set_xalign(0.0)
+        model_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        model_lbl.get_style_context().add_class("dim-label")
+        loc_info.pack_start(model_lbl, False, False, 0)
         hero_top.pack_start(loc_info, True, True, 0)
 
-        if not active_loc.get("is_default"):
-            def_btn = Gtk.Button.new_with_label("★ Standard")
-            def_btn.set_valign(Gtk.Align.START)
-            def_btn.set_tooltip_text("Als Standard-Standort festlegen")
-            def_btn.connect("clicked", self._on_set_default_location, lid)
-            hero_top.pack_end(def_btn, False, False, 0)
-        else:
-            def_tag = Gtk.Label()
-            def_tag.set_markup("<small><b>★ Standard</b></small>")
-            def_tag.set_valign(Gtk.Align.START)
-            def_tag.get_style_context().add_class("dim-label")
-            hero_top.pack_end(def_tag, False, False, 0)
-
-        hero_inner.pack_start(hero_top, False, False, 0)
-
-        temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # Vektor-Wettericon + grosse Temperatur rechts
+        temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        temp_box.set_valign(Gtk.Align.START)
+        temp_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=38), False, False, 0)
         big_temp = Gtk.Label()
         big_temp.set_markup(
-            f"<span size='x-large'><b>{wmo['emoji']} {GLib.markup_escape_text(format_temp(cur['temperature'], unit))}</b></span>"
+            f"<span size='xx-large'><b>{GLib.markup_escape_text(format_temp(cur['temperature'], unit))}</b></span>"
         )
-        big_temp.set_xalign(0.0)
-        temp_row.pack_start(big_temp, False, False, 0)
+        big_temp.get_style_context().add_class("cn-mono")
+        temp_box.pack_start(big_temp, False, False, 0)
+        hero_top.pack_end(temp_box, False, False, 0)
+        hero_inner.pack_start(hero_top, False, False, 0)
 
-        cond_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        cond_box.set_valign(Gtk.Align.CENTER)
-        cond_l = Gtk.Label()
-        cond_l.set_markup(f"<b>{GLib.markup_escape_text(wmo['label'])}</b>")
-        cond_l.set_xalign(0.0)
-        cond_l.set_ellipsize(Pango.EllipsizeMode.END)
         hl_txt = ""
         if today_daily:
             hl_txt = (
-                f" · H:{format_temp(today_daily['temp_max'], unit, False)} / "
-                f"T:{format_temp(today_daily['temp_min'], unit, False)}"
+                f" · H <tt>{GLib.markup_escape_text(format_temp(today_daily['temp_max'], unit, False))}</tt> / "
+                f"T <tt>{GLib.markup_escape_text(format_temp(today_daily['temp_min'], unit, False))}</tt>"
             )
-        feel_l = Gtk.Label(
-            label=f"Gefühlt {format_temp(cur['apparent_temperature'], unit)}{hl_txt}"
+        cond_summary = Gtk.Label()
+        cond_summary.set_markup(
+            f"<b>{GLib.markup_escape_text(wmo['label'])}</b> · Gefühlt "
+            f"<b><tt>{GLib.markup_escape_text(format_temp(cur['apparent_temperature'], unit))}</tt></b>{hl_txt}"
         )
-        feel_l.set_xalign(0.0)
-        feel_l.set_ellipsize(Pango.EllipsizeMode.END)
-        feel_l.get_style_context().add_class("dim-label")
-        cond_box.pack_start(cond_l, False, False, 0)
-        cond_box.pack_start(feel_l, False, False, 0)
-        temp_row.pack_start(cond_box, True, True, 0)
-        hero_inner.pack_start(temp_row, False, False, 0)
+        cond_summary.set_xalign(0.0)
+        cond_summary.set_ellipsize(Pango.EllipsizeMode.END)
+        hero_inner.pack_start(cond_summary, False, False, 0)
+
+        # Vertikaler Abstandshalter fuer buendige Unterkante
+        hero_inner.pack_start(Gtk.Box(), True, True, 0)
+
+        hero_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
 
         # 2x2-Kennzahlen-Raster
-        metrics_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+        metrics_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
         metrics_grid.set_column_homogeneous(True)
         rain_prob_today = today_daily.get("precipitation_probability_max", 0) if today_daily else 0
+        cloud_cov = cur.get("cloud_cover")
+        hum_val = (
+            f"{cur['humidity']}% · Wolken {cloud_cov}%"
+            if cloud_cov is not None
+            else f"{cur['humidity']}%"
+        )
         metrics_data = [
-            (
-                "Niederschlag",
-                f"{cur['precipitation']:.1f} mm · {rain_prob_today}%",
-            ),
+            ("Niederschlag", f"{cur['precipitation']:.1f} mm · {rain_prob_today}%"),
             (
                 "Wind & Böen",
-                f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))} ({round(cur['wind_gusts'])})",
+                f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))} · {round(cur['wind_gusts'])}",
             ),
-            (
-                "Luftfeuchtigkeit",
-                f"{cur['humidity']}%",
-            ),
-            (
-                "Luftdruck",
-                f"{round(cur['pressure'])} hPa",
-            ),
+            ("Luftfeuchtigkeit", hum_val),
+            ("Luftdruck", f"{round(cur['pressure'])} hPa"),
         ]
         for idx, (m_title, m_val) in enumerate(metrics_data):
-            m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             mt = Gtk.Label()
             mt.set_markup(f"<small>{GLib.markup_escape_text(m_title)}</small>")
             mt.set_xalign(0.0)
             mt.get_style_context().add_class("dim-label")
             mv = Gtk.Label()
-            mv.set_markup(f"<small><b>{GLib.markup_escape_text(m_val)}</b></small>")
+            mv.set_markup(f"<small><b><tt>{GLib.markup_escape_text(m_val)}</tt></b></small>")
             mv.set_xalign(0.0)
             mv.set_ellipsize(Pango.EllipsizeMode.END)
             m_card.pack_start(mt, False, False, 0)
             m_card.pack_start(mv, False, False, 0)
             metrics_grid.attach(m_card, idx % 2, idx // 2, 1, 1)
 
-        hero_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
         hero_inner.pack_start(metrics_grid, False, False, 0)
         hero_panel.pack_start(hero_inner, True, True, 0)
 
-        # Spalte 2: Sonne & UV-Index
-        sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        # --- Spalte 2: Sonne & UV-Index ---
+        sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sun_panel.get_style_context().add_class("cn-panel")
-        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sun_inner.set_border_width(12)
+        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+
         sun_hdr = Gtk.Label()
-        sun_hdr.set_markup("<b>Sonne &amp; UV-Index</b>")
+        sun_hdr.set_markup("<small><b>SONNE &amp; UV-INDEX</b></small>")
         sun_hdr.set_xalign(0.0)
+        sun_hdr.get_style_context().add_class("dim-label")
         sun_inner.pack_start(sun_hdr, False, False, 0)
 
-        sunrise_raw = str(today_daily.get("sunrise", "")) if today_daily else ""
-        sunset_raw = str(today_daily.get("sunset", "")) if today_daily else ""
+        sunrise_raw = str(focused_daily.get("sunrise", "")) if focused_daily else ""
+        sunset_raw = str(focused_daily.get("sunset", "")) if focused_daily else ""
         sr_hhmm = sunrise_raw[11:16] if len(sunrise_raw) >= 16 else "—"
         ss_hhmm = sunset_raw[11:16] if len(sunset_raw) >= 16 else "—"
 
+        sun_times_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sr_box.pack_start(WeatherIconWidget("sunrise", size=16), False, False, 0)
         sr_l = Gtk.Label()
-        sr_l.set_markup(f"🌅 <b>{GLib.markup_escape_text(sr_hhmm)}</b>")
-        sr_l.set_xalign(0.0)
-        ss_l = Gtk.Label()
-        ss_l.set_markup(f"🌇 <b>{GLib.markup_escape_text(ss_hhmm)}</b>")
-        ss_l.set_xalign(1.0)
-        sun_row.pack_start(sr_l, True, True, 0)
-        sun_row.pack_end(ss_l, False, False, 0)
-        sun_inner.pack_start(sun_row, False, False, 0)
+        sr_l.set_markup(f"<b><tt>{GLib.markup_escape_text(sr_hhmm)}</tt></b>")
+        sr_box.pack_start(sr_l, False, False, 0)
+        sun_row.pack_start(sr_box, False, False, 0)
 
-        daylight_bar = Gtk.ProgressBar()
-        daylight_txt = ""
+        ss_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ss_box.pack_start(WeatherIconWidget("sunset", size=16), False, False, 0)
+        ss_l = Gtk.Label()
+        ss_l.set_markup(f"<b><tt>{GLib.markup_escape_text(ss_hhmm)}</tt></b>")
+        ss_box.pack_start(ss_l, False, False, 0)
+        sun_row.pack_end(ss_box, False, False, 0)
+        sun_times_block.pack_start(sun_row, False, False, 0)
+
+        frac = 0.0
+        daylight_val = "—"
         try:
             sr_dt = datetime.fromisoformat(sunrise_raw)
             ss_dt = datetime.fromisoformat(sunset_raw)
             total_s = max(1.0, (ss_dt - sr_dt).total_seconds())
             elapsed_s = (datetime.now() - sr_dt).total_seconds()
             frac = max(0.0, min(1.0, elapsed_s / total_s))
-            daylight_bar.set_fraction(frac)
             hrs, rem = divmod(int(total_s // 60), 60)
-            daylight_txt = f"Tageslänge: {hrs} Std. {rem:02d} Min."
+            daylight_val = f"{hrs} Std. {rem:02d} Min."
         except ValueError:
-            daylight_bar.set_fraction(0.0)
-        sun_inner.pack_start(daylight_bar, False, False, 0)
-        if daylight_txt:
-            dl_l = Gtk.Label(label=daylight_txt)
-            dl_l.set_xalign(0.0)
-            dl_l.get_style_context().add_class("dim-label")
-            sun_inner.pack_start(dl_l, False, False, 0)
+            pass
+        sun_times_block.pack_start(
+            MiniProgressBarWidget(frac, (0.961, 0.620, 0.043), height=7), False, False, 0
+        )
+        dl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        dl_left = Gtk.Label()
+        dl_left.set_markup("<small>Tageslänge</small>")
+        dl_left.get_style_context().add_class("dim-label")
+        dl_right = Gtk.Label()
+        dl_right.set_markup(f"<small><tt>{GLib.markup_escape_text(daylight_val)}</tt></small>")
+        dl_right.get_style_context().add_class("dim-label")
+        dl_row.pack_start(dl_left, False, False, 0)
+        dl_row.pack_end(dl_right, False, False, 0)
+        sun_times_block.pack_start(dl_row, False, False, 0)
+        sun_inner.pack_start(sun_times_block, False, False, 0)
+
+        # Vertikaler Abstandshalter fuer gleichmaessige Hoehenverteilung
+        sun_inner.pack_start(Gtk.Box(), True, True, 0)
 
         sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
         uv_now = float(cur.get("uv_index", 0.0))
-        uv_max = float(today_daily.get("uv_index_max", uv_now)) if today_daily else uv_now
-        uv_lvl, uv_col, uv_tip = get_uv_meta(uv_max)
-        uv_l = Gtk.Label()
-        uv_l.set_markup(
-            f"UV: <b>{uv_now:.1f}</b> · Max: <b>{uv_max:.1f}</b> "
-            f"(<span foreground='{uv_col}'><b>{GLib.markup_escape_text(uv_lvl)}</b></span>)"
+        uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
+        uv_lvl, uv_col, uv_tip = get_uv_meta(max(uv_now, uv_max))
+
+        uv_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        uv_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        uv_left.pack_start(WeatherIconWidget("sun", size=15), False, False, 0)
+        uv_t = Gtk.Label()
+        uv_t.set_markup("<small><b>UV-Index</b></small>")
+        uv_left.pack_start(uv_t, False, False, 0)
+        uv_badge = Gtk.Label()
+        uv_badge.set_markup(
+            f"<small><span foreground='{uv_col}'><b>{GLib.markup_escape_text(uv_lvl)}</b></span></small>"
         )
-        uv_l.set_xalign(0.0)
-        uv_l.set_line_wrap(True)
-        uv_tip_l = Gtk.Label(label=uv_tip)
+        uv_hdr_row.pack_start(uv_left, False, False, 0)
+        uv_hdr_row.pack_end(uv_badge, False, False, 0)
+        sun_inner.pack_start(uv_hdr_row, False, False, 0)
+
+        uv_vals = Gtk.Label()
+        uv_vals.set_markup(
+            f"<small>Aktuell:</small> <b><tt>{uv_now:.1f}</tt></b>   "
+            f"<small>Max:</small> <b><tt>{uv_max:.1f}</tt></b>"
+        )
+        uv_vals.set_xalign(0.0)
+        uv_tip_l = Gtk.Label()
+        uv_tip_l.set_markup(f"<small>{GLib.markup_escape_text(uv_tip)}</small>")
         uv_tip_l.set_xalign(0.0)
         uv_tip_l.set_line_wrap(True)
         uv_tip_l.get_style_context().add_class("dim-label")
-        sun_inner.pack_start(uv_l, False, False, 0)
+        sun_inner.pack_start(uv_vals, False, False, 0)
         sun_inner.pack_start(uv_tip_l, False, False, 0)
         sun_panel.pack_start(sun_inner, True, True, 0)
 
-        # Spalte 3: Luftqualität & Pollenflug
-        aq_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        # --- Spalte 3: Luftqualität & Pollenflug ---
+        aq_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         aq_panel.get_style_context().add_class("cn-panel")
         aq_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        aq_inner.set_border_width(12)
+
         aq_hdr = Gtk.Label()
-        aq_hdr.set_markup("<b>Luftqualität &amp; Pollenflug</b>")
+        aq_hdr.set_markup("<small><b>LUFTQUALITÄT &amp; POLLENFLUG</b></small>")
         aq_hdr.set_xalign(0.0)
+        aq_hdr.get_style_context().add_class("dim-label")
         aq_inner.pack_start(aq_hdr, False, False, 0)
 
         aq = snap.get("air_quality") or {}
         eaqi = aq.get("european_aqi")
         eaqi_lbl, eaqi_col = get_eaqi_meta(eaqi)
-        eaqi_l = Gtk.Label()
         eaqi_val_txt = str(round(float(eaqi))) if eaqi is not None else "—"
-        eaqi_l.set_markup(
-            f"EAQI: <b>{eaqi_val_txt}</b> · "
-            f"<span foreground='{eaqi_col}'><b>{GLib.markup_escape_text(eaqi_lbl)}</b></span>"
+
+        eaqi_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        eaqi_left = Gtk.Label()
+        eaqi_left.set_markup(
+            f"<span size='x-large'><b><tt>{GLib.markup_escape_text(eaqi_val_txt)}</tt></b></span> "
+            "<small>EAQI</small>"
         )
-        eaqi_l.set_xalign(0.0)
-        aq_inner.pack_start(eaqi_l, False, False, 0)
-
-        def _fmt_ug(val: Any) -> str:
-            return f"{float(val):.0f}" if val is not None else "—"
-
-        pollutants_l = Gtk.Label()
-        pollutants_l.set_markup(
-            f"<small>PM2.5: <b>{_fmt_ug(aq.get('pm2_5'))}</b> · "
-            f"PM10: <b>{_fmt_ug(aq.get('pm10'))}</b> · "
-            f"O₃: <b>{_fmt_ug(aq.get('ozone'))}</b> · "
-            f"NO₂: <b>{_fmt_ug(aq.get('nitrogen_dioxide'))}</b> µg/m³</small>"
+        eaqi_left.set_xalign(0.0)
+        eaqi_right = Gtk.Label()
+        eaqi_right.set_markup(
+            f"<small><span foreground='{eaqi_col}'><b>{GLib.markup_escape_text(eaqi_lbl)}</b></span></small>"
         )
-        pollutants_l.set_xalign(0.0)
-        pollutants_l.set_line_wrap(True)
-        aq_inner.pack_start(pollutants_l, False, False, 0)
+        eaqi_right.set_valign(Gtk.Align.END)
+        eaqi_row.pack_start(eaqi_left, False, False, 0)
+        eaqi_row.pack_end(eaqi_right, False, False, 0)
+        aq_inner.pack_start(eaqi_row, False, False, 0)
 
+        # 4 eigene Kennzahlen-Kacheln fuer PM2.5, PM10, O3, NO2 (wie Web-Vorschau)
+        poll_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        poll_row.set_homogeneous(True)
+        for p_label, p_val in [
+            ("PM2.5", aq.get("pm2_5")),
+            ("PM10", aq.get("pm10")),
+            ("O₃", aq.get("ozone")),
+            ("NO₂", aq.get("nitrogen_dioxide")),
+        ]:
+            p_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            p_card.get_style_context().add_class("cn-weather-subcard")
+            pl_t = Gtk.Label()
+            pl_t.set_markup(f"<span size='x-small'>{GLib.markup_escape_text(p_label)}</span>")
+            pl_t.get_style_context().add_class("dim-label")
+            val_s = f"{float(p_val):.0f}" if p_val is not None else "—"
+            pl_v = Gtk.Label()
+            pl_v.set_markup(f"<small><b><tt>{GLib.markup_escape_text(val_s)}</tt></b></small>")
+            p_card.pack_start(pl_t, False, False, 0)
+            p_card.pack_start(pl_v, False, False, 0)
+            poll_row.pack_start(p_card, True, True, 0)
+        aq_inner.pack_start(poll_row, False, False, 0)
+
+        aq_inner.pack_start(Gtk.Box(), True, True, 0)
         aq_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        pollen_hdr = Gtk.Label()
+        pollen_hdr.set_markup("<small><b>Pollenflug (Europa)</b></small>")
+        pollen_hdr.set_xalign(0.0)
+        aq_inner.pack_start(pollen_hdr, False, False, 0)
 
         pollen_map = aq.get("pollen") or {}
         pollen_defs = [
@@ -1207,18 +1579,24 @@ class WeatherPage(Gtk.Box):
             ("olive", "Olive"),
             ("ragweed", "Ambrosia"),
         ]
-        pollen_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+        pollen_grid = Gtk.Grid(column_spacing=14, row_spacing=4)
         pollen_grid.set_column_homogeneous(True)
         for idx, (pkey, plabel) in enumerate(pollen_defs):
             pval = pollen_map.get(pkey)
             p_txt, p_col = get_pollen_meta(pval)
-            pl = Gtk.Label()
-            pl.set_markup(
-                f"<small>{GLib.markup_escape_text(plabel)}: "
-                f"<span foreground='{p_col}'><b>{GLib.markup_escape_text(p_txt)}</b></span></small>"
+            prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            prow.get_style_context().add_class("cn-weather-pollen-row")
+            pl_name = Gtk.Label()
+            pl_name.set_markup(f"<small>{GLib.markup_escape_text(plabel)}</small>")
+            pl_name.set_xalign(0.0)
+            pl_val = Gtk.Label()
+            pl_val.set_markup(
+                f"<small><span foreground='{p_col}'><b>{GLib.markup_escape_text(p_txt)}</b></span></small>"
             )
-            pl.set_xalign(0.0)
-            pollen_grid.attach(pl, idx % 2, idx // 2, 1, 1)
+            pl_val.set_xalign(1.0)
+            prow.pack_start(pl_name, True, True, 0)
+            prow.pack_end(pl_val, False, False, 0)
+            pollen_grid.attach(prow, idx % 2, idx // 2, 1, 1)
         aq_inner.pack_start(pollen_grid, False, False, 0)
         aq_panel.pack_start(aq_inner, True, True, 0)
 
@@ -1227,128 +1605,201 @@ class WeatherPage(Gtk.Box):
         top_grid.pack_start(aq_panel, True, True, 0)
         self._body.pack_start(top_grid, False, False, 0)
 
-        # 3. Stündliche Vorhersage (24h ab jetzt ODER gewählter Tag)
+        # 3. Stündliche Vorhersage (Kacheln mit "Jetzt"-Highlight + Regen-Balken)
         hourly_all = snap.get("hourly") or []
         if self._focus_date_iso:
             hourly_slice = [h for h in hourly_all if h["time"].startswith(self._focus_date_iso)]
-            h_heading = f"Stündlicher Verlauf · {_format_german_day_header(self._focus_date_iso)}"
+            h_heading = f"STÜNDLICH · {_format_german_day_header(self._focus_date_iso).upper()}"
         else:
             now_key = datetime.now().strftime("%Y-%m-%dT%H:00")
             start_i = next((i for i, h in enumerate(hourly_all) if h["time"] >= now_key), 0)
             hourly_slice = hourly_all[start_i : start_i + 24]
-            h_heading = "Stündliche Prognose (nächste 24 Stunden)"
+            h_heading = "NÄCHSTE 24 STUNDEN"
 
-        h_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        h_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         h_panel.get_style_context().add_class("cn-panel")
-        h_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        h_inner.set_border_width(12)
 
         h_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         h_lbl = Gtk.Label()
-        h_lbl.set_markup(f"<b>{GLib.markup_escape_text(h_heading)}</b>")
+        h_lbl.set_markup(f"<small><b>{GLib.markup_escape_text(h_heading)}</b></small>")
         h_lbl.set_xalign(0.0)
+        h_lbl.get_style_context().add_class("dim-label")
         h_top.pack_start(h_lbl, True, True, 0)
         if self._focus_date_iso:
-            reset_h_btn = Gtk.Button.new_with_label("Zurück zu 24 Std.")
+            reset_h_btn = Gtk.Button.new_with_label("Zurück zu den nächsten 24 Std.")
             reset_h_btn.connect("clicked", self._on_clear_focus_date)
             h_top.pack_end(reset_h_btn, False, False, 0)
-        h_inner.pack_start(h_top, False, False, 0)
+        h_panel.pack_start(h_top, False, False, 0)
 
         h_scroll = Gtk.ScrolledWindow()
         h_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
         h_scroll.set_overlay_scrolling(False)
         h_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         h_strip.set_margin_bottom(8)
-        for h in hourly_slice:
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            col.set_size_request(70, -1)
-            col.set_border_width(6)
-            hh_lbl = Gtk.Label(label=h["time"][11:16])
-            hh_lbl.get_style_context().add_class("cn-mono")
-            hh_lbl.get_style_context().add_class("dim-label")
+        for idx, h in enumerate(hourly_slice):
+            is_now = (not self._focus_date_iso) and idx == 0
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            col.set_size_request(76, -1)
+            col.get_style_context().add_class(
+                "cn-weather-hour-card-now" if is_now else "cn-weather-hour-card"
+            )
+
+            hh_lbl = Gtk.Label()
+            if is_now:
+                hh_lbl.set_markup("<small><span foreground='#1E8E5A'><b>Jetzt</b></span></small>")
+            else:
+                hh_lbl.set_markup(f"<small><tt>{GLib.markup_escape_text(h['time'][11:16])}</tt></small>")
+                hh_lbl.get_style_context().add_class("dim-label")
+
             hwmo = get_wmo_meta(h["weather_code"], h["is_day"])
-            ic_lbl = Gtk.Label(label=hwmo["emoji"])
+            icon_w = WeatherIconWidget(hwmo["icon_key"], size=22)
+
             t_lbl = Gtk.Label()
-            t_lbl.set_markup(f"<b>{GLib.markup_escape_text(format_temp(h['temperature'], unit, False))}</b>")
+            t_lbl.set_markup(
+                f"<b><tt>{GLib.markup_escape_text(format_temp(h['temperature'], unit, False))}</tt></b>"
+            )
+
+            rain_p = max(0, min(100, int(h["precipitation_probability"])))
+            rain_bar = MiniProgressBarWidget(rain_p / 100.0, (0.055, 0.647, 0.914), height=4)
+            precip_mm = float(h.get("precipitation", 0.0))
+            mm_part = f" · {precip_mm:.1f}" if precip_mm >= 0.1 else ""
             p_lbl = Gtk.Label()
-            p_lbl.set_markup(f"<small>💧 {h['precipitation_probability']}%</small>")
-            p_lbl.get_style_context().add_class("dim-label")
+            p_lbl.set_markup(
+                f"<span size='x-small' foreground='#0284C7'><tt>{rain_p}%{mm_part}</tt></span>"
+            )
+
             w_lbl = Gtk.Label()
-            w_lbl.set_markup(f"<small>{round(h['wind_speed'])} km/h</small>")
+            w_lbl.set_markup(f"<span size='x-small'><tt>{round(h['wind_speed'])} km/h</tt></span>")
             w_lbl.get_style_context().add_class("dim-label")
+
             col.pack_start(hh_lbl, False, False, 0)
-            col.pack_start(ic_lbl, False, False, 0)
+            col.pack_start(icon_w, False, False, 0)
             col.pack_start(t_lbl, False, False, 0)
+            col.pack_start(rain_bar, False, False, 0)
             col.pack_start(p_lbl, False, False, 0)
             col.pack_start(w_lbl, False, False, 0)
             h_strip.pack_start(col, False, False, 0)
+
         h_scroll.add(h_strip)
-        h_inner.pack_start(h_scroll, False, False, 0)
-        h_panel.pack_start(h_inner, False, False, 0)
+        h_panel.pack_start(h_scroll, False, False, 0)
         self._body.pack_start(h_panel, False, False, 0)
 
-        # 4. 7-Tage-Vorhersage
-        d_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # 4. 7-Tage-Vorhersage (mit Trennlinien, Vektor-Icons & proportionalen Min-Max-Balken)
+        d_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         d_panel.get_style_context().add_class("cn-panel")
-        d_hdr = Gtk.Label()
-        d_hdr.set_markup("<b>7-Tage-Vorhersage</b>  <small>(Klick auf einen Tag zeigt dessen Stundenverlauf)</small>")
-        d_hdr.set_xalign(0.0)
-        d_hdr.set_margin_start(12)
-        d_hdr.set_margin_end(12)
-        d_hdr.set_margin_top(12)
-        d_hdr.set_margin_bottom(8)
-        d_panel.pack_start(d_hdr, False, False, 0)
 
-        for day_item in daily:
+        d_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        d_hdr = Gtk.Label()
+        d_hdr.set_markup("<small><b>7-TAGE-VORHERSAGE</b></small>")
+        d_hdr.set_xalign(0.0)
+        d_hdr.get_style_context().add_class("dim-label")
+        d_hint = Gtk.Label()
+        d_hint.set_markup("<small>Tag anklicken für stündliche Details</small>")
+        d_hint.get_style_context().add_class("dim-label")
+        d_hdr_row.pack_start(d_hdr, False, False, 0)
+        d_hdr_row.pack_end(d_hint, False, False, 0)
+        d_panel.pack_start(d_hdr_row, False, False, 2)
+
+        week_min = min((float(d["temp_min"]) for d in daily), default=0.0)
+        week_max = max((float(d["temp_max"]) for d in daily), default=20.0)
+
+        for idx, day_item in enumerate(daily):
+            if idx > 0:
+                d_panel.pack_start(
+                    Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0
+                )
+
             d_iso = day_item["date"]
             dwmo = get_wmo_meta(day_item["weather_code"], True)
             is_sel = self._focus_date_iso == d_iso
             row_btn = Gtk.Button()
             row_btn.set_relief(Gtk.ReliefStyle.NONE)
+            row_btn.get_style_context().add_class("cn-weather-day-row")
             if is_sel:
-                row_btn.get_style_context().add_class("cn-primary-btn")
-            r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            r_box.set_border_width(4)
+                row_btn.get_style_context().add_class("cn-weather-day-row-selected")
 
-            day_l = Gtk.Label()
-            day_l.set_markup(f"<b>{GLib.markup_escape_text(_format_german_day_header(d_iso))}</b>")
-            day_l.set_xalign(0.0)
-            day_l.set_size_request(210, -1)
+            r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
 
-            cond_l = Gtk.Label(label=f"{dwmo['emoji']}  {dwmo['label']}")
-            cond_l.set_xalign(0.0)
-            cond_l.set_ellipsize(Pango.EllipsizeMode.END)
-
-            rain_l = Gtk.Label(
-                label=f"💧 {day_item['precipitation_probability_max']}% ({day_item['precipitation_sum']:.1f} mm)"
+            # Spalte 1: Wochentag + Datum & Beschreibung
+            day_title, short_date = _format_day_row_labels(d_iso)
+            day_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            day_col.set_size_request(220, -1)
+            dt_l = Gtk.Label()
+            dt_l.set_markup(f"<b>{GLib.markup_escape_text(day_title)}</b>")
+            dt_l.set_xalign(0.0)
+            dt_l.set_ellipsize(Pango.EllipsizeMode.END)
+            ds_l = Gtk.Label()
+            ds_l.set_markup(
+                f"<small>{GLib.markup_escape_text(short_date)} · {GLib.markup_escape_text(dwmo['label'])}</small>"
             )
-            rain_l.get_style_context().add_class("cn-mono")
-            rain_l.set_width_chars(16)
+            ds_l.set_xalign(0.0)
+            ds_l.set_ellipsize(Pango.EllipsizeMode.END)
+            ds_l.get_style_context().add_class("dim-label")
+            day_col.pack_start(dt_l, False, False, 0)
+            day_col.pack_start(ds_l, False, False, 0)
 
-            wind_l = Gtk.Label(label=f"💨 {round(day_item['wind_gusts_max'])} km/h")
-            wind_l.get_style_context().add_class("cn-mono")
-            wind_l.set_width_chars(12)
+            # Spalte 2: Vektor-Icon
+            icon_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            icon_box.set_size_request(36, -1)
+            icon_box.pack_start(WeatherIconWidget(dwmo["icon_key"], size=22), True, False, 0)
 
-            temp_l = Gtk.Label()
-            temp_l.set_markup(
-                f"<b>{GLib.markup_escape_text(format_temp(day_item['temp_max'], unit, False))}</b> / "
-                f"<span alpha='70%'>{GLib.markup_escape_text(format_temp(day_item['temp_min'], unit, False))}</span>"
+            # Spalte 3: Regenwahrscheinlichkeit & mm
+            rain_prob = int(day_item["precipitation_probability_max"])
+            rain_sum = float(day_item["precipitation_sum"])
+            rain_suffix = f" <span alpha='65%'>· {rain_sum:.1f} mm</span>" if rain_sum >= 0.1 else ""
+            rain_l = Gtk.Label()
+            rain_l.set_markup(
+                f"<small><span foreground='#0284C7'><tt>{rain_prob}%</tt></span>{rain_suffix}</small>"
             )
-            temp_l.get_style_context().add_class("cn-mono")
-            temp_l.set_xalign(1.0)
-            temp_l.set_width_chars(10)
+            rain_l.set_xalign(0.0)
+            rain_l.set_size_request(135, -1)
 
-            r_box.pack_start(day_l, False, False, 0)
-            r_box.pack_start(cond_l, True, True, 0)
+            # Spalte 4: Windböen
+            wind_l = Gtk.Label()
+            wind_l.set_markup(f"<small><tt>{round(day_item['wind_gusts_max'])} km/h</tt></small>")
+            wind_l.set_xalign(0.0)
+            wind_l.set_size_request(85, -1)
+            wind_l.get_style_context().add_class("dim-label")
+
+            # Spalte 5: Min | proportionaler Temperaturbalken | Max (fuellt Restbreite harmonisch)
+            temp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            tmin_l = Gtk.Label()
+            tmin_l.set_markup(
+                f"<small><tt>{GLib.markup_escape_text(format_temp(day_item['temp_min'], unit, False))}</tt></small>"
+            )
+            tmin_l.set_xalign(1.0)
+            tmin_l.set_width_chars(4)
+            tmin_l.get_style_context().add_class("dim-label")
+
+            range_bar = TempRangeBarWidget(
+                float(day_item["temp_min"]),
+                float(day_item["temp_max"]),
+                week_min,
+                week_max,
+            )
+
+            tmax_l = Gtk.Label()
+            tmax_l.set_markup(
+                f"<small><b><tt>{GLib.markup_escape_text(format_temp(day_item['temp_max'], unit, False))}</tt></b></small>"
+            )
+            tmax_l.set_xalign(0.0)
+            tmax_l.set_width_chars(4)
+
+            temp_box.pack_start(tmin_l, False, False, 0)
+            temp_box.pack_start(range_bar, True, True, 0)
+            temp_box.pack_start(tmax_l, False, False, 0)
+
+            r_box.pack_start(day_col, False, False, 0)
+            r_box.pack_start(icon_box, False, False, 0)
             r_box.pack_start(rain_l, False, False, 0)
             r_box.pack_start(wind_l, False, False, 0)
-            r_box.pack_end(temp_l, False, False, 0)
+            r_box.pack_start(temp_box, True, True, 0)
+
             row_btn.add(r_box)
             row_btn.connect("clicked", self._on_select_day_row, d_iso)
             d_panel.pack_start(row_btn, False, False, 0)
 
         self._body.pack_start(d_panel, False, False, 0)
-
         self._body.show_all()
 
     def _on_select_day_row(self, _btn: Gtk.Button, date_iso: str) -> None:
