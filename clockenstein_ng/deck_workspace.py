@@ -39,11 +39,81 @@ from clockenstein_ng.deck_kanban.ui.gtk3.window import (
 
 LOG = logging.getLogger("clockenstein_ng.deck")
 
-EMBEDDED_TOOLBAR_CSS = b"""
+CLOCKENSTEIN_DECK_CSS = b"""
+/* Harmonisiert das integrierte Deck Kanban farblich mit clockenstein-ng/theme.py
+   (@theme_base_color, @theme_bg_color, @borders und Emerald-Akzent #1E8E5A). */
 .deck-embedded-toolbar {
-    padding: 8px 12px;
-    border-bottom: 1px solid alpha(@borders, 0.85);
+    padding: 8px 14px;
+    border-bottom: 1px solid @borders;
     background-color: @theme_base_color;
+}
+.deck-sidebar {
+    background-color: @theme_base_color;
+    border-right: 1px solid @borders;
+}
+.deck-group-sidebar {
+    background-color: @theme_base_color;
+    border-left: 1px solid @borders;
+}
+.deck-column {
+    border-radius: 8px;
+    background-color: alpha(@theme_bg_color, 0.85);
+    border: 1px solid @borders;
+}
+.deck-column-header {
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+    border-bottom: 1px solid @borders;
+    border-radius: 7px 7px 0 0;
+}
+.deck-column-drop {
+    border-color: #1E8E5A;
+    background-color: alpha(#1E8E5A, 0.12);
+}
+.deck-card {
+    border-radius: 8px;
+    border: 1px solid @borders;
+    background-color: @theme_base_color;
+}
+.deck-card:hover,
+.deck-card-active {
+    border: 1px solid #1E8E5A;
+}
+.deck-card-header {
+    background-color: alpha(@theme_bg_color, 0.72);
+    color: @theme_fg_color;
+    border-radius: 7px;
+}
+.deck-card-header-top,
+.deck-card-header-expanded {
+    border-radius: 7px 7px 0 0;
+}
+.deck-card-drop-gap,
+.deck-stack-drop-gap,
+.deck-board-drop-gap {
+    border-radius: 6px;
+    border: 2px dashed #1E8E5A;
+    background-color: alpha(#1E8E5A, 0.14);
+}
+.deck-board-drop {
+    border: 1px dashed #1E8E5A;
+    border-radius: 6px;
+}
+.deck-group-drop {
+    background-color: alpha(#1E8E5A, 0.12);
+    border-left: 2px dashed #1E8E5A;
+}
+.deck-group-toggle-count {
+    color: #1E8E5A;
+}
+button.deck-search-result-btn:hover {
+    background-color: alpha(#1E8E5A, 0.14);
+}
+button.deck-search-result-btn.deck-search-result-active {
+    background-color: alpha(#1E8E5A, 0.20);
+}
+.deck-datetime-trigger:hover {
+    border-color: #1E8E5A;
 }
 """
 
@@ -114,11 +184,18 @@ class DeckKanbanPage(Gtk.Box):
             return
         if not DeckKanbanPage._css_installed:
             base_provider = Gtk.CssProvider()
-            base_provider.load_from_data(MINT_CSS + b"\n" + EMBEDDED_TOOLBAR_CSS)
+            base_provider.load_from_data(MINT_CSS)
             Gtk.StyleContext.add_provider_for_screen(
                 screen,
                 base_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+            harmonized_provider = Gtk.CssProvider()
+            harmonized_provider.load_from_data(CLOCKENSTEIN_DECK_CSS)
+            Gtk.StyleContext.add_provider_for_screen(
+                screen,
+                harmonized_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             )
             DeckKanbanPage._css_installed = True
         Gtk.StyleContext.add_provider_for_screen(
@@ -334,6 +411,7 @@ class DeckKanbanPage(Gtk.Box):
 
         self._add_stack_btn = Gtk.Button.new_with_label(f"+ {self._tr._('Add Stack')}")
         self._add_stack_btn.get_style_context().add_class("suggested-action")
+        self._add_stack_btn.get_style_context().add_class("cn-primary-btn")
         self._add_stack_btn.connect("clicked", self._on_add_stack_clicked)
         bottom_box.pack_start(self._add_stack_btn, False, False, 0)
 
@@ -1301,6 +1379,7 @@ class DeckKanbanPage(Gtk.Box):
         dialog.add_button(self._tr._("Cancel"), Gtk.ResponseType.CANCEL)
         save_btn = dialog.add_button(self._tr._("Save"), Gtk.ResponseType.OK)
         save_btn.get_style_context().add_class("suggested-action")
+        save_btn.get_style_context().add_class("cn-primary-btn")
 
         area = dialog.get_content_area()
         area.set_spacing(10)
@@ -1314,7 +1393,7 @@ class DeckKanbanPage(Gtk.Box):
         entry.set_activates_default(True)
         area.pack_start(entry, False, False, 0)
 
-        color_section, get_selected_color = self._build_board_color_section("#35A854", entry)
+        color_section, get_selected_color = self._build_board_color_section("#1E8E5A", entry)
         area.pack_start(color_section, False, False, 0)
 
         dialog.set_default_response(Gtk.ResponseType.OK)
@@ -1341,6 +1420,7 @@ class DeckKanbanPage(Gtk.Box):
         dialog.add_button(self._tr._("Cancel"), Gtk.ResponseType.CANCEL)
         save_btn = dialog.add_button(self._tr._("Save"), Gtk.ResponseType.OK)
         save_btn.get_style_context().add_class("suggested-action")
+        save_btn.get_style_context().add_class("cn-primary-btn")
 
         area = dialog.get_content_area()
         area.set_spacing(10)
@@ -1355,7 +1435,7 @@ class DeckKanbanPage(Gtk.Box):
         area.pack_start(entry, False, False, 0)
 
         color_section, get_selected_color = self._build_board_color_section(
-            str(board.get("color") or "#35A854"),
+            str(board.get("color") or "#1E8E5A"),
             entry,
         )
         area.pack_start(color_section, False, False, 0)

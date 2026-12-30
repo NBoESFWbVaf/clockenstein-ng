@@ -860,20 +860,20 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 right-5 z-50 max-w-sm bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-lg px-4 py-3 shadow-lg flex items-start gap-3"
+          className="fixed bottom-6 right-5 z-50 max-w-sm bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-3 shadow-lg flex items-start gap-3"
         >
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-[#232629] dark:text-[#F0F2F5]">
+            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               {toast.title}
             </p>
             {toast.body && (
-              <p className="text-xs text-[#5C636B] dark:text-[#A0A6AF] mt-0.5">{toast.body}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{toast.body}</p>
             )}
             {toast.actionLabel && toast.onAction && (
               <button
                 type="button"
                 onClick={toast.onAction}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#35A854] dark:text-[#44B863] hover:underline cursor-pointer"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 <span>{toast.actionLabel}</span>
@@ -884,7 +884,7 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
             type="button"
             onClick={() => setToast(null)}
             aria-label="Benachrichtigung schließen"
-            className="text-[#7D8590] hover:text-[#232629] dark:hover:text-[#F0F2F5] cursor-pointer"
+            className="text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>

@@ -28,7 +28,7 @@ function renderInlineSegments(line: string, keyPrefix: string): React.ReactNode[
       nodes.push(
         <code
           key={`${keyPrefix}-c-${idx++}`}
-          className="font-mono text-[11px] px-1 py-0.5 rounded bg-[#ECEEF0] dark:bg-[#383B42] text-[#232629] dark:text-[#E5E8EC]"
+          className="font-mono text-[11px] px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
         >
           {part.slice(1, -1)}
         </code>
@@ -37,7 +37,7 @@ function renderInlineSegments(line: string, keyPrefix: string): React.ReactNode[
       nodes.push(
         <strong
           key={`${keyPrefix}-b-${idx++}`}
-          className="font-semibold text-[#232629] dark:text-[#F0F2F5]"
+          className="font-semibold text-slate-900 dark:text-slate-100"
         >
           {renderInlineSegments(part.slice(2, -2), `${keyPrefix}-b-${idx}`)}
         </strong>
@@ -65,7 +65,7 @@ function renderInlineSegments(line: string, keyPrefix: string): React.ReactNode[
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="text-[#2563EB] dark:text-[#60A5FA] underline hover:opacity-80"
+            className="text-emerald-700 dark:text-emerald-400 underline hover:opacity-80"
           >
             {label}
           </a>
@@ -121,7 +121,7 @@ export function PangoMarkdownPreview({
       elements.push(
         <pre
           key={`code-${blockKey++}`}
-          className="p-2 rounded bg-[#ECEEF0] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#383B42] font-mono text-[11px] text-[#232629] dark:text-[#E5E8EC] overflow-x-auto whitespace-pre-wrap"
+          className="p-2 rounded bg-slate-100 dark:bg-[#0B1117] border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-900 dark:text-slate-100 overflow-x-auto whitespace-pre-wrap"
         >
           <code>{codeLines.join('\n')}</code>
         </pre>
@@ -134,7 +134,7 @@ export function PangoMarkdownPreview({
       elements.push(
         <hr
           key={`hr-${blockKey++}`}
-          className="my-1.5 border-[#D9DDE2] dark:border-[#3E4249]"
+          className="my-1.5 border-slate-200 dark:border-slate-800"
         />
       );
       i += 1;
@@ -147,10 +147,10 @@ export function PangoMarkdownPreview({
       const level = headingMatch[1].length;
       const sizeClass =
         level === 1
-          ? 'text-sm font-bold text-[#232629] dark:text-[#F0F2F5]'
+          ? 'text-sm font-bold text-slate-900 dark:text-slate-100'
           : level === 2
-            ? 'text-[13px] font-bold text-[#232629] dark:text-[#F0F2F5]'
-            : 'text-xs font-semibold text-[#232629] dark:text-[#F0F2F5]';
+            ? 'text-[13px] font-bold text-slate-900 dark:text-slate-100'
+            : 'text-xs font-semibold text-slate-900 dark:text-slate-100';
       elements.push(
         <p key={`h-${blockKey++}`} className={`${sizeClass} break-words`}>
           {renderInlineSegments(headingMatch[2], `h-${blockKey}`)}
@@ -166,7 +166,7 @@ export function PangoMarkdownPreview({
       elements.push(
         <blockquote
           key={`bq-${blockKey++}`}
-          className="pl-2.5 border-l-2 border-[#35A854] text-[#5C636B] dark:text-[#A5ABB5] italic break-words"
+          className="pl-2.5 border-l-2 border-emerald-600 dark:border-emerald-500 text-slate-600 dark:text-slate-400 italic break-words"
         >
           {renderInlineSegments(qText, `bq-${blockKey}`)}
         </blockquote>
@@ -184,8 +184,8 @@ export function PangoMarkdownPreview({
           <span
             className={`font-mono select-none ${
               checked
-                ? 'text-[#35A854] dark:text-[#44B863]'
-                : 'text-[#7D8590] dark:text-[#8E95A0]'
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-slate-400 dark:text-slate-500'
             }`}
             aria-hidden="true"
           >
@@ -206,7 +206,7 @@ export function PangoMarkdownPreview({
     if (/^[-*+]\s+/.test(trimmed)) {
       elements.push(
         <div key={`ul-${blockKey++}`} className="flex items-start gap-1.5 pl-0.5">
-          <span className="text-[#35A854] dark:text-[#44B863] select-none" aria-hidden="true">
+          <span className="text-emerald-700 dark:text-emerald-400 select-none" aria-hidden="true">
             •
           </span>
           <span className="min-w-0 break-words">
@@ -223,7 +223,7 @@ export function PangoMarkdownPreview({
     if (orderedMatch) {
       elements.push(
         <div key={`ol-${blockKey++}`} className="flex items-start gap-1.5 pl-0.5">
-          <span className="font-mono text-[11px] text-[#35A854] dark:text-[#44B863] select-none">
+          <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 select-none">
             {orderedMatch[1]}.
           </span>
           <span className="min-w-0 break-words">
@@ -247,10 +247,10 @@ export function PangoMarkdownPreview({
   const visible = compact ? elements.slice(0, 3) : elements;
 
   return (
-    <div className="space-y-1 text-xs leading-relaxed text-[#5C636B] dark:text-[#A5ABB5]">
+    <div className="space-y-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
       {visible}
       {compact && elements.length > 3 && (
-        <p className="text-[11px] text-[#7D8590] dark:text-[#848B96]">…</p>
+        <p className="text-[11px] text-slate-400 dark:text-slate-500">…</p>
       )}
     </div>
   );

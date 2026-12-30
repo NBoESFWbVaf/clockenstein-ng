@@ -28,7 +28,7 @@ LOG = logging.getLogger("deck_kanban.gtk3")
 
 BOARD_COLOR_PALETTE: tuple[str, ...] = (
     "#0082C9",
-    "#35A854",
+    "#1E8E5A",
     "#2563EB",
     "#0D9488",
     "#D97706",
@@ -36,11 +36,11 @@ BOARD_COLOR_PALETTE: tuple[str, ...] = (
     "#7C3AED",
     "#DB2777",
     "#0891B2",
-    "#4B5563",
+    "#475569",
 )
 
 
-def normalize_board_hex(raw: str | None, fallback: str = "#35A854") -> str:
+def normalize_board_hex(raw: str | None, fallback: str = "#1E8E5A") -> str:
     """Normalize a Nextcloud Deck hex color string into canonical #RRGGBB uppercase format."""
     cleaned = str(raw or "").strip().lstrip("#")
     if len(cleaned) == 3 and all(ch in "0123456789abcdefABCDEF" for ch in cleaned):
@@ -1979,7 +1979,7 @@ class DeckMainWindowGtk3(BaseMainWindow):
         entry.set_activates_default(True)
         area.pack_start(entry, False, False, 0)
 
-        color_section, get_selected_color = self._build_board_color_section("#35A854", entry)
+        color_section, get_selected_color = self._build_board_color_section("#1E8E5A", entry)
         area.pack_start(color_section, False, False, 0)
 
         dialog.set_default_response(Gtk.ResponseType.OK)
@@ -2020,7 +2020,7 @@ class DeckMainWindowGtk3(BaseMainWindow):
         area.pack_start(entry, False, False, 0)
 
         color_section, get_selected_color = self._build_board_color_section(
-            str(board.get("color") or "#35A854"),
+            str(board.get("color") or "#1E8E5A"),
             entry,
         )
         area.pack_start(color_section, False, False, 0)

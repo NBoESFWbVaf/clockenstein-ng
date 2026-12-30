@@ -100,7 +100,7 @@ function formatCardDateTime(raw: string | null | undefined, language: LanguageCo
   return timeMatch ? `${formattedDate} ${timeMatch[1]}` : formattedDate;
 }
 
-function normalizeBoardHex(raw: string | null | undefined, fallback = '#35A854'): string {
+function normalizeBoardHex(raw: string | null | undefined, fallback = '#1E8E5A'): string {
   const cleaned = String(raw ?? '').trim().replace(/^#/, '');
   if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
     return `#${cleaned
@@ -123,7 +123,7 @@ function getContrastFgForHex(hex: string): string {
   const linear = (ch: number) =>
     ch <= 0.03928 ? ch / 12.92 : Math.pow((ch + 0.055) / 1.055, 2.4);
   const lum = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  return lum > 0.4 ? '#111827' : '#FFFFFF';
+  return lum > 0.4 ? '#0F172A' : '#FFFFFF';
 }
 
 function renderHighlightedText(text: string, query: string): React.ReactNode {
@@ -142,7 +142,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   const parts = text.split(matcher);
   return parts.map((part, idx) =>
     lowerTerms.has(part.toLowerCase()) ? (
-      <strong key={idx} className="font-bold underline decoration-[#35A854]">
+      <strong key={idx} className="font-bold underline decoration-emerald-600 dark:decoration-emerald-400">
         {part}
       </strong>
     ) : (
@@ -952,11 +952,11 @@ export function BoardWorkspace({
           : t.sidebar.unconfiguredFull;
 
   return (
-    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F5F6F7] dark:bg-[#1E1F22] text-[#232629] dark:text-[#F0F2F5]">
+    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
       <div className="flex-1 flex flex-col lg:flex-row w-full min-h-0 overflow-hidden">
-        {/* Collapsible Left Mint-Y Sidebar ("Meine Boards" / "My Boards") */}
+        {/* Collapsible Left Boards Sidebar ("Meine Boards" / "My Boards") */}
         {sidebarOpen && (
-        <aside className="w-full lg:w-[260px] shrink-0 overflow-y-auto bg-white dark:bg-[#2B2D30] border-b lg:border-b-0 lg:border-r border-[#D9DDE2] dark:border-[#3E4249] p-4 flex flex-col justify-between gap-6">
+        <aside className="w-full lg:w-[260px] shrink-0 overflow-y-auto bg-white dark:bg-[#111821] border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-6">
           <div className="space-y-6">
             {/* Deck Boards Section */}
             <div>
@@ -965,7 +965,7 @@ export function BoardWorkspace({
                 className={`flex items-center justify-between mb-2 px-2 py-0.5 ${segOutline}`}
               >
                 <SegmentBadge id={2} active={showSegmentOverlay} position="tl" />
-                <h2 className="text-xs font-semibold text-[#5C636B] dark:text-[#A0A6AF]">
+                <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {t.sidebar.boards}
                 </h2>
                 <div className="flex items-center gap-0.5">
@@ -974,7 +974,7 @@ export function BoardWorkspace({
                     onClick={onOpenCreateBoard}
                     title={t.boardManager.newBoard}
                     aria-label={t.boardManager.newBoard}
-                    className="p-1 rounded-md text-[#5C636B] dark:text-[#A0A6AF] hover:bg-[#ECEEF0] dark:hover:bg-[#35383E] hover:text-[#232629] dark:hover:text-[#F0F2F5] transition-colors cursor-pointer"
+                    className="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -983,7 +983,7 @@ export function BoardWorkspace({
               <div data-segment-id="3" className={`-mx-4 px-[5px] space-y-1.5 ${segOutline}`}>
                 <SegmentBadge id={3} active={showSegmentOverlay} position="tr" />
                 {sidebarBoards.length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-[#7D8590] dark:text-[#848B96]">
+                  <p className="px-2 py-2 text-xs text-slate-400 dark:text-slate-500">
                     {t.boardManager.noActiveBoards}
                   </p>
                 ) : (
@@ -995,7 +995,7 @@ export function BoardWorkspace({
                           setBoardInsertSlot(0);
                         }}
                         onDrop={(e) => handleDropOnBoardGap(e, 0)}
-                        className="h-6 rounded-[5px] border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                        className="h-6 rounded-[5px] border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                         aria-hidden="true"
                       />
                     )}
@@ -1051,11 +1051,11 @@ export function BoardWorkspace({
                                   ? 'rgba(0, 0, 0, 0.28)'
                                   : 'rgba(0, 0, 0, 0.22)',
                             }}
-                            className={`group flex items-center gap-1 rounded-[5px] border transition-all cursor-grab active:cursor-grabbing ${segOutline} ${
+                            className={`group flex items-center gap-1 rounded-md border transition-all cursor-grab active:cursor-grabbing ${segOutline} ${
                               isBeingDragged ? 'opacity-50' : ''
                             } ${
                               isCardDropHighlight
-                                ? 'ring-2 ring-[#35A854] ring-offset-1 dark:ring-offset-[#2B2D30]'
+                                ? 'ring-2 ring-emerald-600 dark:ring-emerald-500 ring-offset-1 dark:ring-offset-[#111821]'
                                 : isSelected
                                   ? 'shadow-xs'
                                   : 'hover:brightness-95'
@@ -1112,7 +1112,7 @@ export function BoardWorkspace({
                                 setBoardInsertSlot(boardIdx + 1);
                               }}
                               onDrop={(e) => handleDropOnBoardGap(e, boardIdx + 1)}
-                              className="h-6 rounded-[5px] border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                              className="h-6 rounded-md border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                               aria-hidden="true"
                             />
                           )}
@@ -1127,7 +1127,7 @@ export function BoardWorkspace({
                 <button
                   type="button"
                   onClick={() => setShowArchivedBoards((prev) => !prev)}
-                  className="mt-2 px-2 text-[11px] font-medium text-[#5C636B] dark:text-[#A0A6AF] hover:text-[#232629] dark:hover:text-[#F0F2F5] transition-colors cursor-pointer"
+                  className="mt-2 px-2 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
                 >
                   {t.boardManager.showArchived} ({archivedBoardCount}) ·{' '}
                   {showArchivedBoards ? 'ON' : 'OFF'}
@@ -1136,22 +1136,22 @@ export function BoardWorkspace({
             </div>
 
             {/* GNOME Online Accounts State */}
-            <div className="pt-4 border-t border-[#ECEEF0] dark:border-[#383B42]">
-              <h2 className="text-xs font-semibold text-[#5C636B] dark:text-[#A0A6AF] mb-2 px-2">
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+              <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2 px-2">
                 {t.sidebar.goaAccount}
               </h2>
               <div className="px-2 space-y-2">
-                <p className="text-xs font-medium text-[#232629] dark:text-[#F0F2F5] truncate">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
                   {connectionState === 'unconfigured' ? '—' : goaAccount.presentationIdentity}
                 </p>
-                <p className="text-[11px] font-mono text-[#7D8590] dark:text-[#848B96] truncate">
+                <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate">
                   {connectionState === 'unconfigured'
                     ? 'org.gnome.OnlineAccounts'
                     : `${goaAccount.baseUrl} · Deck ${goaAccount.deckApiVersion}`}
                 </p>
 
                 <div className="pt-1 space-y-1">
-                  <span className="block text-[11px] text-[#5C636B] dark:text-[#A0A6AF]">
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
                     {t.sidebar.connectionMode}
                   </span>
                   <div className="space-y-1">
@@ -1166,8 +1166,8 @@ export function BoardWorkspace({
                           onClick={() => onChangeConnectionState(st.id)}
                           className={`w-full text-left px-2.5 py-1.5 text-xs rounded-md transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#ECEEF0] dark:bg-[#383B42] font-semibold text-[#232629] dark:text-[#F0F2F5]'
-                              : 'text-[#5C636B] dark:text-[#A0A6AF] hover:bg-[#F5F6F7] dark:hover:bg-[#33363B]'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 font-semibold text-emerald-800 dark:text-emerald-300'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
                           }`}
                         >
                           {st.label}
@@ -1180,15 +1180,15 @@ export function BoardWorkspace({
             </div>
 
             {/* Active Plugins Summary */}
-            <div className="pt-4 border-t border-[#ECEEF0] dark:border-[#383B42] px-2">
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 px-2">
               <div className="flex items-center justify-between mb-2">
-                <h2 className="text-xs font-semibold text-[#5C636B] dark:text-[#A0A6AF]">
+                <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {t.sidebar.pluginsActive}
                 </h2>
                 <button
                   type="button"
                   onClick={onOpenPluginsView}
-                  className="text-xs font-mono tabular-nums text-[#35A854] dark:text-[#44B863] hover:underline cursor-pointer"
+                  className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                 >
                   {activePluginCount}/{plugins.length}
                 </button>
@@ -1197,14 +1197,14 @@ export function BoardWorkspace({
                 {plugins.map((plugin) => (
                   <li
                     key={plugin.id}
-                    className="flex items-center justify-between text-[#464C54] dark:text-[#C5CAD1]"
+                    className="flex items-center justify-between text-slate-700 dark:text-slate-300"
                   >
                     <span className="truncate">{plugin.name}</span>
                     <span
                       className={`text-[11px] font-medium ${
                         plugin.enabled
-                          ? 'text-[#16A34A] dark:text-[#4ADE80]'
-                          : 'text-[#7D8590] dark:text-[#848B96]'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-400 dark:text-slate-500'
                       }`}
                     >
                       {plugin.enabled ? 'ON' : 'OFF'}
@@ -1218,14 +1218,14 @@ export function BoardWorkspace({
           {/* Bottom Edge of Boards Sidebar: "+ Add Stack", Cinnamon Panel Toggle, Version */}
           <div
             data-segment-id="4"
-            className={`pt-4 border-t border-[#ECEEF0] dark:border-[#383B42] px-2 space-y-2.5 ${segOutline}`}
+            className={`pt-4 border-t border-slate-100 dark:border-slate-800 px-2 space-y-2.5 ${segOutline}`}
           >
             <SegmentBadge id={4} active={showSegmentOverlay} position="tr" />
             {activeBoard && connectionState !== 'unconfigured' && (
               addingStack ? (
                 <form
                   onSubmit={submitNewStack}
-                  className="bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md p-2.5 space-y-2"
+                  className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 space-y-2"
                 >
                   <input
                     type="text"
@@ -1233,12 +1233,12 @@ export function BoardWorkspace({
                     value={newStackTitle}
                     onChange={(e) => setNewStackTitle(e.target.value)}
                     placeholder={t.stackManager.stackPlaceholder}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] focus:outline-none focus:border-[#35A854]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="new-stack-wip"
-                      className="text-[11px] text-[#5C636B] dark:text-[#A0A6AF]"
+                      className="text-[11px] text-slate-500 dark:text-slate-400"
                     >
                       {t.stackManager.wipLimitInput}
                     </label>
@@ -1251,13 +1251,13 @@ export function BoardWorkspace({
                       onChange={(e) => setNewStackWipLimit(e.target.value)}
                       placeholder="0"
                       title={t.stackManager.wipUnlimitedHint}
-                      className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] focus:outline-none focus:border-[#35A854]"
+                      className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                     />
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="submit"
-                      className="flex-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-md transition-colors cursor-pointer"
+                      className="flex-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-md transition-colors cursor-pointer"
                     >
                       {t.stackManager.createStack}
                     </button>
@@ -1268,7 +1268,7 @@ export function BoardWorkspace({
                         setNewStackTitle('');
                         setNewStackWipLimit('');
                       }}
-                      className="px-2.5 py-1.5 text-xs font-medium text-[#5C636B] dark:text-[#A0A6AF] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] rounded-md transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                     >
                       {t.dialog.cancel}
                     </button>
@@ -1278,7 +1278,7 @@ export function BoardWorkspace({
                 <button
                   type="button"
                   onClick={() => setAddingStack(true)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-md transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t.stackManager.addStack}</span>
@@ -1292,16 +1292,16 @@ export function BoardWorkspace({
                 setShowCinnamonPanel((prev) => !prev);
                 if (windowMinimized) setWindowMinimized(false);
               }}
-              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-[#F5F6F7] dark:bg-[#1E1F22] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
             >
               <PanelBottom className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{showCinnamonPanel ? t.sidebar.hidePanel : t.sidebar.showPanel}</span>
             </button>
             <div className="space-y-0.5 text-left">
-              <p className="text-[11px] font-semibold font-mono tabular-nums text-[#5C636B] dark:text-[#A0A6AF]">
+              <p className="text-[11px] font-semibold font-mono tabular-nums text-slate-500 dark:text-slate-400">
                 Deck Kanban v{APP_VERSION}
               </p>
-              <p className="text-[11px] leading-snug text-[#7D8590] dark:text-[#848B96]">
+              <p className="text-[11px] leading-snug text-slate-400 dark:text-slate-500">
                 {syncStatusLabel}
               </p>
             </div>
@@ -1309,12 +1309,12 @@ export function BoardWorkspace({
         </aside>
         )}
 
-        {/* Main GTK3 Kanban Viewport */}
+        {/* Main Kanban Viewport */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Workspace Control Toolbar: Left (Boards Toggle + Labels), Center (Cross-Board Search), Right (Controls + Column Group Toggle) */}
           <div
             data-segment-id="1"
-            className={`bg-white dark:bg-[#2B2D30] border-b border-[#D9DDE2] dark:border-[#3E4249] px-5 py-3 flex flex-wrap items-center justify-between gap-3 ${segOutline}`}
+            className={`bg-white dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 ${segOutline}`}
           >
             <SegmentBadge id={1} active={showSegmentOverlay} position="tl" />
             <div className="flex items-center gap-2 shrink-0">
@@ -1323,7 +1323,7 @@ export function BoardWorkspace({
                 onClick={() => setSidebarOpen((prev) => !prev)}
                 title={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
                 aria-label={sidebarOpen ? t.sidebar.collapseSidebar : t.sidebar.expandSidebar}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#F5F6F7] dark:bg-[#1E1F22] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {sidebarOpen ? (
                   <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1339,7 +1339,7 @@ export function BoardWorkspace({
                 onChange={(e) =>
                   setSelectedLabelId(e.target.value === 'all' ? 'all' : Number(e.target.value))
                 }
-                className="px-2.5 py-1.5 text-xs bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] focus:outline-none focus:border-[#35A854]"
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
               >
                 <option value="all">{t.toolbar.allLabels}</option>
                 {(activeBoard?.labels ?? []).map((label) => (
@@ -1350,11 +1350,11 @@ export function BoardWorkspace({
               </select>
             </div>
 
-            {/* Centered Cross-Board Card Search Bar (replaces HeaderBar board title & sync status) */}
+            {/* Centered Cross-Board Card Search Bar */}
             <div className="flex-1 flex justify-center min-w-[280px]">
               <div ref={searchContainerRef} className="relative w-full min-w-[280px] max-w-[470px]">
                 <Search
-                  className="w-3.5 h-3.5 text-[#7D8590] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
@@ -1397,20 +1397,20 @@ export function BoardWorkspace({
                     }
                   }}
                   placeholder={t.toolbar.searchPlaceholder}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] placeholder:text-[#8A919B] focus:outline-none focus:border-[#35A854]"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                 />
                 {searchDropdownOpen && searchQuery.trim().length >= 2 && (
                   <div
                     role="listbox"
-                    className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-80 overflow-y-auto bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md shadow-lg py-1"
+                    className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-80 overflow-y-auto bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1"
                   >
                     {globalSearchResults.length === 0 ? (
-                      <p className="px-3 py-2 text-xs italic text-[#7D8590] dark:text-[#848B96]">
+                      <p className="px-3 py-2 text-xs italic text-slate-400 dark:text-slate-500">
                         {t.toolbar.searchNoResults}
                       </p>
                     ) : (
                       <>
-                        <div className="px-3 py-1 text-[11px] font-medium text-[#6C737E] dark:text-[#9AA1AC] border-b border-[#E6E9EE] dark:border-[#383B42]">
+                        <div className="px-3 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
                           {globalSearchResults.length}{' '}
                           {globalSearchResults.length === 1
                             ? t.toolbar.searchSuggestionSingular
@@ -1427,21 +1427,21 @@ export function BoardWorkspace({
                               onMouseEnter={() => setActiveSearchIndex(idx)}
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => handleJumpToSearchHit(hit.boardId, hit.cardId)}
-                              className={`w-full text-left px-3 py-2 text-xs text-[#232629] dark:text-[#F0F2F5] transition-colors truncate cursor-pointer block ${
+                              className={`w-full text-left px-3 py-2 text-xs text-slate-900 dark:text-slate-100 transition-colors truncate cursor-pointer block ${
                                 isHighlighted
-                                  ? 'bg-[#35A854]/18'
-                                  : 'hover:bg-[#35A854]/14'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                                  : 'hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30'
                               }`}
                             >
                               <span className="font-semibold">
                                 {renderHighlightedText(hit.boardTitle, searchQuery)}
                               </span>
-                              <span className="text-[#7D8590] dark:text-[#8E95A0]"> - </span>
+                              <span className="text-slate-400 dark:text-slate-500"> - </span>
                               <span>{renderHighlightedText(hit.stackTitle, searchQuery)}</span>
-                              <span className="text-[#7D8590] dark:text-[#8E95A0]"> - </span>
+                              <span className="text-slate-400 dark:text-slate-500"> - </span>
                               <span>{renderHighlightedText(hit.cardTitle, searchQuery)}</span>
                               {hit.matchedIn === 'description' && hit.snippet && (
-                                <span className="text-[#5C636B] dark:text-[#A0A6AF]">
+                                <span className="text-slate-500 dark:text-slate-400">
                                   {' '}
                                   ({renderHighlightedText(hit.snippet, searchQuery)})
                                 </span>
@@ -1459,7 +1459,7 @@ export function BoardWorkspace({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {/* Bilingual DE / EN Switch */}
               <div
-                className="inline-flex items-center p-0.5 bg-[#ECEEF0] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md"
+                className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md"
                 role="group"
                 aria-label="Language"
               >
@@ -1470,8 +1470,8 @@ export function BoardWorkspace({
                     onClick={() => onChangeLanguage(code)}
                     className={`px-2 py-1 text-xs font-semibold uppercase rounded-sm transition-colors cursor-pointer ${
                       language === code
-                        ? 'bg-white dark:bg-[#383B42] text-[#232629] dark:text-[#F0F2F5]'
-                        : 'text-[#5C636B] dark:text-[#A0A6AF] hover:text-[#232629] dark:hover:text-[#F0F2F5]'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
                     {code}
@@ -1479,9 +1479,9 @@ export function BoardWorkspace({
                 ))}
               </div>
 
-              {/* Mint-Y Light / Dark Mode Switch */}
+              {/* Light / Dark Mode Switch */}
               <div
-                className="inline-flex items-center p-0.5 bg-[#ECEEF0] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md"
+                className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md"
                 role="group"
                 aria-label="System theme"
               >
@@ -1490,8 +1490,8 @@ export function BoardWorkspace({
                   onClick={() => onToggleTheme('light')}
                   className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
                     theme === 'light'
-                      ? 'bg-white text-[#232629]'
-                      : 'text-[#5C636B] dark:text-[#A0A6AF] hover:text-[#232629] dark:hover:text-[#F0F2F5]'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   <Sun className="w-3 h-3" aria-hidden="true" />
@@ -1502,8 +1502,8 @@ export function BoardWorkspace({
                   onClick={() => onToggleTheme('dark')}
                   className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
                     theme === 'dark'
-                      ? 'bg-[#383B42] text-[#F0F2F5]'
-                      : 'text-[#5C636B] dark:text-[#A0A6AF] hover:text-[#232629] dark:hover:text-[#F0F2F5]'
+                      ? 'bg-slate-800 text-slate-100 shadow-2xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   <Moon className="w-3 h-3" aria-hidden="true" />
@@ -1516,7 +1516,7 @@ export function BoardWorkspace({
                 type="button"
                 onClick={onSyncNow}
                 disabled={connectionState === 'syncing' || connectionState === 'unconfigured'}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#F5F6F7] dark:bg-[#1E1F22] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${connectionState === 'syncing' ? 'animate-spin' : ''}`}
@@ -1550,11 +1550,11 @@ export function BoardWorkspace({
                     ? t.stackManager.collapseGroupSidebar
                     : t.stackManager.expandGroupSidebar
                 }
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#F5F6F7] dark:bg-[#1E1F22] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span className="hidden xl:inline">{t.stackManager.columnGroupTitle}</span>
                 {parkedStacks.length > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-[#35A854] dark:text-[#44B863] tabular-nums">
+                  <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                     ({parkedStacks.length})
                   </span>
                 )}
@@ -1569,13 +1569,13 @@ export function BoardWorkspace({
 
           {/* Offline Cache Notice Banner */}
           {connectionState === 'offline_cache' && !windowMinimized && (
-            <div className="mx-5 mt-4 px-4 py-3 rounded-md bg-amber-50 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-700/60 flex items-start gap-3">
-              <CloudOff className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="mx-5 mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-700/60 flex items-start gap-3">
+              <CloudOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
               <div className="text-xs">
-                <p className="font-semibold text-[#92400E] dark:text-[#FBBF24]">
+                <p className="font-semibold text-amber-900 dark:text-amber-300">
                   {t.board.offlineBannerTitle}
                 </p>
-                <p className="text-[#78350F] dark:text-[#FDE68A]/85 mt-0.5">
+                <p className="text-amber-800/90 dark:text-amber-200/85 mt-0.5">
                   {t.board.offlineBannerText}
                 </p>
               </div>
@@ -1586,13 +1586,13 @@ export function BoardWorkspace({
           {windowMinimized ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
               <div className="max-w-md space-y-4">
-                <p className="text-sm text-[#5C636B] dark:text-[#A0A6AF]">
+                <p className="text-sm text-slate-500 dark:text-slate-400">
                   {t.panel.minimizedNotice}
                 </p>
                 <button
                   type="button"
                   onClick={() => setWindowMinimized(false)}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-md transition-colors cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer"
                 >
                   {t.panel.restoreWindow}
                 </button>
@@ -1600,18 +1600,18 @@ export function BoardWorkspace({
             </div>
           ) : connectionState === 'unconfigured' ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-              <div className="max-w-md bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-lg p-6 space-y-3">
-                <h2 className="text-base font-semibold text-[#232629] dark:text-[#F0F2F5]">
+              <div className="max-w-md bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   {t.board.unconfiguredTitle}
                 </h2>
-                <p className="text-xs leading-relaxed text-[#5C636B] dark:text-[#A0A6AF]">
+                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                   {t.board.unconfiguredText}
                 </p>
                 <div className="pt-2">
                   <button
                     type="button"
                     onClick={() => onChangeConnectionState('connected')}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-md transition-colors cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer"
                   >
                     {t.board.reconnectDemo}
                   </button>
@@ -1620,7 +1620,7 @@ export function BoardWorkspace({
             </div>
           ) : visibleCards.length === 0 && selectedLabelId !== 'all' ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-              <p className="text-sm text-[#5C636B] dark:text-[#A0A6AF] mb-3">
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
                 {t.board.noCardsMatch}
               </p>
               <button
@@ -1628,20 +1628,20 @@ export function BoardWorkspace({
                 onClick={() => {
                   setSelectedLabelId('all');
                 }}
-                className="px-3.5 py-2 text-xs font-medium bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] transition-colors cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 {t.board.clearFilters}
               </button>
             </div>
           ) : !activeBoard ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-              <p className="text-sm text-[#5C636B] dark:text-[#A0A6AF] mb-3">
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
                 {t.boardManager.noActiveBoards}
               </p>
               <button
                 type="button"
                 onClick={onOpenCreateBoard}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-md transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer"
               >
                 {t.boardManager.newBoard}
               </button>
@@ -1753,14 +1753,14 @@ export function BoardWorkspace({
                         isBeingDragged ? 'opacity-50' : ''
                       } ${
                         isDropTarget
-                          ? 'bg-[#35A854]/8 border-[#35A854]'
-                          : 'bg-[#ECEEF0]/80 dark:bg-[#25272B] border-[#D9DDE2] dark:border-[#3E4249]'
+                          ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-600 dark:border-emerald-500'
+                          : 'bg-slate-100/80 dark:bg-[#141C26] border-slate-200 dark:border-slate-800'
                       }`}
                     >
-                      {/* Two-row Column Header styled with the Mint-Y window-frame color */}
+                      {/* Two-row Column Header */}
                       <div
                         data-segment-id={stackHeaderSegId}
-                        className={`bg-[#E2E5E9] dark:bg-[#202225] border-b border-[#CFD4DC] dark:border-[#383B42] rounded-t-[7px] px-3 py-2.5 flex flex-col gap-1.5 ${segOutline}`}
+                        className={`bg-slate-100 dark:bg-[#17212E] border-b border-slate-200 dark:border-slate-800 rounded-t-[7px] px-3 py-2.5 flex flex-col gap-1.5 ${segOutline}`}
                       >
                         <SegmentBadge
                           id={stackHeaderSegId}
@@ -1781,12 +1781,12 @@ export function BoardWorkspace({
                                 autoFocus
                                 value={editingStackTitle}
                                 onChange={(e) => setEditingStackTitle(e.target.value)}
-                                className="w-full min-w-0 px-2 py-1 text-xs bg-white dark:bg-[#1E1F22] border border-[#35A854] rounded-sm text-[#232629] dark:text-[#F0F2F5] focus:outline-none"
+                                className="w-full min-w-0 px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-emerald-600 dark:border-emerald-500 rounded-sm text-slate-900 dark:text-slate-100 focus:outline-none"
                               />
                               <button
                                 type="submit"
                                 aria-label={t.stackManager.saveRename}
-                                className="p-1 rounded-sm bg-[#35A854] text-white hover:bg-[#2B8A44] shrink-0 cursor-pointer"
+                                className="p-1 rounded-sm bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white shrink-0 cursor-pointer"
                               >
                                 <Check className="w-3 h-3" />
                               </button>
@@ -1794,13 +1794,13 @@ export function BoardWorkspace({
                                 type="button"
                                 onClick={() => setEditingStackId(null)}
                                 aria-label={t.dialog.cancel}
-                                className="p-1 rounded-sm text-[#5C636B] hover:bg-white dark:hover:bg-[#35383E] shrink-0 cursor-pointer"
+                                className="p-1 rounded-sm text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 shrink-0 cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
                               </button>
                             </div>
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] text-[#5C636B] dark:text-[#A0A6AF] truncate">
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                                 {t.stackManager.wipLimitInput}
                               </span>
                               <input
@@ -1811,7 +1811,7 @@ export function BoardWorkspace({
                                 onChange={(e) => setEditingStackWipLimit(e.target.value)}
                                 placeholder="0"
                                 title={t.stackManager.wipUnlimitedHint}
-                                className="w-14 px-1.5 py-0.5 text-xs font-mono tabular-nums bg-white dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-sm text-[#232629] dark:text-[#F0F2F5] focus:outline-none focus:border-[#35A854]"
+                                className="w-14 px-1.5 py-0.5 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                               />
                             </div>
                           </form>
@@ -1825,9 +1825,9 @@ export function BoardWorkspace({
                               title={t.stackManager.dragStackHint}
                               className="w-full cursor-grab active:cursor-grabbing"
                             >
-                              <h3 className="text-sm font-semibold leading-snug text-center text-[#232629] dark:text-[#F0F2F5] break-words">
+                              <h3 className="text-sm font-semibold leading-snug text-center text-slate-900 dark:text-slate-100 break-words">
                                 {stack.title}{' '}
-                                <span className="font-mono text-xs font-medium text-[#5C636B] dark:text-[#A0A6AF] tabular-nums">
+                                <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                                   ({stackCards.length}
                                   {stackWipLimit > 0 ? `/${stackWipLimit}` : ''})
                                 </span>
@@ -1841,7 +1841,7 @@ export function BoardWorkspace({
                                 onDragStart={(e) => handleStackDragStart(e, stack.id)}
                                 onDragEnd={clearAllDragStates}
                                 title={t.stackManager.dragStackHint}
-                                className="flex items-center gap-1.5 text-[#5C636B] dark:text-[#A0A6AF] cursor-grab active:cursor-grabbing"
+                                className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 cursor-grab active:cursor-grabbing"
                               >
                                 <Columns3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               </div>
@@ -1861,14 +1861,14 @@ export function BoardWorkspace({
                                   aria-label={t.stackManager.columnMenu}
                                   aria-expanded={openStackMenuId === stack.id}
                                   aria-haspopup="menu"
-                                  className="p-1 rounded-md text-[#464C54] dark:text-[#C5CAD1] hover:bg-black/8 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                  className="p-1 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                                 >
                                   <MoreVertical className="w-3.5 h-3.5" />
                                 </button>
                                 {openStackMenuId === stack.id && (
                                   <div
                                     role="menu"
-                                    className="absolute right-0 top-full mt-1 z-40 w-48 bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md shadow-lg py-1"
+                                    className="absolute right-0 top-full mt-1 z-40 w-48 bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1"
                                   >
                                     <button
                                       type="button"
@@ -1877,7 +1877,7 @@ export function BoardWorkspace({
                                         setOpenStackMenuId(null);
                                         onOpenCreateCard(stack.id);
                                       }}
-                                      className="w-full px-3 py-1.5 text-left text-xs text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] flex items-center gap-2 cursor-pointer"
+                                      className="w-full px-3 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                                     >
                                       <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                       <span>{t.board.addCard}</span>
@@ -1893,7 +1893,7 @@ export function BoardWorkspace({
                                           stack.wipLimit ? String(stack.wipLimit) : '0'
                                         );
                                       }}
-                                      className="w-full px-3 py-1.5 text-left text-xs text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] flex items-center gap-2 cursor-pointer"
+                                      className="w-full px-3 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                                     >
                                       <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                       <span>{t.stackManager.editStack}</span>
@@ -1906,7 +1906,7 @@ export function BoardWorkspace({
                                           setOpenStackMenuId(null);
                                           onUnparkStack(stack.id);
                                         }}
-                                        className="w-full px-3 py-1.5 text-left text-xs text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] flex items-center gap-2 cursor-pointer"
+                                        className="w-full px-3 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                                       >
                                         <PanelRightOpen
                                           className="w-3.5 h-3.5 shrink-0"
@@ -1922,7 +1922,7 @@ export function BoardWorkspace({
                                           setOpenStackMenuId(null);
                                           onParkStack(stack.id);
                                         }}
-                                        className="w-full px-3 py-1.5 text-left text-xs text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] flex items-center gap-2 cursor-pointer"
+                                        className="w-full px-3 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                                       >
                                         <PanelRightClose
                                           className="w-3.5 h-3.5 shrink-0"
@@ -1931,7 +1931,7 @@ export function BoardWorkspace({
                                         <span>{t.stackManager.parkColumnInGroup}</span>
                                       </button>
                                     )}
-                                    <div className="my-1 border-t border-[#ECEEF0] dark:border-[#383B42]" />
+                                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                                     <button
                                       type="button"
                                       role="menuitem"
@@ -1939,7 +1939,7 @@ export function BoardWorkspace({
                                         setOpenStackMenuId(null);
                                         onDeleteStack(stack.id);
                                       }}
-                                      className="w-full px-3 py-1.5 text-left text-xs text-[#DC2626] dark:text-[#F87171] hover:bg-[#DC2626]/12 flex items-center gap-2 cursor-pointer"
+                                      className="w-full px-3 py-1.5 text-left text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2 cursor-pointer"
                                     >
                                       <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                       <span>{t.stackManager.deleteStack}</span>
@@ -2041,22 +2041,22 @@ export function BoardWorkspace({
                                     });
                                   }}
                                   title={t.board.cardClickHint}
-                                  className={`group bg-white dark:bg-[#2B2D30] border rounded-lg overflow-hidden transition-colors cursor-pointer select-none outline-none focus:outline-none ${
+                                  className={`group bg-white dark:bg-[#111821] border rounded-lg overflow-hidden transition-colors cursor-pointer select-none outline-none focus:outline-none ${
                                     isCardBeingDragged ? 'opacity-50' : ''
                                   } ${
                                     isExpanded
-                                      ? 'border-[#35A854] dark:border-[#44B863]'
-                                      : 'border-[#D9DDE2] dark:border-[#3E4249] hover:border-[#35A854] dark:hover:border-[#44B863]'
+                                      ? 'border-emerald-600 dark:border-emerald-500'
+                                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-600 dark:hover:border-emerald-500'
                                   }`}
                                 >
-                                  {/* Always-visible Card Header in window-frame color */}
+                                  {/* Always-visible Card Header */}
                                   <div
                                     data-segment-id={segmentNumbers.cardHeaderIds.get(card.id)}
-                                    className={`bg-[#E2E5E9] dark:bg-[#202225] px-2.5 py-[11px] flex items-start gap-1.5 ${segOutline} ${
+                                    className={`bg-slate-50 dark:bg-[#17212E] px-2.5 py-[11px] flex items-start gap-1.5 ${segOutline} ${
                                       isExpanded ||
                                       card.labels.length > 0 ||
                                       Boolean(card.duedate)
-                                        ? 'border-b border-[#CFD4DC] dark:border-[#383B42]'
+                                        ? 'border-b border-slate-200 dark:border-slate-800'
                                         : ''
                                     }`}
                                   >
@@ -2067,16 +2067,16 @@ export function BoardWorkspace({
                                     />
                                     {isExpanded ? (
                                       <ChevronDown
-                                        className="w-3.5 h-3.5 text-[#5C636B] dark:text-[#A0A6AF] shrink-0 mt-0.5"
+                                        className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5"
                                         aria-hidden="true"
                                       />
                                     ) : (
                                       <ChevronRight
-                                        className="w-3.5 h-3.5 text-[#5C636B] dark:text-[#A0A6AF] shrink-0 mt-0.5"
+                                        className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5"
                                         aria-hidden="true"
                                       />
                                     )}
-                                    <h4 className="text-[13px] font-semibold leading-snug text-[#232629] dark:text-[#F0F2F5] break-words min-w-0 flex-1">
+                                    <h4 className="text-[13px] font-semibold leading-snug text-slate-900 dark:text-slate-100 break-words min-w-0 flex-1">
                                       {card.title}
                                     </h4>
                                     <div
@@ -2092,7 +2092,7 @@ export function BoardWorkspace({
                                         }}
                                         title={t.dialog.editTitle}
                                         aria-label={t.dialog.editTitle}
-                                        className="p-1 rounded-sm text-[#464C54] dark:text-[#C5CAD1] hover:bg-black/8 dark:hover:bg-white/10 transition-colors cursor-pointer outline-none focus:outline-none"
+                                        className="p-1 rounded-sm text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer outline-none focus:outline-none"
                                       >
                                         <Pencil className="w-3 h-3" />
                                       </button>
@@ -2104,9 +2104,9 @@ export function BoardWorkspace({
                                     <div
                                       className={`px-2.5 pt-2 ${
                                         card.duedate ? 'pb-1' : 'pb-[11px]'
-                                      } flex flex-wrap items-center gap-1 bg-white dark:bg-[#2B2D30] ${
+                                      } flex flex-wrap items-center gap-1 bg-white dark:bg-[#111821] ${
                                         !card.duedate && isExpanded
-                                          ? 'border-b border-[#ECEEF0] dark:border-[#383B42]'
+                                          ? 'border-b border-slate-100 dark:border-slate-800'
                                           : ''
                                       }`}
                                     >
@@ -2119,7 +2119,7 @@ export function BoardWorkspace({
                                           cleanHex.length === 6
                                             ? 0.299 * r + 0.587 * g + 0.114 * b
                                             : 0.4;
-                                        const fgColor = lum > 0.62 ? '#1F2328' : '#FFFFFF';
+                                        const fgColor = lum > 0.62 ? '#0F172A' : '#FFFFFF';
                                         return (
                                           <span
                                             key={label.id}
@@ -2141,19 +2141,19 @@ export function BoardWorkspace({
                                     <div
                                       className={`px-2.5 ${
                                         card.labels.length > 0 ? 'pt-0.5 pb-[9px]' : 'py-[9px]'
-                                      } flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums bg-white dark:bg-[#2B2D30] ${
+                                      } flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums bg-white dark:bg-[#111821] ${
                                         isExpanded
-                                          ? 'border-b border-[#ECEEF0] dark:border-[#383B42]'
+                                          ? 'border-b border-slate-100 dark:border-slate-800'
                                           : ''
                                       }`}
                                     >
                                       <span
                                         className={`inline-flex items-center gap-1 ${
                                           dueState === 'overdue'
-                                            ? 'text-[#DC2626] dark:text-[#F87171] font-semibold'
+                                            ? 'text-rose-600 dark:text-rose-400 font-semibold'
                                             : dueState === 'soon'
-                                              ? 'text-[#D97706] dark:text-[#FBBF24] font-semibold'
-                                              : 'text-[#5C636B] dark:text-[#A0A6AF]'
+                                              ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                              : 'text-slate-500 dark:text-slate-400'
                                         }`}
                                       >
                                         <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -2181,18 +2181,18 @@ export function BoardWorkspace({
                                         markdownPlugin?.enabled ? (
                                           <PangoMarkdownPreview markdown={card.description} />
                                         ) : (
-                                          <p className="text-xs text-[#464C54] dark:text-[#C5CAD1] whitespace-pre-wrap font-mono">
+                                          <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap font-mono">
                                             {card.description}
                                           </p>
                                         )
                                       ) : (
-                                        <p className="text-xs italic text-[#7D8590] dark:text-[#848B96]">
+                                        <p className="text-xs italic text-slate-400 dark:text-slate-500">
                                           {t.board.noDescription}
                                         </p>
                                       )}
 
-                                      <div className="pt-2 border-t border-[#ECEEF0] dark:border-[#383B42] flex items-center justify-end gap-2 text-[11px] text-[#5C636B] dark:text-[#A0A6AF]">
-                                        <span className="inline-flex items-center gap-1 font-mono text-[#7D8590] dark:text-[#8E95A0] shrink-0">
+                                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                        <span className="inline-flex items-center gap-1 font-mono text-slate-400 dark:text-slate-500 shrink-0">
                                           <User className="w-3 h-3" aria-hidden="true" />
                                           <span>{card.assignee}</span>
                                         </span>
@@ -2222,7 +2222,7 @@ export function BoardWorkspace({
                                         hasWipSplit
                                       )
                                     }
-                                    className="h-7 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                                    className="h-7 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                                     aria-hidden="true"
                                   />
                                 )}
@@ -2298,11 +2298,11 @@ export function BoardWorkspace({
                                           hasWipSplit
                                         )
                                       }
-                                      className="h-10 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                                      className="h-10 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                                       aria-hidden="true"
                                     />
                                   ) : (
-                                    <div className="py-6 text-center text-xs text-[#7D8590] dark:text-[#848B96] border border-dashed border-[#CFD4DC] dark:border-[#3E4249] rounded-md">
+                                    <div className="py-6 text-center text-xs text-slate-400 dark:text-slate-500 border border-dashed border-slate-300 dark:border-slate-700 rounded-md">
                                       {t.board.emptyStack}
                                     </div>
                                   )
@@ -2330,7 +2330,7 @@ export function BoardWorkspace({
                                             hasWipSplit
                                           )
                                         }
-                                        className="h-7 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                                        className="h-7 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                                         aria-hidden="true"
                                       />
                                     )}
@@ -2398,7 +2398,7 @@ export function BoardWorkspace({
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-amber-300/70 dark:border-amber-700/50">
-                                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#92400E] dark:text-[#FBBF24]">
+                                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
                                       <AlertTriangle
                                         className="w-3.5 h-3.5 shrink-0"
                                         aria-hidden="true"
@@ -2406,7 +2406,7 @@ export function BoardWorkspace({
                                       <span>{t.board.clarifyTitle}</span>
                                     </div>
                                     {clarifyCards.length > 0 && (
-                                      <span className="font-mono text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded-sm bg-amber-200/80 dark:bg-amber-900/60 text-[#92400E] dark:text-[#FDE68A]">
+                                      <span className="font-mono text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded-sm bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200">
                                         {clarifyCards.length}
                                       </span>
                                     )}
@@ -2436,11 +2436,11 @@ export function BoardWorkspace({
                                               true
                                             )
                                           }
-                                          className="h-9 rounded-lg border-2 border-dashed border-[#D97706] bg-amber-500/15 transition-all"
+                                          className="h-9 rounded-lg border-2 border-dashed border-amber-500 bg-amber-500/15 transition-all"
                                           aria-hidden="true"
                                         />
                                       ) : (
-                                        <p className="py-2.5 text-center text-[11px] italic text-[#92400E]/75 dark:text-[#FBBF24]/70">
+                                        <p className="py-2.5 text-center text-[11px] italic text-amber-800/75 dark:text-amber-400/70">
                                           {t.board.clarifyDropHint}
                                         </p>
                                       )
@@ -2468,7 +2468,7 @@ export function BoardWorkspace({
                                                 true
                                               )
                                             }
-                                            className="h-7 rounded-lg border-2 border-dashed border-[#D97706] bg-amber-500/15 transition-all"
+                                            className="h-7 rounded-lg border-2 border-dashed border-amber-500 bg-amber-500/15 transition-all"
                                             aria-hidden="true"
                                           />
                                         )}
@@ -2501,7 +2501,7 @@ export function BoardWorkspace({
                             setStackInsertTarget({ zone, slot: stackIdx + 1 });
                           }}
                           onDrop={(e) => handleDropOnStackGap(e, zone, stackIdx + 1)}
-                          className="w-14 shrink-0 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                          className="w-14 shrink-0 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                           aria-hidden="true"
                         />
                       )}
@@ -2528,7 +2528,7 @@ export function BoardWorkspace({
                             setStackInsertTarget({ zone: 'main', slot: 0 });
                           }}
                           onDrop={(e) => handleDropOnStackGap(e, 'main', 0)}
-                          className="flex-1 max-w-[460px] self-center py-12 px-6 rounded-lg border-2 border-dashed border-[#CFD4DC] dark:border-[#3E4249] text-center text-xs text-[#7D8590] dark:text-[#848B96]"
+                          className="flex-1 max-w-[460px] self-center py-12 px-6 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-400 dark:text-slate-500"
                         >
                           {t.stackManager.restoreColumnToBoard}
                         </div>
@@ -2543,7 +2543,7 @@ export function BoardWorkspace({
                               setStackInsertTarget({ zone: 'main', slot: 0 });
                             }}
                             onDrop={(e) => handleDropOnStackGap(e, 'main', 0)}
-                            className="w-14 shrink-0 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                            className="w-14 shrink-0 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                             aria-hidden="true"
                           />
                         )}
@@ -2577,8 +2577,8 @@ export function BoardWorkspace({
                       onDrop={(e) => handleDropOnGroupPanel(e)}
                       className={`${groupWidthClass} ml-auto shrink-0 border-l transition-all flex flex-col min-h-0 ${segOutline} ${
                         dragOverGroupPanel
-                          ? 'bg-[#35A854]/10 border-l-2 border-dashed border-[#35A854]'
-                          : 'bg-white dark:bg-[#2B2D30] border-[#D9DDE2] dark:border-[#3E4249]'
+                          ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-l-2 border-dashed border-emerald-600 dark:border-emerald-500'
+                          : 'bg-white dark:bg-[#111821] border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <SegmentBadge
@@ -2589,7 +2589,7 @@ export function BoardWorkspace({
 
                       <div className="flex-1 overflow-x-auto overflow-y-hidden p-4 flex flex-row items-stretch gap-3 min-h-0">
                         {parkedStacks.length === 0 ? (
-                          <div className="flex-1 self-center py-8 px-3 rounded-md border-2 border-dashed border-[#CFD4DC] dark:border-[#3E4249] text-center text-xs text-[#7D8590] dark:text-[#848B96]">
+                          <div className="flex-1 self-center py-8 px-3 rounded-md border-2 border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-400 dark:text-slate-500">
                             {t.stackManager.dropColumnHere}
                           </div>
                         ) : (
@@ -2604,7 +2604,7 @@ export function BoardWorkspace({
                                     setStackInsertTarget({ zone: 'group', slot: 0 });
                                   }}
                                   onDrop={(e) => handleDropOnStackGap(e, 'group', 0)}
-                                  className="w-14 shrink-0 rounded-lg border-2 border-dashed border-[#35A854] bg-[#35A854]/14 transition-all"
+                                  className="w-14 shrink-0 rounded-lg border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 transition-all"
                                   aria-hidden="true"
                                 />
                               )}
@@ -2632,11 +2632,11 @@ export function BoardWorkspace({
             left: Math.max(8, cardContextMenu.x),
             top: Math.max(8, cardContextMenu.y),
           }}
-          className="fixed z-50 w-56 bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md shadow-xl py-1 text-xs"
+          className="fixed z-50 w-56 bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1 text-xs"
         >
           {otherActiveBoards.length > 0 && (
             <div className="py-1">
-              <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#7D8590] dark:text-[#8E95A0]">
+              <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                 {t.board.moveToBoard}
               </p>
               {otherActiveBoards.map((targetBoard) => (
@@ -2649,7 +2649,7 @@ export function BoardWorkspace({
                     setCardContextMenu(null);
                     onMoveCardToBoard(cardId, targetBoard.id);
                   }}
-                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[#232629] dark:text-[#F0F2F5] hover:bg-[#35A854]/15 hover:text-[#1E6B33] dark:hover:text-[#6CE08A] transition-colors cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-slate-800 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors cursor-pointer"
                 >
                   <LayoutGrid
                     className="w-3.5 h-3.5 shrink-0"
@@ -2666,11 +2666,11 @@ export function BoardWorkspace({
             <div
               className={`py-1 ${
                 otherActiveBoards.length > 0
-                  ? 'border-t border-[#ECEEF0] dark:border-[#383B42]'
+                  ? 'border-t border-slate-100 dark:border-slate-800'
                   : ''
               }`}
             >
-              <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#7D8590] dark:text-[#8E95A0]">
+              <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                 {t.board.moveToColumn}
               </p>
               {sortedStacks
@@ -2685,7 +2685,7 @@ export function BoardWorkspace({
                       setCardContextMenu(null);
                       onMoveCard(cardId, targetStack.id);
                     }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] transition-colors cursor-pointer"
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     <Columns3 className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
                     <span className="truncate">{targetStack.title}</span>
@@ -2707,7 +2707,7 @@ export function BoardWorkspace({
             const inClarify = !activeIds.has(card.id);
             return (
               <>
-                <div className="my-1 border-t border-[#ECEEF0] dark:border-[#383B42]" />
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                 <button
                   type="button"
                   role="menuitem"
@@ -2719,7 +2719,7 @@ export function BoardWorkspace({
                       onMoveCard(card.id, card.stackId, colCards.length, true);
                     }
                   }}
-                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[#92400E] dark:text-[#FBBF24] hover:bg-amber-500/15 transition-colors cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-amber-800 dark:text-amber-400 hover:bg-amber-500/15 transition-colors cursor-pointer"
                 >
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>{inClarify ? t.board.moveToActiveWip : t.board.moveToClarify}</span>
@@ -2728,7 +2728,7 @@ export function BoardWorkspace({
             );
           })()}
 
-          <div className="my-1 border-t border-[#ECEEF0] dark:border-[#383B42]" />
+          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
           <button
             type="button"
             role="menuitem"
@@ -2737,7 +2737,7 @@ export function BoardWorkspace({
               setCardContextMenu(null);
               onOpenEditCard(card);
             }}
-            className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[#232629] dark:text-[#F0F2F5] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] transition-colors cursor-pointer"
+            className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
             <span>{t.dialog.editTitle}</span>
@@ -2749,7 +2749,7 @@ export function BoardWorkspace({
       {showSegmentOverlay && (
         <div
           role="status"
-          className="fixed bottom-12 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-1.5 bg-[#1B1D21]/95 border border-[#D97706] text-white text-xs font-mono shadow-lg"
+          className="fixed bottom-12 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-1.5 bg-slate-900/95 border border-amber-500 text-white text-xs font-mono shadow-lg rounded-md"
         >
           {t.board.segmentOverlayHint} · #{1}–#{segmentNumbers.total}
         </div>
@@ -2757,13 +2757,13 @@ export function BoardWorkspace({
 
       {/* Interactive Cinnamon Panel Preview Bar */}
       {showCinnamonPanel && (
-        <div className="border-t border-[#3E4249] bg-[#212326] text-[#E5E8EC] px-4 h-10 flex items-center justify-between text-xs select-none">
+        <div className="border-t border-slate-800 bg-[#0B1117] text-slate-200 px-4 h-10 flex items-center justify-between text-xs select-none">
           <div className="flex items-center gap-3">
-            <span className="font-semibold tracking-tight text-[#44B863]">Linux Mint 22.3</span>
-            <span className="text-[#6B7280]" aria-hidden="true">
+            <span className="font-semibold tracking-tight text-emerald-400">Linux Mint 22.3</span>
+            <span className="text-slate-600" aria-hidden="true">
               |
             </span>
-            <span className="text-[#9CA3AF] hidden sm:inline">Cinnamon Panel (applet.js)</span>
+            <span className="text-slate-400 hidden sm:inline">Cinnamon Panel (applet.js)</span>
           </div>
 
           <button
@@ -2772,16 +2772,16 @@ export function BoardWorkspace({
             title={t.panel.appletTooltip}
             className={`inline-flex items-center gap-2 px-3 py-1 rounded-sm transition-colors cursor-pointer ${
               windowMinimized
-                ? 'bg-transparent hover:bg-[#33363B] text-[#C5CAD1]'
-                : 'bg-[#35A854]/20 border border-[#35A854]/60 text-white'
+                ? 'bg-transparent hover:bg-slate-800 text-slate-300'
+                : 'bg-emerald-600/20 border border-emerald-500/60 text-white'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5 text-[#44B863]" aria-hidden="true" />
+            <LayoutGrid className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
             <span className="font-medium">Deck Kanban</span>
-            <span className="font-mono tabular-nums text-[#9CA3AF]">
+            <span className="font-mono tabular-nums text-slate-400">
               {totalOpenCards} {t.panel.openCards}
             </span>
-            <span className="hidden md:inline text-[#7D8590]">· {t.panel.clickToToggle}</span>
+            <span className="hidden md:inline text-slate-500">· {t.panel.clickToToggle}</span>
           </button>
         </div>
       )}

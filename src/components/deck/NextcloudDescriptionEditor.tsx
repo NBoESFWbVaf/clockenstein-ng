@@ -381,19 +381,19 @@ export function NextcloudDescriptionEditor({
   };
 
   const toolbarBtnClass =
-    'p-1.5 rounded-sm text-[#464C54] dark:text-[#C5CAD1] hover:bg-[#E2E5E9] dark:hover:bg-[#383B42] hover:text-[#232629] dark:hover:text-[#F0F2F5] transition-colors cursor-pointer';
+    'p-1.5 rounded-sm text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer';
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
         <label
           htmlFor={mode === 'markdown' ? 'deck-card-desc' : undefined}
-          className="block text-xs font-medium text-[#5C636B] dark:text-[#A0A6AF]"
+          className="block text-xs font-medium text-slate-600 dark:text-slate-400"
         >
           {t.dialog.descriptionLabel}
         </label>
         <div
-          className="inline-flex items-center p-0.5 bg-[#ECEEF0] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md"
+          className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md"
           role="tablist"
         >
           <button
@@ -403,8 +403,8 @@ export function NextcloudDescriptionEditor({
             onClick={() => setMode('rendered')}
             className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
               mode === 'rendered'
-                ? 'bg-white dark:bg-[#383B42] text-[#232629] dark:text-[#F0F2F5]'
-                : 'text-[#5C636B] dark:text-[#A0A6AF]'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <Eye className="w-3 h-3" aria-hidden="true" />
@@ -421,8 +421,8 @@ export function NextcloudDescriptionEditor({
             }}
             className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
               mode === 'markdown'
-                ? 'bg-white dark:bg-[#383B42] text-[#232629] dark:text-[#F0F2F5]'
-                : 'text-[#5C636B] dark:text-[#A0A6AF]'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <FileCode2 className="w-3 h-3" aria-hidden="true" />
@@ -432,9 +432,9 @@ export function NextcloudDescriptionEditor({
       </div>
 
       {mode === 'rendered' ? (
-        <div className="rounded-md border border-[#D9DDE2] dark:border-[#3E4249] bg-[#F5F6F7] dark:bg-[#1E1F22] overflow-hidden focus-within:border-[#35A854]">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden focus-within:border-emerald-600 dark:focus-within:border-emerald-500">
           {/* Nextcloud Deck Markdown-only Formatting Toolbar */}
-          <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 bg-[#ECEEF0] dark:bg-[#25272B] border-b border-[#D9DDE2] dark:border-[#383B42]">
+          <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 bg-slate-50 dark:bg-[#17212E] border-b border-slate-200 dark:border-slate-800">
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -465,7 +465,7 @@ export function NextcloudDescriptionEditor({
             >
               <Heading3 className="w-3.5 h-3.5" />
             </button>
-            <span className="w-px h-4 bg-[#CFD4DC] dark:bg-[#3E4249] mx-1" aria-hidden="true" />
+            <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -506,7 +506,7 @@ export function NextcloudDescriptionEditor({
             >
               <Code className="w-3.5 h-3.5" />
             </button>
-            <span className="w-px h-4 bg-[#CFD4DC] dark:bg-[#3E4249] mx-1" aria-hidden="true" />
+            <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -537,7 +537,7 @@ export function NextcloudDescriptionEditor({
             >
               <CheckSquare className="w-3.5 h-3.5" />
             </button>
-            <span className="w-px h-4 bg-[#CFD4DC] dark:bg-[#3E4249] mx-1" aria-hidden="true" />
+            <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -582,13 +582,13 @@ export function NextcloudDescriptionEditor({
 
           {/* Inline Safe Link Input Bar (strictly http/https/mailto) */}
           {linkBarOpen && (
-            <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-2 bg-white dark:bg-[#2B2D30] border-b border-[#D9DDE2] dark:border-[#383B42]">
+            <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-2 bg-slate-50/70 dark:bg-[#111821] border-b border-slate-200 dark:border-slate-800">
               <input
                 type="text"
                 value={linkText}
                 onChange={(e) => setLinkText(e.target.value)}
                 placeholder={t.dialog.insertLinkTextPlaceholder}
-                className="w-32 px-2 py-1 text-xs bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-sm text-[#232629] dark:text-[#F0F2F5] focus:outline-none focus:border-[#35A854]"
+                className="w-32 px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
               />
               <input
                 type="url"
@@ -608,16 +608,16 @@ export function NextcloudDescriptionEditor({
                   }
                 }}
                 placeholder={t.dialog.insertLinkUrlPlaceholder}
-                className={`flex-1 min-w-[160px] px-2 py-1 text-xs font-mono bg-[#F5F6F7] dark:bg-[#1E1F22] border rounded-sm text-[#232629] dark:text-[#F0F2F5] focus:outline-none ${
+                className={`flex-1 min-w-[160px] px-2 py-1 text-xs font-mono bg-white dark:bg-slate-900 border rounded-sm text-slate-900 dark:text-slate-100 focus:outline-none ${
                   linkError
-                    ? 'border-[#DC2626]'
-                    : 'border-[#D9DDE2] dark:border-[#3E4249] focus:border-[#35A854]'
+                    ? 'border-rose-600 dark:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-emerald-600 dark:focus:border-emerald-500'
                 }`}
               />
               <button
                 type="button"
                 onClick={confirmInsertLink}
-                className="px-2.5 py-1 text-xs font-semibold text-white bg-[#35A854] hover:bg-[#2B8A44] rounded-sm cursor-pointer"
+                className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-sm cursor-pointer"
               >
                 {t.dialog.insertLinkConfirm}
               </button>
@@ -625,7 +625,7 @@ export function NextcloudDescriptionEditor({
                 type="button"
                 onClick={() => setLinkBarOpen(false)}
                 aria-label={t.dialog.cancel}
-                className="p-1 text-[#5C636B] dark:text-[#A0A6AF] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] rounded-sm cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-sm cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -645,7 +645,7 @@ export function NextcloudDescriptionEditor({
             onPaste={handlePastePlainText}
             onKeyDown={handleEditorKeyDown}
             onClick={handleEditorClick}
-            className="min-h-[155px] max-h-[260px] overflow-y-auto px-3 py-2.5 text-xs leading-relaxed text-[#232629] dark:text-[#F0F2F5] focus:outline-none [&_h1]:text-base [&_h1]:font-bold [&_h1]:my-1.5 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:my-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:my-1 [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1 [&_ul[data-task-list]]:list-none [&_ul[data-task-list]]:pl-0.5 [&_li[data-task-item]]:flex [&_li[data-task-item]]:items-start [&_li[data-task-item]]:gap-1.5 [&_li[data-task-item]>input]:mt-0.5 [&_li[data-task-item]>input]:accent-[#35A854] [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1 [&_blockquote]:border-l-2 [&_blockquote]:border-[#35A854] [&_blockquote]:pl-2.5 [&_blockquote]:my-1.5 [&_blockquote]:italic [&_blockquote]:opacity-85 [&_code]:font-mono [&_code]:text-[11px] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-[#E2E5E9] dark:[&_code]:bg-[#35383E] [&_pre]:my-1.5 [&_pre]:p-2 [&_pre]:rounded [&_pre]:bg-[#E2E5E9] dark:[&_pre]:bg-[#2B2D30] [&_pre]:font-mono [&_pre]:text-[11px] [&_pre]:overflow-x-auto [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-[#2563EB] dark:[&_a]:text-[#60A5FA] [&_a]:underline [&_hr]:my-2 [&_hr]:border-[#CFD4DC] dark:[&_hr]:border-[#3E4249]"
+            className="min-h-[155px] max-h-[260px] overflow-y-auto px-3 py-2.5 text-xs leading-relaxed text-slate-900 dark:text-slate-100 focus:outline-none [&_h1]:text-base [&_h1]:font-bold [&_h1]:my-1.5 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:my-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:my-1 [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1 [&_ul[data-task-list]]:list-none [&_ul[data-task-list]]:pl-0.5 [&_li[data-task-item]]:flex [&_li[data-task-item]]:items-start [&_li[data-task-item]]:gap-1.5 [&_li[data-task-item]>input]:mt-0.5 [&_li[data-task-item]>input]:accent-emerald-700 dark:[&_li[data-task-item]>input]:accent-emerald-500 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1 [&_blockquote]:border-l-2 [&_blockquote]:border-emerald-600 dark:[&_blockquote]:border-emerald-500 [&_blockquote]:pl-2.5 [&_blockquote]:my-1.5 [&_blockquote]:italic [&_blockquote]:opacity-85 [&_code]:font-mono [&_code]:text-[11px] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-slate-100 dark:[&_code]:bg-slate-800 [&_pre]:my-1.5 [&_pre]:p-2 [&_pre]:rounded [&_pre]:bg-slate-100 dark:[&_pre]:bg-[#141C26] [&_pre]:font-mono [&_pre]:text-[11px] [&_pre]:overflow-x-auto [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-emerald-700 dark:[&_a]:text-emerald-400 [&_a]:underline [&_hr]:my-2 [&_hr]:border-slate-200 dark:[&_hr]:border-slate-700"
           />
         </div>
       ) : (
@@ -655,11 +655,11 @@ export function NextcloudDescriptionEditor({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={t.dialog.descriptionPlaceholder}
-          className="w-full px-3 py-2 text-xs font-mono leading-relaxed bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] placeholder:text-[#8A919B] focus:outline-none focus:border-[#35A854]"
+          className="w-full px-3 py-2 text-xs font-mono leading-relaxed bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
         />
       )}
 
-      <p className="mt-1 text-[10px] text-[#7D8590] dark:text-[#8E95A0]">
+      <p className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
         {t.dialog.nextcloudSyntaxHint}
       </p>
     </div>

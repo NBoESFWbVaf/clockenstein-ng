@@ -70,33 +70,33 @@ export function PluginManagerView({
   t,
 }: PluginManagerViewProps) {
   return (
-    <div className="h-full overflow-y-auto bg-[#F5F6F7] dark:bg-[#1E1F22] text-[#232629] dark:text-[#F0F2F5]">
+    <div className="h-full overflow-y-auto bg-slate-50 dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
       <div className="max-w-[1200px] mx-auto px-6 py-8 space-y-8">
         {onBackToBoard && (
           <div>
             <button
               type="button"
               onClick={onBackToBoard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] rounded-md text-[#232629] dark:text-[#F0F2F5] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md text-slate-900 dark:text-slate-100 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{language === 'de' ? 'Zurück zum Kanban-Board' : 'Back to Kanban Board'}</span>
             </button>
           </div>
         )}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#D9DDE2] dark:border-[#3E4249] pb-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
           <div className="space-y-1.5 max-w-2xl">
-            <h1 className="text-2xl font-bold tracking-tight text-[#232629] dark:text-[#F0F2F5]">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               {t.plugins.heading}
             </h1>
-            <p className="text-sm text-[#5C636B] dark:text-[#A0A6AF]">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
               {t.plugins.subtitle}
             </p>
           </div>
 
-          <div className="text-xs text-[#5C636B] dark:text-[#A0A6AF] shrink-0">
+          <div className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
             <span>{t.plugins.pluginDirectoryLabel}</span>
-            <p className="font-mono text-[#232629] dark:text-[#F0F2F5] mt-0.5">
+            <p className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
               ~/.local/share/clockenstein-ng/deck-plugins/
             </p>
           </div>
@@ -109,15 +109,15 @@ export function PluginManagerView({
           return (
             <section
               key={plugin.id}
-              className="flex flex-col justify-between bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-lg p-5"
+              className="flex flex-col justify-between bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl p-5"
             >
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold text-[#232629] dark:text-[#F0F2F5]">
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                       {plugin.name}
                     </h2>
-                    <p className="text-xs text-[#5C636B] dark:text-[#A0A6AF] mt-0.5 font-mono tabular-nums">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                       v{plugin.version} · {plugin.author}
                     </p>
                   </div>
@@ -129,33 +129,33 @@ export function PluginManagerView({
                     onClick={() => onTogglePlugin(plugin.id)}
                     className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       plugin.enabled
-                        ? 'bg-[#35A854] text-white hover:bg-[#2B8A44]'
-                        : 'bg-[#ECEEF0] dark:bg-[#383B42] text-[#5C636B] dark:text-[#A0A6AF] hover:text-[#232629] dark:hover:text-[#F0F2F5]'
+                        ? 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
                     {plugin.enabled ? t.plugins.enabled : t.plugins.disabled}
                   </button>
                 </div>
 
-                <p className="text-sm leading-relaxed text-[#464C54] dark:text-[#C5CAD1]">
+                <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
                   {summary}
                 </p>
 
-                <div className="pt-3 border-t border-[#ECEEF0] dark:border-[#383B42]">
-                  <p className="text-xs font-medium text-[#5C636B] dark:text-[#A0A6AF] mb-1">
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                     {t.plugins.hooksLabel}
                   </p>
-                  <p className="text-xs font-mono text-[#232629] dark:text-[#E5E8EC]">
+                  <p className="text-xs font-mono text-slate-800 dark:text-slate-200">
                     {plugin.hooks.join(' · ')}
                   </p>
                 </div>
 
                 {/* Live plugin-specific configuration controls */}
                 {plugin.id === 'wip_limits' && plugin.config && (
-                  <div className="pt-3 border-t border-[#ECEEF0] dark:border-[#383B42] flex items-center justify-between gap-3">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
                     <label
                       htmlFor="wip-limit-input"
-                      className="text-xs text-[#5C636B] dark:text-[#A0A6AF]"
+                      className="text-xs text-slate-600 dark:text-slate-400"
                     >
                       {t.plugins.wipThreshold}
                     </label>
@@ -171,17 +171,17 @@ export function PluginManagerView({
                           wipLimit: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
                         })
                       }
-                      className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-right bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] disabled:opacity-50"
+                      className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-right bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                     />
                   </div>
                 )}
 
                 {plugin.id === 'due_date_notifier' && plugin.config && (
-                  <div className="pt-3 border-t border-[#ECEEF0] dark:border-[#383B42] space-y-2.5">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-3">
                       <label
                         htmlFor="notify-hours-input"
-                        className="text-xs text-[#5C636B] dark:text-[#A0A6AF]"
+                        className="text-xs text-slate-600 dark:text-slate-400"
                       >
                         {t.plugins.notifyWindow}
                       </label>
@@ -201,9 +201,9 @@ export function PluginManagerView({
                               ),
                             })
                           }
-                          className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-right bg-[#F5F6F7] dark:bg-[#1E1F22] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] disabled:opacity-50"
+                          className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-right bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                         />
-                        <span className="text-xs text-[#5C636B] dark:text-[#A0A6AF]">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           {t.plugins.hoursSuffix}
                         </span>
                       </div>
@@ -212,7 +212,7 @@ export function PluginManagerView({
                       type="button"
                       disabled={!plugin.enabled}
                       onClick={onTestDueNotification}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#F5F6F7] dark:bg-[#1E1F22] hover:bg-[#ECEEF0] dark:hover:bg-[#383B42] border border-[#D9DDE2] dark:border-[#3E4249] rounded-md text-[#232629] dark:text-[#F0F2F5] disabled:opacity-50 transition-colors cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       <Bell className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{t.plugins.testNotification}</span>
@@ -221,15 +221,15 @@ export function PluginManagerView({
                 )}
               </div>
 
-              <div className="pt-4 mt-5 border-t border-[#ECEEF0] dark:border-[#383B42] flex items-center justify-between gap-2">
-                <span className="text-[11px] font-mono text-[#7D8590] dark:text-[#848B96] truncate">
+              <div className="pt-4 mt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate">
                   {plugin.sourcePath}
                 </span>
                 {onOpenSourceFile && (
                   <button
                     type="button"
                     onClick={() => onOpenSourceFile(plugin.sourcePath)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#35A854] dark:text-[#44B863] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t.plugins.viewSource}</span>
@@ -242,22 +242,22 @@ export function PluginManagerView({
       </div>
 
       {/* Hook Execution Reference Table */}
-      <section className="bg-white dark:bg-[#2B2D30] border border-[#D9DDE2] dark:border-[#3E4249] rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#D9DDE2] dark:border-[#3E4249] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#232629] dark:text-[#F0F2F5] flex items-center gap-2">
-            <Puzzle className="w-4 h-4 text-[#35A854] dark:text-[#44B863]" aria-hidden="true" />
+      <section className="bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Puzzle className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
             <span>{t.plugins.hookLifecycleHeading}</span>
           </h2>
           {onOpenSourceFile ? (
             <button
               type="button"
               onClick={() => onOpenSourceFile('deck_kanban/plugins/manager.py')}
-              className="text-xs font-medium text-[#35A854] dark:text-[#44B863] hover:underline cursor-pointer"
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
             >
               clockenstein_ng/deck_kanban/plugins/manager.py
             </button>
           ) : (
-            <span className="text-xs font-mono text-[#7D8590] dark:text-[#848B96]">
+            <span className="text-xs font-mono text-slate-400 dark:text-slate-500">
               clockenstein_ng/deck_kanban/plugins/manager.py
             </span>
           )}
@@ -266,29 +266,29 @@ export function PluginManagerView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[#D9DDE2] dark:border-[#3E4249] bg-[#F5F6F7] dark:bg-[#24262A] text-[#5C636B] dark:text-[#A0A6AF]">
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#141C26] text-slate-500 dark:text-slate-400">
                 <th className="py-2.5 px-4 font-semibold">Hook</th>
                 <th className="py-2.5 px-4 font-semibold">Dispatch Stage</th>
                 <th className="py-2.5 px-4 font-semibold">Signature</th>
                 <th className="py-2.5 px-4 font-semibold">Responsibility</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#ECEEF0] dark:divide-[#383B42]">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {LIFECYCLE_HOOKS.map((row) => (
                 <tr
                   key={row.hook}
-                  className="hover:bg-[#F5F6F7] dark:hover:bg-[#32353A] transition-colors"
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                 >
-                  <td className="py-2.5 px-4 font-mono font-medium text-[#232629] dark:text-[#F0F2F5] whitespace-nowrap">
+                  <td className="py-2.5 px-4 font-mono font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                     {row.hook}
                   </td>
-                  <td className="py-2.5 px-4 text-[#5C636B] dark:text-[#A0A6AF] whitespace-nowrap">
+                  <td className="py-2.5 px-4 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     {row.stage}
                   </td>
-                  <td className="py-2.5 px-4 font-mono text-[#5C636B] dark:text-[#A0A6AF]">
+                  <td className="py-2.5 px-4 font-mono text-slate-500 dark:text-slate-400">
                     {row.signature}
                   </td>
-                  <td className="py-2.5 px-4 text-[#464C54] dark:text-[#C5CAD1]">
+                  <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
                     {row.purpose}
                   </td>
                 </tr>

@@ -17,7 +17,7 @@ export const INITIAL_BOARDS: DeckBoard[] = [
   {
     id: 101,
     title: 'Linux Mint 22.3 Applet',
-    color: '#35A854',
+    color: '#1E8E5A',
     owner: 'mirko',
     labels: [
       { id: 1, title: 'Erledigt', color: '#31CC7C' },
