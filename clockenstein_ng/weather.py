@@ -972,56 +972,62 @@ class WeatherPage(Gtk.Box):
                 exp.add(detail_box)
                 self._body.pack_start(exp, False, False, 0)
 
-        # 2. Aktuelles Wetter (Hero-Karte + 4 Kennzahlen)
+        # 2. Obere 3-Spalten-Zeile: Aktueller Standort | Sonne & UV-Index | Luftqualität & Pollenflug
         cur = snap["current"]
         daily = snap.get("daily") or []
         today_daily = daily[0] if daily else {}
         wmo = get_wmo_meta(cur.get("weather_code", 0), cur.get("is_day", True))
 
-        hero_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        hero_panel.get_style_context().add_class("cn-panel")
-        hero_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        hero_inner.set_border_width(14)
+        top_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        top_grid.set_homogeneous(True)
 
-        hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # Spalte 1: Aktuelles Wetter (Hero-Karte + 2x2 Kennzahlen)
+        hero_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        hero_panel.get_style_context().add_class("cn-panel")
+        hero_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        hero_inner.set_border_width(12)
+
+        hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         loc_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         sub_place = ", ".join(p for p in [active_loc.get("admin1"), active_loc.get("country")] if p)
         title_lbl = Gtk.Label()
-        title_lbl.set_markup(
-            f"<big><b>{GLib.markup_escape_text(active_loc['name'])}</b></big>"
-            + (f"  <span alpha='70%'>{GLib.markup_escape_text(sub_place)}</span>" if sub_place else "")
-        )
+        title_lbl.set_markup(f"<big><b>{GLib.markup_escape_text(active_loc['name'])}</b></big>")
         title_lbl.set_xalign(0.0)
+        title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         meta_lbl = Gtk.Label()
         fetched_short = str(snap.get("fetched_at", ""))[11:16]
+        sub_prefix = f"{sub_place} · " if sub_place else ""
         meta_lbl.set_markup(
-            f"<small>{GLib.markup_escape_text(str(snap.get('model', 'Open-Meteo')))} · "
-            f"Stand {GLib.markup_escape_text(fetched_short or '—')} Uhr</small>"
+            f"<small>{GLib.markup_escape_text(sub_prefix)}"
+            f"{GLib.markup_escape_text(str(snap.get('model', 'Open-Meteo')))} · "
+            f"{GLib.markup_escape_text(fetched_short or '—')} Uhr</small>"
         )
         meta_lbl.set_xalign(0.0)
+        meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         meta_lbl.get_style_context().add_class("dim-label")
         loc_info.pack_start(title_lbl, False, False, 0)
         loc_info.pack_start(meta_lbl, False, False, 0)
         hero_top.pack_start(loc_info, True, True, 0)
 
         if not active_loc.get("is_default"):
-            def_btn = Gtk.Button.new_with_label("★ Als Standard festlegen")
+            def_btn = Gtk.Button.new_with_label("★ Standard")
             def_btn.set_valign(Gtk.Align.START)
+            def_btn.set_tooltip_text("Als Standard-Standort festlegen")
             def_btn.connect("clicked", self._on_set_default_location, lid)
             hero_top.pack_end(def_btn, False, False, 0)
         else:
             def_tag = Gtk.Label()
-            def_tag.set_markup("<small><b>★ Standard-Standort</b></small>")
+            def_tag.set_markup("<small><b>★ Standard</b></small>")
             def_tag.set_valign(Gtk.Align.START)
             def_tag.get_style_context().add_class("dim-label")
             hero_top.pack_end(def_tag, False, False, 0)
 
         hero_inner.pack_start(hero_top, False, False, 0)
 
-        temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         big_temp = Gtk.Label()
         big_temp.set_markup(
-            f"<span size='xx-large'><b>{wmo['emoji']}  {GLib.markup_escape_text(format_temp(cur['temperature'], unit))}</b></span>"
+            f"<span size='x-large'><b>{wmo['emoji']} {GLib.markup_escape_text(format_temp(cur['temperature'], unit))}</b></span>"
         )
         big_temp.set_xalign(0.0)
         temp_row.pack_start(big_temp, False, False, 0)
@@ -1031,71 +1037,195 @@ class WeatherPage(Gtk.Box):
         cond_l = Gtk.Label()
         cond_l.set_markup(f"<b>{GLib.markup_escape_text(wmo['label'])}</b>")
         cond_l.set_xalign(0.0)
+        cond_l.set_ellipsize(Pango.EllipsizeMode.END)
         hl_txt = ""
         if today_daily:
             hl_txt = (
-                f" · H: {format_temp(today_daily['temp_max'], unit, False)} / "
-                f"T: {format_temp(today_daily['temp_min'], unit, False)}"
+                f" · H:{format_temp(today_daily['temp_max'], unit, False)} / "
+                f"T:{format_temp(today_daily['temp_min'], unit, False)}"
             )
         feel_l = Gtk.Label(
-            label=f"Gefühlt wie {format_temp(cur['apparent_temperature'], unit)}{hl_txt}"
+            label=f"Gefühlt {format_temp(cur['apparent_temperature'], unit)}{hl_txt}"
         )
         feel_l.set_xalign(0.0)
+        feel_l.set_ellipsize(Pango.EllipsizeMode.END)
         feel_l.get_style_context().add_class("dim-label")
         cond_box.pack_start(cond_l, False, False, 0)
         cond_box.pack_start(feel_l, False, False, 0)
         temp_row.pack_start(cond_box, True, True, 0)
         hero_inner.pack_start(temp_row, False, False, 0)
 
-        # 4-Kennzahlen-Leiste
-        metrics_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        metrics_grid.set_homogeneous(True)
+        # 2x2-Kennzahlen-Raster
+        metrics_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+        metrics_grid.set_column_homogeneous(True)
         rain_prob_today = today_daily.get("precipitation_probability_max", 0) if today_daily else 0
         metrics_data = [
             (
                 "Niederschlag",
-                f"{cur['precipitation']:.1f} mm",
-                f"Regenwahrsch. heute: {rain_prob_today}%",
+                f"{cur['precipitation']:.1f} mm · {rain_prob_today}%",
             ),
             (
                 "Wind & Böen",
-                f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))}",
-                f"Böen bis {round(cur['wind_gusts'])} km/h",
+                f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))} ({round(cur['wind_gusts'])})",
             ),
             (
                 "Luftfeuchtigkeit",
                 f"{cur['humidity']}%",
-                "Relative Luftfeuchte",
             ),
             (
                 "Luftdruck",
                 f"{round(cur['pressure'])} hPa",
-                "Auf Meereshöhe",
             ),
         ]
-        for m_title, m_val, m_sub in metrics_data:
-            m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            m_card.set_border_width(8)
+        for idx, (m_title, m_val) in enumerate(metrics_data):
+            m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             mt = Gtk.Label()
             mt.set_markup(f"<small>{GLib.markup_escape_text(m_title)}</small>")
             mt.set_xalign(0.0)
             mt.get_style_context().add_class("dim-label")
             mv = Gtk.Label()
-            mv.set_markup(f"<b>{GLib.markup_escape_text(m_val)}</b>")
+            mv.set_markup(f"<small><b>{GLib.markup_escape_text(m_val)}</b></small>")
             mv.set_xalign(0.0)
-            ms = Gtk.Label()
-            ms.set_markup(f"<small>{GLib.markup_escape_text(m_sub)}</small>")
-            ms.set_xalign(0.0)
-            ms.get_style_context().add_class("dim-label")
+            mv.set_ellipsize(Pango.EllipsizeMode.END)
             m_card.pack_start(mt, False, False, 0)
             m_card.pack_start(mv, False, False, 0)
-            m_card.pack_start(ms, False, False, 0)
-            metrics_grid.pack_start(m_card, True, True, 0)
+            metrics_grid.attach(m_card, idx % 2, idx // 2, 1, 1)
 
         hero_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
         hero_inner.pack_start(metrics_grid, False, False, 0)
-        hero_panel.pack_start(hero_inner, False, False, 0)
-        self._body.pack_start(hero_panel, False, False, 0)
+        hero_panel.pack_start(hero_inner, True, True, 0)
+
+        # Spalte 2: Sonne & UV-Index
+        sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sun_panel.get_style_context().add_class("cn-panel")
+        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sun_inner.set_border_width(12)
+        sun_hdr = Gtk.Label()
+        sun_hdr.set_markup("<b>Sonne &amp; UV-Index</b>")
+        sun_hdr.set_xalign(0.0)
+        sun_inner.pack_start(sun_hdr, False, False, 0)
+
+        sunrise_raw = str(today_daily.get("sunrise", "")) if today_daily else ""
+        sunset_raw = str(today_daily.get("sunset", "")) if today_daily else ""
+        sr_hhmm = sunrise_raw[11:16] if len(sunrise_raw) >= 16 else "—"
+        ss_hhmm = sunset_raw[11:16] if len(sunset_raw) >= 16 else "—"
+
+        sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sr_l = Gtk.Label()
+        sr_l.set_markup(f"🌅 <b>{GLib.markup_escape_text(sr_hhmm)}</b>")
+        sr_l.set_xalign(0.0)
+        ss_l = Gtk.Label()
+        ss_l.set_markup(f"🌇 <b>{GLib.markup_escape_text(ss_hhmm)}</b>")
+        ss_l.set_xalign(1.0)
+        sun_row.pack_start(sr_l, True, True, 0)
+        sun_row.pack_end(ss_l, False, False, 0)
+        sun_inner.pack_start(sun_row, False, False, 0)
+
+        daylight_bar = Gtk.ProgressBar()
+        daylight_txt = ""
+        try:
+            sr_dt = datetime.fromisoformat(sunrise_raw)
+            ss_dt = datetime.fromisoformat(sunset_raw)
+            total_s = max(1.0, (ss_dt - sr_dt).total_seconds())
+            elapsed_s = (datetime.now() - sr_dt).total_seconds()
+            frac = max(0.0, min(1.0, elapsed_s / total_s))
+            daylight_bar.set_fraction(frac)
+            hrs, rem = divmod(int(total_s // 60), 60)
+            daylight_txt = f"Tageslänge: {hrs} Std. {rem:02d} Min."
+        except ValueError:
+            daylight_bar.set_fraction(0.0)
+        sun_inner.pack_start(daylight_bar, False, False, 0)
+        if daylight_txt:
+            dl_l = Gtk.Label(label=daylight_txt)
+            dl_l.set_xalign(0.0)
+            dl_l.get_style_context().add_class("dim-label")
+            sun_inner.pack_start(dl_l, False, False, 0)
+
+        sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+        uv_now = float(cur.get("uv_index", 0.0))
+        uv_max = float(today_daily.get("uv_index_max", uv_now)) if today_daily else uv_now
+        uv_lvl, uv_col, uv_tip = get_uv_meta(uv_max)
+        uv_l = Gtk.Label()
+        uv_l.set_markup(
+            f"UV: <b>{uv_now:.1f}</b> · Max: <b>{uv_max:.1f}</b> "
+            f"(<span foreground='{uv_col}'><b>{GLib.markup_escape_text(uv_lvl)}</b></span>)"
+        )
+        uv_l.set_xalign(0.0)
+        uv_l.set_line_wrap(True)
+        uv_tip_l = Gtk.Label(label=uv_tip)
+        uv_tip_l.set_xalign(0.0)
+        uv_tip_l.set_line_wrap(True)
+        uv_tip_l.get_style_context().add_class("dim-label")
+        sun_inner.pack_start(uv_l, False, False, 0)
+        sun_inner.pack_start(uv_tip_l, False, False, 0)
+        sun_panel.pack_start(sun_inner, True, True, 0)
+
+        # Spalte 3: Luftqualität & Pollenflug
+        aq_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        aq_panel.get_style_context().add_class("cn-panel")
+        aq_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        aq_inner.set_border_width(12)
+        aq_hdr = Gtk.Label()
+        aq_hdr.set_markup("<b>Luftqualität &amp; Pollenflug</b>")
+        aq_hdr.set_xalign(0.0)
+        aq_inner.pack_start(aq_hdr, False, False, 0)
+
+        aq = snap.get("air_quality") or {}
+        eaqi = aq.get("european_aqi")
+        eaqi_lbl, eaqi_col = get_eaqi_meta(eaqi)
+        eaqi_l = Gtk.Label()
+        eaqi_val_txt = str(round(float(eaqi))) if eaqi is not None else "—"
+        eaqi_l.set_markup(
+            f"EAQI: <b>{eaqi_val_txt}</b> · "
+            f"<span foreground='{eaqi_col}'><b>{GLib.markup_escape_text(eaqi_lbl)}</b></span>"
+        )
+        eaqi_l.set_xalign(0.0)
+        aq_inner.pack_start(eaqi_l, False, False, 0)
+
+        def _fmt_ug(val: Any) -> str:
+            return f"{float(val):.0f}" if val is not None else "—"
+
+        pollutants_l = Gtk.Label()
+        pollutants_l.set_markup(
+            f"<small>PM2.5: <b>{_fmt_ug(aq.get('pm2_5'))}</b> · "
+            f"PM10: <b>{_fmt_ug(aq.get('pm10'))}</b> · "
+            f"O₃: <b>{_fmt_ug(aq.get('ozone'))}</b> · "
+            f"NO₂: <b>{_fmt_ug(aq.get('nitrogen_dioxide'))}</b> µg/m³</small>"
+        )
+        pollutants_l.set_xalign(0.0)
+        pollutants_l.set_line_wrap(True)
+        aq_inner.pack_start(pollutants_l, False, False, 0)
+
+        aq_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        pollen_map = aq.get("pollen") or {}
+        pollen_defs = [
+            ("alder", "Erle"),
+            ("birch", "Birke"),
+            ("grass", "Gräser"),
+            ("mugwort", "Beifuß"),
+            ("olive", "Olive"),
+            ("ragweed", "Ambrosia"),
+        ]
+        pollen_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+        pollen_grid.set_column_homogeneous(True)
+        for idx, (pkey, plabel) in enumerate(pollen_defs):
+            pval = pollen_map.get(pkey)
+            p_txt, p_col = get_pollen_meta(pval)
+            pl = Gtk.Label()
+            pl.set_markup(
+                f"<small>{GLib.markup_escape_text(plabel)}: "
+                f"<span foreground='{p_col}'><b>{GLib.markup_escape_text(p_txt)}</b></span></small>"
+            )
+            pl.set_xalign(0.0)
+            pollen_grid.attach(pl, idx % 2, idx // 2, 1, 1)
+        aq_inner.pack_start(pollen_grid, False, False, 0)
+        aq_panel.pack_start(aq_inner, True, True, 0)
+
+        top_grid.pack_start(hero_panel, True, True, 0)
+        top_grid.pack_start(sun_panel, True, True, 0)
+        top_grid.pack_start(aq_panel, True, True, 0)
+        self._body.pack_start(top_grid, False, False, 0)
 
         # 3. Stündliche Vorhersage (24h ab jetzt ODER gewählter Tag)
         hourly_all = snap.get("hourly") or []
@@ -1126,7 +1256,9 @@ class WeatherPage(Gtk.Box):
 
         h_scroll = Gtk.ScrolledWindow()
         h_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        h_scroll.set_overlay_scrolling(False)
         h_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        h_strip.set_margin_bottom(8)
         for h in hourly_slice:
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             col.set_size_request(70, -1)
@@ -1216,142 +1348,6 @@ class WeatherPage(Gtk.Box):
             d_panel.pack_start(row_btn, False, False, 0)
 
         self._body.pack_start(d_panel, False, False, 0)
-
-        # 5. Untere 2-Spalten-Zeile: Sonne & UV-Index | Luftqualität & Pollenflug
-        bottom_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        bottom_grid.set_homogeneous(True)
-
-        # Links: Sonne & UV
-        sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sun_panel.get_style_context().add_class("cn-panel")
-        sun_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sun_inner.set_border_width(12)
-        sun_hdr = Gtk.Label()
-        sun_hdr.set_markup("<b>Sonne &amp; UV-Index</b>")
-        sun_hdr.set_xalign(0.0)
-        sun_inner.pack_start(sun_hdr, False, False, 0)
-
-        sunrise_raw = str(today_daily.get("sunrise", "")) if today_daily else ""
-        sunset_raw = str(today_daily.get("sunset", "")) if today_daily else ""
-        sr_hhmm = sunrise_raw[11:16] if len(sunrise_raw) >= 16 else "—"
-        ss_hhmm = sunset_raw[11:16] if len(sunset_raw) >= 16 else "—"
-
-        sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        sr_l = Gtk.Label()
-        sr_l.set_markup(f"🌅 Aufgang: <b>{GLib.markup_escape_text(sr_hhmm)} Uhr</b>")
-        sr_l.set_xalign(0.0)
-        ss_l = Gtk.Label()
-        ss_l.set_markup(f"🌇 Untergang: <b>{GLib.markup_escape_text(ss_hhmm)} Uhr</b>")
-        ss_l.set_xalign(1.0)
-        sun_row.pack_start(sr_l, True, True, 0)
-        sun_row.pack_end(ss_l, False, False, 0)
-        sun_inner.pack_start(sun_row, False, False, 0)
-
-        # Tageslicht-Fortschritt
-        daylight_bar = Gtk.ProgressBar()
-        daylight_txt = ""
-        try:
-            sr_dt = datetime.fromisoformat(sunrise_raw)
-            ss_dt = datetime.fromisoformat(sunset_raw)
-            total_s = max(1.0, (ss_dt - sr_dt).total_seconds())
-            elapsed_s = (datetime.now() - sr_dt).total_seconds()
-            frac = max(0.0, min(1.0, elapsed_s / total_s))
-            daylight_bar.set_fraction(frac)
-            hrs, rem = divmod(int(total_s // 60), 60)
-            daylight_txt = f"Tageslichtdauer: {hrs} Std. {rem:02d} Min."
-        except ValueError:
-            daylight_bar.set_fraction(0.0)
-        sun_inner.pack_start(daylight_bar, False, False, 0)
-        if daylight_txt:
-            dl_l = Gtk.Label(label=daylight_txt)
-            dl_l.set_xalign(0.0)
-            dl_l.get_style_context().add_class("dim-label")
-            sun_inner.pack_start(dl_l, False, False, 0)
-
-        sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
-        uv_now = float(cur.get("uv_index", 0.0))
-        uv_max = float(today_daily.get("uv_index_max", uv_now)) if today_daily else uv_now
-        uv_lvl, uv_col, uv_tip = get_uv_meta(uv_max)
-        uv_l = Gtk.Label()
-        uv_l.set_markup(
-            f"UV-Index aktuell: <b>{uv_now:.1f}</b> · Tagesmax: <b>{uv_max:.1f}</b> "
-            f"(<span foreground='{uv_col}'><b>{GLib.markup_escape_text(uv_lvl)}</b></span>)"
-        )
-        uv_l.set_xalign(0.0)
-        uv_l.set_line_wrap(True)
-        uv_tip_l = Gtk.Label(label=uv_tip)
-        uv_tip_l.set_xalign(0.0)
-        uv_tip_l.set_line_wrap(True)
-        uv_tip_l.get_style_context().add_class("dim-label")
-        sun_inner.pack_start(uv_l, False, False, 0)
-        sun_inner.pack_start(uv_tip_l, False, False, 0)
-        sun_panel.pack_start(sun_inner, False, False, 0)
-
-        # Rechts: Luftqualität & Pollenflug
-        aq_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        aq_panel.get_style_context().add_class("cn-panel")
-        aq_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        aq_inner.set_border_width(12)
-        aq_hdr = Gtk.Label()
-        aq_hdr.set_markup("<b>Luftqualität &amp; Pollenflug</b>")
-        aq_hdr.set_xalign(0.0)
-        aq_inner.pack_start(aq_hdr, False, False, 0)
-
-        aq = snap.get("air_quality") or {}
-        eaqi = aq.get("european_aqi")
-        eaqi_lbl, eaqi_col = get_eaqi_meta(eaqi)
-        eaqi_l = Gtk.Label()
-        eaqi_val_txt = str(round(float(eaqi))) if eaqi is not None else "—"
-        eaqi_l.set_markup(
-            f"Europäischer AQI: <b>{eaqi_val_txt}</b> · "
-            f"<span foreground='{eaqi_col}'><b>{GLib.markup_escape_text(eaqi_lbl)}</b></span>"
-        )
-        eaqi_l.set_xalign(0.0)
-        aq_inner.pack_start(eaqi_l, False, False, 0)
-
-        def _fmt_ug(val: Any) -> str:
-            return f"{float(val):.1f} µg/m³" if val is not None else "—"
-
-        pollutants_l = Gtk.Label()
-        pollutants_l.set_markup(
-            f"<small>PM2.5: <b>{_fmt_ug(aq.get('pm2_5'))}</b> · "
-            f"PM10: <b>{_fmt_ug(aq.get('pm10'))}</b> · "
-            f"O₃: <b>{_fmt_ug(aq.get('ozone'))}</b> · "
-            f"NO₂: <b>{_fmt_ug(aq.get('nitrogen_dioxide'))}</b></small>"
-        )
-        pollutants_l.set_xalign(0.0)
-        pollutants_l.set_line_wrap(True)
-        aq_inner.pack_start(pollutants_l, False, False, 0)
-
-        aq_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
-
-        pollen_map = aq.get("pollen") or {}
-        pollen_defs = [
-            ("alder", "Erle"),
-            ("birch", "Birke"),
-            ("grass", "Gräser"),
-            ("mugwort", "Beifuß"),
-            ("olive", "Olive"),
-            ("ragweed", "Ambrosia"),
-        ]
-        pollen_grid = Gtk.Grid(column_spacing=12, row_spacing=4)
-        pollen_grid.set_column_homogeneous(True)
-        for idx, (pkey, plabel) in enumerate(pollen_defs):
-            pval = pollen_map.get(pkey)
-            p_txt, p_col = get_pollen_meta(pval)
-            pl = Gtk.Label()
-            pl.set_markup(
-                f"<small>{GLib.markup_escape_text(plabel)}: "
-                f"<span foreground='{p_col}'><b>{GLib.markup_escape_text(p_txt)}</b></span></small>"
-            )
-            pl.set_xalign(0.0)
-            pollen_grid.attach(pl, idx % 2, idx // 2, 1, 1)
-        aq_inner.pack_start(pollen_grid, False, False, 0)
-        aq_panel.pack_start(aq_inner, False, False, 0)
-
-        bottom_grid.pack_start(sun_panel, True, True, 0)
-        bottom_grid.pack_start(aq_panel, True, True, 0)
-        self._body.pack_start(bottom_grid, False, False, 0)
 
         self._body.show_all()
 

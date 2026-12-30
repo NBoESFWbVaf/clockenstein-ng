@@ -283,7 +283,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50 dark:bg-[#0B1117]">
-      <div className="max-w-5xl mx-auto p-4 lg:p-6 space-y-5">
+      <div className="max-w-7xl mx-auto p-4 lg:p-6 space-y-5">
         {/* Location Switcher & Actions Bar */}
         <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -515,15 +515,19 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
         {/* Initial Loading Skeleton */}
         {activeLocation && !snapshot && isLoading && (
           <section className="space-y-4 animate-pulse">
-            <div className="h-44 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between">
-              <div className="h-5 w-48 rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="h-12 w-32 rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="grid grid-cols-4 gap-3">
-                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
-                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
-                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
-                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1.05fr)] gap-4">
+              <div className="h-60 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between">
+                <div className="h-5 w-44 rounded bg-slate-200 dark:bg-slate-800" />
+                <div className="h-12 w-32 rounded bg-slate-200 dark:bg-slate-800" />
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                  <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                  <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                  <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                </div>
               </div>
+              <div className="h-60 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
+              <div className="h-60 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
             </div>
             <div className="h-36 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
             <div className="h-64 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
@@ -621,35 +625,50 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
               </section>
             )}
 
-            {/* Current Weather Hero Card */}
-            {(() => {
-              const curMeta = getWmoWeatherMeta(snapshot.current.weatherCode, snapshot.current.isDay);
-              const firstDay = snapshot.daily[0];
-              return (
-                <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-5 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                        <span className="truncate">
-                          {[activeLocation.admin1, activeLocation.country].filter(Boolean).join(' · ') ||
-                            activeLocation.country}
-                        </span>
-                        <span>·</span>
-                        <span className="truncate">{snapshot.modelLabel}</span>
+            {/* Top 3-Column Row: Current Weather | Sun & UV | Air Quality & Pollen */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1.05fr)] gap-4 items-stretch">
+              {/* Column 1: Current Weather Hero Card */}
+              {(() => {
+                const curMeta = getWmoWeatherMeta(snapshot.current.weatherCode, snapshot.current.isDay);
+                const firstDay = snapshot.daily[0];
+                return (
+                  <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-4">
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                            <span className="truncate">
+                              {[activeLocation.admin1, activeLocation.country].filter(Boolean).join(' · ') ||
+                                activeLocation.country}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {activeLocation.name}
+                            </h2>
+                            {activeLocation.isDefault && (
+                              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                Standard
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                            {snapshot.modelLabel}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <WeatherIcon iconKey={curMeta.iconKey} className="w-10 h-10 shrink-0" />
+                          <div className="font-mono tabular-nums text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                            {formatTemp(snapshot.current.temperature, unit)}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2.5">
-                        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {activeLocation.name}
-                        </h2>
-                        {activeLocation.isDefault && (
-                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                            Standard-Standort
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm text-slate-600 dark:text-slate-300">
-                        {curMeta.label} · Gefühlt{' '}
+
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{curMeta.label}</span>
+                        {' · '}Gefühlt{' '}
                         <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
                           {formatTemp(snapshot.current.apparentTemperature, unit)}
                         </span>
@@ -668,71 +687,253 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3.5 shrink-0">
-                      <WeatherIcon iconKey={curMeta.iconKey} className="w-12 h-12 shrink-0" />
-                      <div className="font-mono tabular-nums text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                        {formatTemp(snapshot.current.temperature, unit)}
+                    {/* 2x2 Key Metrics Strip */}
+                    <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                          <span>Niederschlag</span>
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {snapshot.current.precipitation.toFixed(1)} mm
+                          {firstDay && (
+                            <span className="font-normal text-slate-500 dark:text-slate-400">
+                              {' '}· {Math.round(firstDay.precipitationProbabilityMax)}%
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </div>
 
-                  {/* 4 Key Metrics Strip */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                        <span>Niederschlag</span>
-                      </div>
-                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {snapshot.current.precipitation.toFixed(1)} mm
-                        {firstDay && (
-                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                            {' '}· {Math.round(firstDay.precipitationProbabilityMax)}%
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                          <span>Wind & Böen</span>
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {Math.round(snapshot.current.windSpeed)} km/h{' '}
+                          <span className="font-normal text-slate-500 dark:text-slate-400">
+                            {formatWindDirection(snapshot.current.windDirection)} · {Math.round(snapshot.current.windGusts)}
                           </span>
-                        )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                        <span>Wind & Böen</span>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <Compass className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                          <span>Luftfeuchtigkeit</span>
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {Math.round(snapshot.current.humidity)}%{' '}
+                          <span className="font-normal text-slate-500 dark:text-slate-400">
+                            · Wolken {Math.round(snapshot.current.cloudCover)}%
+                          </span>
+                        </div>
                       </div>
-                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {Math.round(snapshot.current.windSpeed)} km/h{' '}
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          {formatWindDirection(snapshot.current.windDirection)} · Böen{' '}
-                          {Math.round(snapshot.current.windGusts)}
-                        </span>
-                      </div>
-                    </div>
 
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <Compass className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                        <span>Luftfeuchtigkeit</span>
-                      </div>
-                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {Math.round(snapshot.current.humidity)}%{' '}
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          · Bewölkung {Math.round(snapshot.current.cloudCover)}%
-                        </span>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                          <span>Luftdruck</span>
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {Math.round(snapshot.current.pressure)} hPa
+                        </div>
                       </div>
                     </div>
+                  </section>
+                );
+              })()}
 
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                        <span>Luftdruck</span>
+              {/* Column 2: Sun & UV Index Card */}
+              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Sonne & UV-Index
+                </h3>
+
+                {todayForecast && (() => {
+                  const daylight = formatDaylightDuration(
+                    todayForecast.sunrise,
+                    todayForecast.sunset
+                  );
+                  const currentUv = snapshot.airQuality?.uvIndex ?? null;
+                  const maxUv = todayForecast.uvIndexMax;
+                  const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
+                  const uvToneClass =
+                    uvMeta.tone === 'rose'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : uvMeta.tone === 'orange'
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : uvMeta.tone === 'amber'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-emerald-700 dark:text-emerald-400';
+
+                  return (
+                    <div className="flex-1 flex flex-col justify-between gap-4">
+                      {/* Sunrise / Sunset + Daylight bar */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                            <Sunrise className="w-4 h-4 text-amber-500 shrink-0" />
+                            <span className="font-mono tabular-nums font-semibold">
+                              {formatClockHHMM(todayForecast.sunrise)}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                            <Sunset className="w-4 h-4 text-orange-500 shrink-0" />
+                            <span className="font-mono tabular-nums font-semibold">
+                              {formatClockHHMM(todayForecast.sunset)}
+                            </span>
+                          </span>
+                        </div>
+
+                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-amber-500 dark:bg-amber-400"
+                            style={{ width: `${Math.round(daylight.progress * 100)}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                          <span>Tageslänge</span>
+                          <span className="font-mono tabular-nums">{daylight.label}</span>
+                        </div>
                       </div>
-                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {Math.round(snapshot.current.pressure)} hPa
+
+                      {/* UV Index */}
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                            <Sun className="w-4 h-4 text-amber-500" />
+                            <span>UV-Index</span>
+                          </span>
+                          <span className={`text-xs font-semibold ${uvToneClass}`}>
+                            {uvMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
+                          {currentUv !== null && (
+                            <div className="text-xs text-slate-600 dark:text-slate-300">
+                              Aktuell:{' '}
+                              <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                {currentUv.toFixed(1)}
+                              </span>
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-600 dark:text-slate-300">
+                            Max:{' '}
+                            <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                              {maxUv.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {uvMeta.advice}
+                        </p>
                       </div>
                     </div>
-                  </div>
-                </section>
-              );
-            })()}
+                  );
+                })()}
+              </section>
+
+              {/* Column 3: Air Quality & Pollen Card */}
+              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Luftqualität & Pollenflug
+                </h3>
+
+                {snapshot.airQuality ? (() => {
+                  const aq = snapshot.airQuality;
+                  const eaqiMeta = getEaqiMeta(aq.europeanAqi);
+                  const eaqiColor =
+                    eaqiMeta.tone === 'rose'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : eaqiMeta.tone === 'orange'
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : eaqiMeta.tone === 'amber'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : eaqiMeta.tone === 'emerald'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400';
+
+                  return (
+                    <div className="flex-1 flex flex-col justify-between gap-3">
+                      {/* European AQI */}
+                      <div className="space-y-2">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                              {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">EAQI</span>
+                          </div>
+                          <span className={`text-xs font-semibold ${eaqiColor}`}>
+                            {eaqiMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 text-center">
+                          {[
+                            ['PM2.5', aq.pm25],
+                            ['PM10', aq.pm10],
+                            ['O₃', aq.ozone],
+                            ['NO₂', aq.nitrogenDioxide],
+                          ].map(([label, val]) => (
+                            <div
+                              key={String(label)}
+                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-1.5 py-1.5"
+                            >
+                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                {label}
+                              </div>
+                              <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                {typeof val === 'number' ? val.toFixed(0) : '—'}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Pollen */}
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                          <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                          <span>Pollenflug (Europa)</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                          {aq.pollen.map((item) => {
+                            const pMeta = getPollenLevelMeta(item.value);
+                            const pTone =
+                              pMeta.tone === 'rose'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : pMeta.tone === 'amber'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : pMeta.tone === 'emerald'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-400 dark:text-slate-500';
+                            return (
+                              <div
+                                key={item.key}
+                                className="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-100 dark:border-slate-800/70"
+                              >
+                                <span className="text-slate-700 dark:text-slate-300 truncate">
+                                  {item.label}
+                                </span>
+                                <span className={`font-medium shrink-0 ml-1 ${pTone}`}>{pMeta.label}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })() : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Luftqualitäts- und Pollenflugdaten sind für diesen Standort derzeit nicht verfügbar.
+                  </p>
+                )}
+              </section>
+            </div>
 
             {/* 24h Hourly Forecast Strip */}
             <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
@@ -754,7 +955,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 )}
               </div>
 
-              <div className="flex items-stretch gap-2 overflow-x-auto pb-1.5">
+              <div className="flex items-stretch gap-2 overflow-x-auto pb-5 [scrollbar-gutter:stable]">
                 {hourlyDisplay.points.map((pt, idx) => {
                   const meta = getWmoWeatherMeta(pt.weatherCode, pt.isDay);
                   const hourLabel = formatClockHHMM(pt.time);
@@ -889,207 +1090,6 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 })}
               </div>
             </section>
-
-            {/* Bottom 2-Column Section: Sun & UV + Air Quality & Pollen */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Sun & UV Index Card */}
-              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Sonne & UV-Index
-                </h3>
-
-                {todayForecast && (() => {
-                  const daylight = formatDaylightDuration(
-                    todayForecast.sunrise,
-                    todayForecast.sunset
-                  );
-                  const currentUv = snapshot.airQuality?.uvIndex ?? null;
-                  const maxUv = todayForecast.uvIndexMax;
-                  const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
-                  const uvToneClass =
-                    uvMeta.tone === 'rose'
-                      ? 'text-rose-700 dark:text-rose-400'
-                      : uvMeta.tone === 'orange'
-                      ? 'text-orange-700 dark:text-orange-400'
-                      : uvMeta.tone === 'amber'
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : 'text-emerald-700 dark:text-emerald-400';
-
-                  return (
-                    <div className="space-y-4">
-                      {/* Sunrise / Sunset + Daylight bar */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunrise className="w-4 h-4 text-amber-500" />
-                            <span>Aufgang</span>
-                            <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(todayForecast.sunrise)}
-                            </span>
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunset className="w-4 h-4 text-orange-500" />
-                            <span>Untergang</span>
-                            <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(todayForecast.sunset)}
-                            </span>
-                          </span>
-                        </div>
-
-                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-amber-500 dark:bg-amber-400"
-                            style={{ width: `${Math.round(daylight.progress * 100)}%` }}
-                          />
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                          <span>Tageslänge</span>
-                          <span className="font-mono tabular-nums">{daylight.label}</span>
-                        </div>
-                      </div>
-
-                      {/* UV Index */}
-                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
-                            <Sun className="w-4 h-4 text-amber-500" />
-                            <span>UV-Index</span>
-                          </span>
-                          <span className={`text-xs font-semibold ${uvToneClass}`}>
-                            {uvMeta.label}
-                          </span>
-                        </div>
-
-                        <div className="flex items-baseline gap-4 font-mono tabular-nums">
-                          {currentUv !== null && (
-                            <div className="text-xs text-slate-600 dark:text-slate-300">
-                              Aktuell:{' '}
-                              <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                                {currentUv.toFixed(1)}
-                              </span>
-                            </div>
-                          )}
-                          <div className="text-xs text-slate-600 dark:text-slate-300">
-                            Tagesmaximum:{' '}
-                            <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                              {maxUv.toFixed(1)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                          {uvMeta.advice}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </section>
-
-              {/* Air Quality & Pollen Card */}
-              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Luftqualität & Pollenflug
-                </h3>
-
-                {snapshot.airQuality ? (() => {
-                  const aq = snapshot.airQuality;
-                  const eaqiMeta = getEaqiMeta(aq.europeanAqi);
-                  const eaqiColor =
-                    eaqiMeta.tone === 'rose'
-                      ? 'text-rose-700 dark:text-rose-400'
-                      : eaqiMeta.tone === 'orange'
-                      ? 'text-orange-700 dark:text-orange-400'
-                      : eaqiMeta.tone === 'amber'
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : eaqiMeta.tone === 'emerald'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-slate-500 dark:text-slate-400';
-
-                  return (
-                    <div className="space-y-4">
-                      {/* European AQI */}
-                      <div className="space-y-2">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-                              {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
-                            </span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400">EAQI</span>
-                          </div>
-                          <span className={`text-xs font-semibold ${eaqiColor}`}>
-                            {eaqiMeta.label}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {eaqiMeta.description}
-                        </p>
-
-                        <div className="grid grid-cols-4 gap-2 pt-1 text-center">
-                          {[
-                            ['PM2.5', aq.pm25, 'µg/m³'],
-                            ['PM10', aq.pm10, 'µg/m³'],
-                            ['O₃', aq.ozone, 'µg/m³'],
-                            ['NO₂', aq.nitrogenDioxide, 'µg/m³'],
-                          ].map(([label, val, unitStr]) => (
-                            <div
-                              key={String(label)}
-                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-2 py-1.5"
-                            >
-                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                {label}
-                              </div>
-                              <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                                {typeof val === 'number' ? val.toFixed(0) : '—'}
-                              </div>
-                              <div className="text-[9px] text-slate-400 dark:text-slate-500">
-                                {unitStr}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Pollen */}
-                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
-                          <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                          <span>Pollenflug (Europa)</span>
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5">
-                          {aq.pollen.map((item) => {
-                            const pMeta = getPollenLevelMeta(item.value);
-                            const pTone =
-                              pMeta.tone === 'rose'
-                                ? 'text-rose-700 dark:text-rose-400'
-                                : pMeta.tone === 'amber'
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : pMeta.tone === 'emerald'
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : 'text-slate-400 dark:text-slate-500';
-                            return (
-                              <div
-                                key={item.key}
-                                className="flex items-center justify-between text-xs py-0.5 border-b border-slate-100 dark:border-slate-800/70"
-                              >
-                                <span className="text-slate-700 dark:text-slate-300">
-                                  {item.label}
-                                </span>
-                                <span className={`font-medium ${pTone}`}>{pMeta.label}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })() : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Luftqualitäts- und Pollenflugdaten sind für diesen Standort derzeit nicht verfügbar.
-                  </p>
-                )}
-              </section>
-            </div>
           </>
         )}
       </div>
