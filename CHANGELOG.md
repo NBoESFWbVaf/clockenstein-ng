@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Luftqualitäts-Farbskala mit beweglichem Wert-Marker (GTK3 & Web-Vorschau):** Zeigt eine durchgängige Farbskala von „Sehr gut“ (Grün) über „Mäßig“ (Gelb/Amber) bis „Sehr schlecht“ (Rot), auf der sich der aktuelle EAQI-Wert dynamisch per Marker positioniert.
+- **Hover-Hilfetexte für Abkürzungen im Wettermodul (GTK3 & Web-Vorschau):** Beim Überfahren mit der Maus zeigen `EAQI`, `PM2.5`, `PM10`, `O₃`, `NO₂`, `UV-Index`, `hPa`, `H / T`, `mm`, `km/h` & Windrichtungen, `DWD ICON` sowie die Pollenwerte verständliche deutschsprachige Erläuterungen als Tooltip an.
+
 ## [1.19.0] - 2026-12-30
 
 ### Hinzugefügt & Verbessert

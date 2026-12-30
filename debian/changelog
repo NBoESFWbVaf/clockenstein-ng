@@ -1,3 +1,12 @@
+clockenstein-ng (1.20.0-1) unstable; urgency=medium
+
+  * Durchgaengige Luftqualitaets-Farbskala von "Sehr gut" bis "Sehr schlecht"
+    mit beweglichem Marker fuer den aktuellen EAQI-Wert (GTK3 & Web-Vorschau).
+  * Verstaendliche Hover-Tooltips fuer alle Abkuerzungen im Wettermodul
+    (EAQI, PM2.5, PM10, O3, NO2, UV-Index, hPa, H/T, mm, Wind, DWD ICON, Pollen).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 10:00:00 +0100
+
 clockenstein-ng (1.19.0-1) unstable; urgency=medium
 
   * Mondphasen-Anzeige in der Spalte "Sonne & UV-Index" fuer GTK3 und

@@ -40,6 +40,27 @@ import {
 } from '../utils/weatherService';
 import { MoonPhaseIcon, WeatherIcon } from './WeatherIcon';
 
+const WEATHER_ABBR_HELP: Record<string, string> = {
+  EAQI: 'EAQI (Europäischer Luftqualitätsindex): Einheitliche EU-Skala von 0 (Sehr gut) bis 100+ (Sehr schlecht), berechnet aus Feinstaub, Ozon und Stickstoffdioxid.',
+  'PM2.5':
+    'PM2.5 (Feinstaub ≤ 2,5 µm): Sehr feine Partikel (z. B. aus Verkehr, Heizung, Industrie), die tief in die Lunge gelangen können. Einheit: µg/m³ (Mikrogramm pro Kubikmeter Luft).',
+  PM10:
+    'PM10 (Feinstaub ≤ 10 µm): Schwebstaubpartikel (z. B. Straßenabrieb, Pollen, Rauch), die bis in die oberen Atemwege eindringen können. Einheit: µg/m³.',
+  'O₃':
+    'O₃ (Bodennahes Ozon): Reizgas, das besonders bei starker Sonneneinstrahlung entsteht und in höheren Konzentrationen Atemwege und Augen reizen kann. Einheit: µg/m³.',
+  'NO₂':
+    'NO₂ (Stickstoffdioxid): Verbrennungsabgas (vor allem aus Straßenverkehr und Heizungen), das die Atemwege belasten kann. Einheit: µg/m³.',
+  UV: 'UV-Index (Ultraviolett-Index): Maß für die sonnenbrandwirksame UV-Strahlung (0–2 niedrig, 3–5 mäßig, 6–7 hoch, 8–10 sehr hoch, 11+ extrem).',
+  HPA: 'hPa (Hektopascal): Einheit für den Luftdruck auf Meereshöhe. Normaldruck liegt bei ca. 1013 hPa; steigender Druck deutet meist auf ruhigeres, fallender auf wechselhafteres Wetter hin.',
+  HT: 'H / T: Prognostizierte Tageshöchst- (H) und Tagestiefsttemperatur (T).',
+  MM: 'mm (Millimeter Niederschlag): Entspricht 1 Liter Regen pro Quadratmeter Bodenfläche.',
+  WIND: 'Windgeschwindigkeit in km/h (Kilometer pro Stunde), Windrichtung (N = Nord, NO = Nordost, O = Ost, SO = Südost, S = Süd, SW = Südwest, W = West, NW = Nordwest) und maximale Windböen.',
+  MODEL:
+    'DWD ICON (Icosahedral Nonhydrostatic): Hochauflösendes Wettervorhersagemodell des Deutschen Wetterdienstes (DWD), bereitgestellt über Open-Meteo.',
+  POLLEN:
+    'Pollenkonzentration in der Luft (Pollenkörner pro Kubikmeter): Keine (< 1), Gering (1–14), Mäßig (15–59), Hoch (≥ 60).',
+};
+
 interface WeatherWorkspaceProps {
   locations: WeatherLocation[];
   snapshots: Record<string, WeatherSnapshot>;
@@ -654,7 +675,10 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                          <div
+                            title={WEATHER_ABBR_HELP.MODEL}
+                            className="text-[11px] text-slate-400 dark:text-slate-500 truncate cursor-help"
+                          >
                             {snapshot.modelLabel}
                           </div>
                         </div>
@@ -674,23 +698,32 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                           {formatTemp(snapshot.current.apparentTemperature, unit)}
                         </span>
                         {firstDay && (
-                          <>
-                            {' · '}H{' '}
+                          <span
+                            title={WEATHER_ABBR_HELP.HT}
+                            className="cursor-help"
+                          >
+                            {' · '}
+                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                              H
+                            </span>{' '}
                             <span className="font-mono tabular-nums">
                               {formatTemp(firstDay.tempMax, unit, false)}
                             </span>{' '}
-                            / T{' '}
+                            /{' '}
+                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                              T
+                            </span>{' '}
                             <span className="font-mono tabular-nums">
                               {formatTemp(firstDay.tempMin, unit, false)}
                             </span>
-                          </>
+                          </span>
                         )}
                       </p>
                     </div>
 
                     {/* 2x2 Key Metrics Strip */}
                     <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.MM}>
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                           <span>Niederschlag</span>
@@ -705,7 +738,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         </div>
                       </div>
 
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.WIND}>
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>Wind & Böen</span>
@@ -731,13 +764,16 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         </div>
                       </div>
 
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.HPA}>
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>Luftdruck</span>
                         </div>
                         <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {Math.round(snapshot.current.pressure)} hPa
+                          {Math.round(snapshot.current.pressure)}{' '}
+                          <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                            hPa
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -827,11 +863,16 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       </div>
 
                       {/* UV Index */}
-                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                      <div
+                        className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5"
+                        title={WEATHER_ABBR_HELP.UV}
+                      >
                         <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-help">
                             <Sun className="w-5 h-5 text-amber-500" />
-                            <span>UV-Index</span>
+                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                              UV-Index
+                            </span>
                           </span>
                           <span className={`text-xs font-semibold ${uvToneClass}`}>
                             {uvMeta.label}
@@ -884,34 +925,89 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-slate-500 dark:text-slate-400';
 
+                  const eaqiScalePct =
+                    aq.europeanAqi !== null
+                      ? Math.max(0, Math.min(100, (aq.europeanAqi / 100) * 100))
+                      : null;
+                  const eaqiDotColor =
+                    aq.europeanAqi === null
+                      ? '#94A3B8'
+                      : aq.europeanAqi <= 20
+                      ? '#10B981'
+                      : aq.europeanAqi <= 40
+                      ? '#84CC16'
+                      : aq.europeanAqi <= 60
+                      ? '#F59E0B'
+                      : aq.europeanAqi <= 80
+                      ? '#F97316'
+                      : '#DC2626';
+
                   return (
                     <div className="flex-1 flex flex-col justify-between gap-3">
-                      {/* European AQI */}
-                      <div className="space-y-2">
-                        <div className="flex items-baseline justify-between gap-2">
+                      {/* European AQI + Color Scale */}
+                      <div className="space-y-2.5">
+                        <div
+                          className="flex items-baseline justify-between gap-2 cursor-help"
+                          title={WEATHER_ABBR_HELP.EAQI}
+                        >
                           <div className="flex items-baseline gap-1.5">
                             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
                               {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
                             </span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">EAQI</span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                              EAQI
+                            </span>
                           </div>
                           <span className={`text-xs font-semibold ${eaqiColor}`}>
                             {eaqiMeta.label}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-1.5 text-center">
-                          {[
-                            ['PM2.5', aq.pm25],
-                            ['PM10', aq.pm10],
-                            ['O₃', aq.ozone],
-                            ['NO₂', aq.nitrogenDioxide],
-                          ].map(([label, val]) => (
+                        {/* Color Scale: Sehr gut -> Sehr schlecht */}
+                        <div
+                          className="space-y-1 cursor-help"
+                          title={`Aktueller Wert: ${aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'} EAQI (${eaqiMeta.label}) · Skala: 0–20 Sehr gut · 21–40 Gut · 41–60 Mäßig · 61–80 Schlecht · 81–100+ Sehr schlecht`}
+                        >
+                          <div className="relative h-4 flex items-center">
                             <div
-                              key={String(label)}
-                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-1.5 py-1.5"
+                              className="w-full h-2 rounded-full shadow-inner"
+                              style={{
+                                background:
+                                  'linear-gradient(90deg, #10B981 0%, #84CC16 25%, #F59E0B 50%, #F97316 75%, #DC2626 100%)',
+                              }}
+                            />
+                            {eaqiScalePct !== null && (
+                              <span
+                                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
+                                style={{
+                                  left: `${eaqiScalePct}%`,
+                                  backgroundColor: eaqiDotColor,
+                                }}
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                            <span>Sehr gut</span>
+                            <span>Mäßig</span>
+                            <span>Sehr schlecht</span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 text-center">
+                          {(
+                            [
+                              ['PM2.5', aq.pm25],
+                              ['PM10', aq.pm10],
+                              ['O₃', aq.ozone],
+                              ['NO₂', aq.nitrogenDioxide],
+                            ] as [string, number | null][]
+                          ).map(([label, val]) => (
+                            <div
+                              key={label}
+                              title={`${WEATHER_ABBR_HELP[label] || label}${typeof val === 'number' ? ` Aktuell: ${val.toFixed(1)} µg/m³.` : ''}`}
+                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-1.5 py-1.5 cursor-help hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                             >
-                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/60 underline-offset-2">
                                 {label}
                               </div>
                               <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
@@ -924,7 +1020,10 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
 
                       {/* Pollen */}
                       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        <div
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-help"
+                          title={WEATHER_ABBR_HELP.POLLEN}
+                        >
                           <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>Pollenflug (Europa)</span>
                         </div>
@@ -942,7 +1041,8 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                             return (
                               <div
                                 key={item.key}
-                                className="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-100 dark:border-slate-800/70"
+                                title={`${item.label}: ${pMeta.label}${item.value !== null ? ` (${item.value.toFixed(1)} Körner/m³)` : ''} · ${WEATHER_ABBR_HELP.POLLEN}`}
+                                className="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-100 dark:border-slate-800/70 cursor-help"
                               >
                                 <span className="text-slate-700 dark:text-slate-300 truncate">
                                   {item.label}

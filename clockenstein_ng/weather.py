@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -176,9 +177,9 @@ def get_eaqi_meta(eaqi: float | None) -> tuple[str, str]:
         return ("Keine Daten", "#6B7280")
     val = float(eaqi)
     if val <= 20:
-        return ("Gut", "#1E8E5A")
+        return ("Sehr gut", "#10B981")
     if val <= 40:
-        return ("Zufriedenstellend", "#16A34A")
+        return ("Gut", "#65A30D")
     if val <= 60:
         return ("Mäßig", "#D97706")
     if val <= 80:
@@ -186,6 +187,62 @@ def get_eaqi_meta(eaqi: float | None) -> tuple[str, str]:
     if val <= 100:
         return ("Sehr schlecht", "#DC2626")
     return ("Extrem schlecht", "#7C3AED")
+
+
+WEATHER_ABBR_HELP: dict[str, str] = {
+    "EAQI": (
+        "EAQI (Europäischer Luftqualitätsindex): Einheitliche EU-Skala von 0 (Sehr gut) "
+        "bis 100+ (Sehr schlecht), berechnet aus Feinstaub, Ozon und Stickstoffdioxid."
+    ),
+    "PM2.5": (
+        "PM2.5 (Feinstaub ≤ 2,5 µm): Sehr feine Partikel (z. B. aus Verkehr, Heizung, Industrie), "
+        "die tief in die Lunge gelangen können. Einheit: µg/m³ (Mikrogramm pro Kubikmeter Luft)."
+    ),
+    "PM10": (
+        "PM10 (Feinstaub ≤ 10 µm): Schwebstaubpartikel (z. B. Straßenabrieb, Pollen, Rauch), "
+        "die bis in die oberen Atemwege eindringen können. Einheit: µg/m³."
+    ),
+    "O₃": (
+        "O₃ (Bodennahes Ozon): Reizgas, das besonders bei starker Sonneneinstrahlung entsteht "
+        "und in höheren Konzentrationen Atemwege und Augen reizen kann. Einheit: µg/m³."
+    ),
+    "NO₂": (
+        "NO₂ (Stickstoffdioxid): Verbrennungsabgas (vor allem aus Straßenverkehr und Heizungen), "
+        "das die Atemwege belasten kann. Einheit: µg/m³."
+    ),
+    "UV": (
+        "UV-Index (Ultraviolett-Index): Maß für die sonnenbrandwirksame UV-Strahlung "
+        "(0–2 niedrig, 3–5 mäßig, 6–7 hoch, 8–10 sehr hoch, 11+ extrem)."
+    ),
+    "HPA": (
+        "hPa (Hektopascal): Einheit für den Luftdruck auf Meereshöhe. Normaldruck liegt bei "
+        "ca. 1013 hPa; steigender Druck deutet meist auf ruhigeres, fallender auf wechselhafteres Wetter hin."
+    ),
+    "HT": "H / T: Prognostizierte Tageshöchst- (H) und Tagestiefsttemperatur (T).",
+    "MM": "mm (Millimeter Niederschlag): Entspricht 1 Liter Regen pro Quadratmeter Bodenfläche.",
+    "WIND": (
+        "Windgeschwindigkeit in km/h (Kilometer pro Stunde), Windrichtung "
+        "(N = Nord, NO = Nordost, O = Ost, SO = Südost, S = Süd, SW = Südwest, W = West, NW = Nordwest) "
+        "und maximale Windböen."
+    ),
+    "MODEL": (
+        "DWD ICON (Icosahedral Nonhydrostatic): Hochauflösendes Wettervorhersagemodell des "
+        "Deutschen Wetterdienstes (DWD), bereitgestellt über Open-Meteo."
+    ),
+    "POLLEN": (
+        "Pollenkonzentration in der Luft (Pollenkörner pro Kubikmeter): "
+        "Keine (< 1), Gering (1–14), Mäßig (15–59), Hoch (60–149), Sehr hoch (≥ 150)."
+    ),
+}
+
+
+def _with_tooltip(widget: Gtk.Widget, text: str) -> Gtk.Widget:
+    """Kapselt Container/Labels in eine unsichtbare EventBox fuer zuverlaessige Hover-Tooltips."""
+    ev = Gtk.EventBox()
+    ev.set_visible_window(False)
+    ev.set_tooltip_text(text)
+    ev.add(widget)
+    return ev
 
 
 def get_pollen_meta(value: float | None) -> tuple[str, str]:
@@ -570,6 +627,72 @@ class TempRangeBarWidget(Gtk.DrawingArea):
         cr.set_source_rgb(0.118, 0.557, 0.353)  # #1E8E5A Emerald
         _rounded_bar(cr, sx, 0.0, sw, h, h / 2.0)
         cr.fill()
+        return False
+
+
+class AirQualityScaleWidget(Gtk.DrawingArea):
+    """Farbskala fuer die Luftqualitaet (Sehr gut -> Sehr schlecht) mit beweglichem Marker."""
+
+    def __init__(self, eaqi: float | None) -> None:
+        super().__init__()
+        self._eaqi = float(eaqi) if eaqi is not None else None
+        self.set_size_request(120, 18)
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    @staticmethod
+    def _color_for_eaqi(val: float) -> tuple[float, float, float]:
+        if val <= 20.0:
+            return (0.063, 0.725, 0.506)  # #10B981 Emerald
+        if val <= 40.0:
+            return (0.518, 0.800, 0.086)  # #84CC16 Lime
+        if val <= 60.0:
+            return (0.961, 0.620, 0.043)  # #F59E0B Amber
+        if val <= 80.0:
+            return (0.976, 0.451, 0.086)  # #F97316 Orange
+        return (0.863, 0.149, 0.149)      # #DC2626 Red
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        w = float(alloc.width)
+        h = float(alloc.height)
+        pad = 7.0
+        bar_w = max(20.0, w - 2.0 * pad)
+        bar_h = 8.0
+        bar_y = (h - bar_h) / 2.0
+
+        grad = cairo.LinearGradient(pad, 0.0, pad + bar_w, 0.0)
+        grad.add_color_stop_rgb(0.00, 0.063, 0.725, 0.506)  # Sehr gut (#10B981)
+        grad.add_color_stop_rgb(0.25, 0.518, 0.800, 0.086)  # Gut (#84CC16)
+        grad.add_color_stop_rgb(0.50, 0.961, 0.620, 0.043)  # Maessig (#F59E0B)
+        grad.add_color_stop_rgb(0.75, 0.976, 0.451, 0.086)  # Schlecht (#F97316)
+        grad.add_color_stop_rgb(1.00, 0.863, 0.149, 0.149)  # Sehr schlecht (#DC2626)
+
+        _rounded_bar(cr, pad, bar_y, bar_w, bar_h, bar_h / 2.0)
+        cr.set_source(grad)
+        cr.fill()
+
+        if self._eaqi is not None:
+            frac = max(0.0, min(1.0, self._eaqi / 100.0))
+            mx = pad + frac * bar_w
+            my = h / 2.0
+
+            # Weicher Schatten
+            cr.arc(mx, my + 0.6, 7.2, 0, 2.0 * math.pi)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+            cr.fill()
+
+            # Weisser Aussenring
+            cr.arc(mx, my, 6.4, 0, 2.0 * math.pi)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill()
+
+            # Farbiger Kern passend zum aktuellen EAQI-Wert
+            cr.arc(mx, my, 4.2, 0, 2.0 * math.pi)
+            cr.set_source_rgb(*self._color_for_eaqi(self._eaqi))
+            cr.fill()
+
         return False
 
 
@@ -1470,7 +1593,7 @@ class WeatherPage(Gtk.Box):
         model_lbl.set_xalign(0.0)
         model_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         model_lbl.get_style_context().add_class("dim-label")
-        loc_info.pack_start(model_lbl, False, False, 0)
+        loc_info.pack_start(_with_tooltip(model_lbl, WEATHER_ABBR_HELP["MODEL"]), False, False, 0)
         hero_top.pack_start(loc_info, True, True, 0)
 
         # Vektor-Wettericon + grosse Temperatur rechts
@@ -1499,7 +1622,7 @@ class WeatherPage(Gtk.Box):
         )
         cond_summary.set_xalign(0.0)
         cond_summary.set_ellipsize(Pango.EllipsizeMode.END)
-        hero_inner.pack_start(cond_summary, False, False, 0)
+        hero_inner.pack_start(_with_tooltip(cond_summary, WEATHER_ABBR_HELP["HT"]), False, False, 0)
 
         # Vertikaler Abstandshalter fuer buendige Unterkante
         hero_inner.pack_start(Gtk.Box(), True, True, 0)
@@ -1517,15 +1640,20 @@ class WeatherPage(Gtk.Box):
             else f"{cur['humidity']}%"
         )
         metrics_data = [
-            ("Niederschlag", f"{cur['precipitation']:.1f} mm · {rain_prob_today}%"),
+            ("Niederschlag", f"{cur['precipitation']:.1f} mm · {rain_prob_today}%", WEATHER_ABBR_HELP["MM"]),
             (
                 "Wind & Böen",
                 f"{round(cur['wind_speed'])} km/h {format_wind_dir(cur.get('wind_direction'))} · {round(cur['wind_gusts'])}",
+                WEATHER_ABBR_HELP["WIND"],
             ),
-            ("Luftfeuchtigkeit", hum_val),
-            ("Luftdruck", f"{round(cur['pressure'])} hPa"),
+            (
+                "Luftfeuchtigkeit",
+                hum_val,
+                "Relative Luftfeuchtigkeit in Prozent sowie aktueller Bewölkungsgrad des Himmels.",
+            ),
+            ("Luftdruck", f"{round(cur['pressure'])} hPa", WEATHER_ABBR_HELP["HPA"]),
         ]
-        for idx, (m_title, m_val) in enumerate(metrics_data):
+        for idx, (m_title, m_val, m_tip) in enumerate(metrics_data):
             m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             mt = Gtk.Label()
             mt.set_markup(f"<small>{GLib.markup_escape_text(m_title)}</small>")
@@ -1537,7 +1665,7 @@ class WeatherPage(Gtk.Box):
             mv.set_ellipsize(Pango.EllipsizeMode.END)
             m_card.pack_start(mt, False, False, 0)
             m_card.pack_start(mv, False, False, 0)
-            metrics_grid.attach(m_card, idx % 2, idx // 2, 1, 1)
+            metrics_grid.attach(_with_tooltip(m_card, m_tip), idx % 2, idx // 2, 1, 1)
 
         hero_inner.pack_start(metrics_grid, False, False, 0)
         hero_panel.pack_start(hero_inner, True, True, 0)
@@ -1642,6 +1770,7 @@ class WeatherPage(Gtk.Box):
         uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
         uv_lvl, uv_col, uv_tip = get_uv_meta(max(uv_now, uv_max))
 
+        uv_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         uv_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         uv_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         uv_left.pack_start(WeatherIconWidget("sun", size=22), False, False, 0)
@@ -1654,7 +1783,7 @@ class WeatherPage(Gtk.Box):
         )
         uv_hdr_row.pack_start(uv_left, False, False, 0)
         uv_hdr_row.pack_end(uv_badge, False, False, 0)
-        sun_inner.pack_start(uv_hdr_row, False, False, 0)
+        uv_block.pack_start(uv_hdr_row, False, False, 0)
 
         uv_vals = Gtk.Label()
         uv_vals.set_markup(
@@ -1667,8 +1796,9 @@ class WeatherPage(Gtk.Box):
         uv_tip_l.set_xalign(0.0)
         uv_tip_l.set_line_wrap(True)
         uv_tip_l.get_style_context().add_class("dim-label")
-        sun_inner.pack_start(uv_vals, False, False, 0)
-        sun_inner.pack_start(uv_tip_l, False, False, 0)
+        uv_block.pack_start(uv_vals, False, False, 0)
+        uv_block.pack_start(uv_tip_l, False, False, 0)
+        sun_inner.pack_start(_with_tooltip(uv_block, WEATHER_ABBR_HELP["UV"]), False, False, 0)
         sun_panel.pack_start(sun_inner, True, True, 0)
 
         # --- Spalte 3: Luftqualität & Pollenflug ---
@@ -1701,9 +1831,36 @@ class WeatherPage(Gtk.Box):
         eaqi_right.set_valign(Gtk.Align.END)
         eaqi_row.pack_start(eaqi_left, False, False, 0)
         eaqi_row.pack_end(eaqi_right, False, False, 0)
-        aq_inner.pack_start(eaqi_row, False, False, 0)
+        aq_inner.pack_start(_with_tooltip(eaqi_row, WEATHER_ABBR_HELP["EAQI"]), False, False, 0)
 
-        # 4 eigene Kennzahlen-Kacheln fuer PM2.5, PM10, O3, NO2 (wie Web-Vorschau)
+        # Farbskala "Sehr gut" -> "Sehr schlecht" mit beweglichem Marker
+        scale_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        scale_widget = AirQualityScaleWidget(eaqi)
+        scale_box.pack_start(scale_widget, False, False, 0)
+        scale_labels = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        sl_left = Gtk.Label()
+        sl_left.set_markup("<span size='x-small'>Sehr gut</span>")
+        sl_left.set_xalign(0.0)
+        sl_left.get_style_context().add_class("dim-label")
+        sl_mid = Gtk.Label()
+        sl_mid.set_markup("<span size='x-small'>Mäßig</span>")
+        sl_mid.set_xalign(0.5)
+        sl_mid.get_style_context().add_class("dim-label")
+        sl_right = Gtk.Label()
+        sl_right.set_markup("<span size='x-small'>Sehr schlecht</span>")
+        sl_right.set_xalign(1.0)
+        sl_right.get_style_context().add_class("dim-label")
+        scale_labels.pack_start(sl_left, True, True, 0)
+        scale_labels.pack_start(sl_mid, True, True, 0)
+        scale_labels.pack_end(sl_right, True, True, 0)
+        scale_box.pack_start(scale_labels, False, False, 0)
+        scale_tip = (
+            f"Aktueller Wert: {eaqi_val_txt} EAQI ({eaqi_lbl})\n"
+            "Skala: 0–20 Sehr gut · 21–40 Gut · 41–60 Mäßig · 61–80 Schlecht · 81–100+ Sehr schlecht"
+        )
+        aq_inner.pack_start(_with_tooltip(scale_box, scale_tip), False, False, 0)
+
+        # 4 eigene Kennzahlen-Kacheln fuer PM2.5, PM10, O3, NO2 mit Hover-Hilfetexten
         poll_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         poll_row.set_homogeneous(True)
         for p_label, p_val in [
@@ -1722,7 +1879,10 @@ class WeatherPage(Gtk.Box):
             pl_v.set_markup(f"<small><b><tt>{GLib.markup_escape_text(val_s)}</tt></b></small>")
             p_card.pack_start(pl_t, False, False, 0)
             p_card.pack_start(pl_v, False, False, 0)
-            poll_row.pack_start(p_card, True, True, 0)
+            p_tip = WEATHER_ABBR_HELP.get(p_label, p_label)
+            if p_val is not None:
+                p_tip = f"{p_tip}\nAktuell: {float(p_val):.1f} µg/m³"
+            poll_row.pack_start(_with_tooltip(p_card, p_tip), True, True, 0)
         aq_inner.pack_start(poll_row, False, False, 0)
 
         aq_inner.pack_start(Gtk.Box(), True, True, 0)
@@ -1731,7 +1891,7 @@ class WeatherPage(Gtk.Box):
         pollen_hdr = Gtk.Label()
         pollen_hdr.set_markup("<small><b>Pollenflug (Europa)</b></small>")
         pollen_hdr.set_xalign(0.0)
-        aq_inner.pack_start(pollen_hdr, False, False, 0)
+        aq_inner.pack_start(_with_tooltip(pollen_hdr, WEATHER_ABBR_HELP["POLLEN"]), False, False, 0)
 
         pollen_map = aq.get("pollen") or {}
         pollen_defs = [
@@ -1759,7 +1919,9 @@ class WeatherPage(Gtk.Box):
             pl_val.set_xalign(1.0)
             prow.pack_start(pl_name, True, True, 0)
             prow.pack_end(pl_val, False, False, 0)
-            pollen_grid.attach(prow, idx % 2, idx // 2, 1, 1)
+            p_detail = f" ({float(pval):.1f} Körner/m³)" if pval is not None else ""
+            prow_tip = f"{plabel}: {p_txt}{p_detail}\n{WEATHER_ABBR_HELP['POLLEN']}"
+            pollen_grid.attach(_with_tooltip(prow, prow_tip), idx % 2, idx // 2, 1, 1)
         aq_inner.pack_start(pollen_grid, False, False, 0)
         aq_panel.pack_start(aq_inner, True, True, 0)
 
