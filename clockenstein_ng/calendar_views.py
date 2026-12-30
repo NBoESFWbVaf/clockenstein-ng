@@ -967,21 +967,34 @@ class CalendarViewsWidget(Gtk.Box):
         btn = Gtk.Button()
         btn.set_relief(Gtk.ReliefStyle.NONE)
         btn.set_valign(Gtk.Align.CENTER)
-        chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        btn.get_style_context().add_class("cn-weather-cal-btn")
+        chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         if has_alert:
             al_lbl = Gtk.Label()
             al_lbl.set_markup("<span foreground='#D97706'>⚠</span>")
             chip_box.pack_start(al_lbl, False, False, 0)
-        icon_size = 24 if compact else 28
+        icon_size = 22 if compact else 24
         chip_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=icon_size), False, False, 0)
-        lbl = Gtk.Label()
         if compact:
+            lbl = Gtk.Label()
             lbl.set_markup(f"<small><b>{t_max}</b></small>")
+            lbl.get_style_context().add_class("cn-mono")
+            chip_box.pack_start(lbl, False, False, 0)
         else:
-            rain_part = f" · <span foreground='#0284C7'>{rain_p}%</span>" if rain_p >= 20 else ""
-            lbl.set_markup(f"<small><b>{t_max}</b>/{t_min}{rain_part}</small>")
-        lbl.get_style_context().add_class("cn-mono")
-        chip_box.pack_start(lbl, False, False, 0)
+            txt_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            txt_col.set_valign(Gtk.Align.CENTER)
+            temp_lbl = Gtk.Label()
+            temp_lbl.set_markup(f"<small><b>{t_max}</b>/{t_min}</small>")
+            temp_lbl.set_xalign(1.0)
+            temp_lbl.get_style_context().add_class("cn-mono")
+            txt_col.pack_start(temp_lbl, False, False, 0)
+            if rain_p >= 20:
+                rain_lbl = Gtk.Label()
+                rain_lbl.set_markup(f"<span size='x-small' foreground='#0284C7'>{rain_p}%</span>")
+                rain_lbl.set_xalign(1.0)
+                rain_lbl.get_style_context().add_class("cn-mono")
+                txt_col.pack_start(rain_lbl, False, False, 0)
+            chip_box.pack_start(txt_col, False, False, 0)
         btn.add(chip_box)
         btn.set_tooltip_text(
             f"{wmo['label']} · Max {t_max} / Min {t_min} · Regen {rain_p}% (Klicken für Wetterdetails)"
@@ -1465,18 +1478,26 @@ class CalendarViewsWidget(Gtk.Box):
         weekend_collapsed = is_week_view and self._weekend_collapsed
         visible_days = days[:5] if weekend_collapsed else days
 
-        # Tages-Kopfzeile
+        # Tages-Kopfzeile (exakt buendig mit Ganztägig-Leiste & Cairo-Zeitraster)
         hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         kw_lbl = Gtk.Label(label=f"KW {visible_days[0].isocalendar().week}")
         kw_lbl.set_size_request(TIME_AXIS_WIDTH, -1)
-        kw_lbl.get_style_context().add_class("cn-month-header")
+        kw_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        kw_lbl.set_width_chars(1)
+        kw_lbl.set_xalign(0.5)
+        kw_lbl.get_style_context().add_class("cn-kw-header")
         kw_lbl.get_style_context().add_class("cn-mono")
         hdr_box.pack_start(kw_lbl, False, False, 0)
 
-        days_hdr_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        days_hdr_grid.set_homogeneous(True)
+        days_hdr_grid = Gtk.Grid()
+        days_hdr_grid.set_column_homogeneous(True)
+        days_hdr_grid.set_column_spacing(0)
+        days_hdr_grid.set_hexpand(True)
         for day_idx, day in enumerate(visible_days):
             cell_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            cell_box.set_hexpand(True)
+            if day_idx < len(visible_days) - 1:
+                cell_box.get_style_context().add_class("cn-day-header-cell")
             btn = Gtk.Button()
             btn.set_relief(Gtk.ReliefStyle.NONE)
             btn.get_style_context().add_class("cn-day-header-btn")
@@ -1510,8 +1531,10 @@ class CalendarViewsWidget(Gtk.Box):
                 collapse_btn.connect("clicked", self._on_toggle_weekend, True)
                 cell_box.pack_end(collapse_btn, False, False, 0)
 
-            days_hdr_grid.pack_start(cell_box, True, True, 0)
+            days_hdr_grid.attach(cell_box, day_idx, 0, 1, 1)
         hdr_box.pack_start(days_hdr_grid, True, True, 0)
+        hdr_sb_spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        hdr_box.pack_start(hdr_sb_spacer, False, False, 0)
         timeline_col.pack_start(hdr_box, False, False, 0)
         timeline_col.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
@@ -1522,19 +1545,30 @@ class CalendarViewsWidget(Gtk.Box):
             )
         )
 
-        # Ganztägig-Leiste
+        # Ganztägig-Leiste (identische Spaltenbreiten wie Kopfzeile & Zeitraster)
         allday_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         allday_row.get_style_context().add_class("cn-allday-strip")
-        ad_lbl = Gtk.Label(label="Ganztägig")
+        ad_lbl = Gtk.Label()
+        ad_lbl.set_markup("<small>Ganztägig</small>")
         ad_lbl.set_size_request(TIME_AXIS_WIDTH, 30)
+        ad_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        ad_lbl.set_width_chars(1)
+        ad_lbl.set_xalign(0.5)
         ad_lbl.get_style_context().add_class("dim-label")
+        ad_lbl.get_style_context().add_class("cn-allday-label")
         allday_row.pack_start(ad_lbl, False, False, 0)
 
-        ad_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        ad_cols.set_homogeneous(True)
-        ad_cols.set_border_width(4)
-        for day in visible_days:
+        ad_cols = Gtk.Grid()
+        ad_cols.set_column_homogeneous(True)
+        ad_cols.set_column_spacing(0)
+        ad_cols.set_hexpand(True)
+        for day_idx, day in enumerate(visible_days):
             col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            col_box.set_hexpand(True)
+            if day_idx < len(visible_days) - 1:
+                col_box.get_style_context().add_class("cn-allday-col")
+            else:
+                col_box.set_border_width(3)
             self._attach_day_drop_target(col_box, day, force_all_day=True)
             all_days = [
                 ev
@@ -1560,12 +1594,15 @@ class CalendarViewsWidget(Gtk.Box):
                 )
                 l.set_xalign(0.0)
                 l.set_ellipsize(Pango.EllipsizeMode.END)
+                l.set_width_chars(1)
                 b.add(l)
                 b.connect("clicked", lambda _btn, eid=ev["id"]: self.on_click_event(eid))
                 self._attach_event_drag_source(b, ev)
                 col_box.pack_start(b, False, False, 0)
-            ad_cols.pack_start(col_box, True, True, 0)
+            ad_cols.attach(col_box, day_idx, 0, 1, 1)
         allday_row.pack_start(ad_cols, True, True, 0)
+        ad_sb_spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        allday_row.pack_start(ad_sb_spacer, False, False, 0)
         timeline_col.pack_start(allday_row, False, False, 0)
 
         # Scrollbares Zeitraster (Cairo) + 500ms slidend einklappbare Randzeiten
@@ -1596,6 +1633,22 @@ class CalendarViewsWidget(Gtk.Box):
             Gtk.PolicyType.AUTOMATIC if collapsed else Gtk.PolicyType.ALWAYS,
         )
         scrolled.set_overlay_scrolling(False)
+        v_sb = scrolled.get_vscrollbar()
+        if v_sb is not None:
+            last_sb_w = [-1]
+
+            def _sync_sb_width(*_args: Any) -> None:
+                sb_w = v_sb.get_allocated_width() if v_sb.get_visible() else 0
+                if sb_w <= 1:
+                    sb_w = 0
+                if sb_w != last_sb_w[0]:
+                    last_sb_w[0] = sb_w
+                    hdr_sb_spacer.set_size_request(sb_w, -1)
+                    ad_sb_spacer.set_size_request(sb_w, -1)
+
+            v_sb.connect("size-allocate", _sync_sb_width)
+            v_sb.connect("show", _sync_sb_width)
+            v_sb.connect("hide", _sync_sb_width)
         scroll_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         scroll_body.set_vexpand(True)
 

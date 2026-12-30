@@ -113,11 +113,41 @@ _GTK3_APP_CSS = b"""
     background-color: alpha(@theme_bg_color, 0.65);
 }
 
+.cn-allday-label {
+    border-right: 1px solid @borders;
+    padding: 2px;
+}
+
+.cn-allday-col {
+    border-right: 1px solid alpha(@borders, 0.55);
+    padding: 3px 3px;
+}
+
+.cn-kw-header {
+    border-right: 1px solid @borders;
+    padding: 4px 2px;
+    font-weight: 600;
+    font-size: 11px;
+    background-color: @theme_bg_color;
+}
+
+.cn-day-header-cell {
+    border-right: 1px solid @borders;
+}
+
 .cn-day-header-btn {
     border: none;
-    border-right: 1px solid @borders;
     border-radius: 0;
-    padding: 8px 10px;
+    padding: 6px 4px 6px 8px;
+    min-width: 0;
+}
+
+.cn-weather-cal-btn {
+    border: none;
+    border-radius: 5px;
+    padding: 2px 4px;
+    min-width: 0;
+    min-height: 0;
 }
 
 .cn-day-header-today {

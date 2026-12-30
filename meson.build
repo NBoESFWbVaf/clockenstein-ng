@@ -19,6 +19,7 @@ py_inst.install_sources(
     'clockenstein_ng/storage.py',
     'clockenstein_ng/sync.py',
     'clockenstein_ng/theme.py',
+    'clockenstein_ng/weather.py',
     'clockenstein_ng/workspaces.py',
   ],
   subdir: 'clockenstein_ng',
