@@ -13,15 +13,24 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk
 
 WebKit2: Any = None
-try:
-    # Require WebKit2 4.1 exclusively because it links libsoup-3.0, matching our Soup 3.0 client.
-    # Loading WebKit2 4.0 (libsoup-2.4) in the same process as Soup 3.0 triggers a fatal ABI abort.
-    gi.require_version("WebKit2", "4.1")
-    from gi.repository import WebKit2 as _WebKit2Module  # type: ignore[no-redef]
+_WEBKIT2_CHECKED: bool = False
 
-    WebKit2 = _WebKit2Module
-except (ImportError, ValueError):
-    WebKit2 = None
+
+def _get_webkit2() -> Any:
+    """Lazy-load WebKit2 4.1 on first card editor open instead of at app startup."""
+    global WebKit2, _WEBKIT2_CHECKED
+    if not _WEBKIT2_CHECKED:
+        _WEBKIT2_CHECKED = True
+        try:
+            # Require WebKit2 4.1 exclusively because it links libsoup-3.0, matching our Soup 3.0 client.
+            # Loading WebKit2 4.0 (libsoup-2.4) in the same process as Soup 3.0 triggers a fatal ABI abort.
+            gi.require_version("WebKit2", "4.1")
+            from gi.repository import WebKit2 as _WebKit2Module  # type: ignore[no-redef]
+
+            WebKit2 = _WebKit2Module
+        except (ImportError, ValueError):
+            WebKit2 = None
+    return WebKit2
 
 from clockenstein_ng.deck_kanban.core.i18n import Translator
 from clockenstein_ng.deck_kanban.plugins.manager import PluginManager
@@ -61,8 +70,8 @@ def _build_nextcloud_webview_html(
     - Serializer emits exclusively Nextcloud Deck Markdown (CommonMark + GFM strikethrough & checklists),
       stripping all raw HTML tags and inline styles to prevent conflicts in the Nextcloud web app.
     """
-    initial_md_json = json.dumps(initial_markdown).replace("</", "<\/")
-    labels_json = json.dumps(labels).replace("</", "<\/")
+    initial_md_json = json.dumps(initial_markdown).replace("</", "<\\/")
+    labels_json = json.dumps(labels).replace("</", "<\\/")
     return rf"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -958,12 +967,13 @@ class CardEditorDialogGtk3(Gtk.Dialog):
 
     def _build_rendered_webview_page(self, theme_source: Gtk.Widget) -> Gtk.Widget:
         """Build the primary Rendered WebView editor using WebKit2GTK (with safe GTK fallback)."""
-        if WebKit2 is not None:
-            ucm = WebKit2.UserContentManager()
+        wk = _get_webkit2()
+        if wk is not None:
+            ucm = wk.UserContentManager()
             ucm.register_script_message_handler("deckMarkdown")
             ucm.connect("script-message-received::deckMarkdown", self._on_webview_markdown_changed)
 
-            webview = WebKit2.WebView.new_with_user_content_manager(ucm)
+            webview = wk.WebView.new_with_user_content_manager(ucm)
             webview.set_hexpand(True)
             webview.set_vexpand(True)
             webview.set_size_request(-1, 210)

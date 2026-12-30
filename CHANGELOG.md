@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.20.1] - 2026-12-30
+
+### Behoben
+- **GTK3-Startabsturz (`Speicherzugriffsfehler`) behoben:**
+  - Direkten `import cairo`- und `cairo.LinearGradient`-Aufruf aus `clockenstein_ng/weather.py` entfernt und den Farbverlauf der Luftqualitäts-Skala rein über den GTK-Zeichenkontext gerendert (vermeidet pycairo/gi-cairo-ABI-Konflikte unter Python 3.12); zusätzlich Schutzprüfungen gegen leere Zeichenflächen (`width/height <= 0`) ergänzt.
+  - Scrollbar-Breitenausgleich in der Wochen-/Tagesansicht (`clockenstein_ng/calendar_views.py`) über ein destroy-sicheres `GLib.idle_add` entkoppelt, sodass beim Neuaufbau oder Schließen keine `set_size_request`-Aufrufe mehr synchron in `size-allocate`/`hide` oder auf bereits zerstörte Widgets laufen.
+  - `WebKit2 4.1` in `clockenstein_ng/deck_kanban/ui/gtk3/card_dialog.py` wird nun erst bei Bedarf beim Öffnen eines Deck-Karten-Dialogs geladen statt beim Anwendungsstart.
+- **Python-3.12-`SyntaxWarning` behoben:** Ungültige Escape-Sequenzen `\/` in `clockenstein_ng/deck_kanban/ui/gtk3/card_dialog.py` (Zeilen 64–65) korrekt maskiert.
+
 ## [1.20.0] - 2026-12-30
 
 ### Hinzugefügt & Verbessert

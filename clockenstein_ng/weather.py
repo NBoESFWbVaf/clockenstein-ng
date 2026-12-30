@@ -14,7 +14,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -369,6 +368,8 @@ class WeatherIconWidget(Gtk.DrawingArea):
         self.connect("draw", self._on_draw)
 
     def _draw_cloud(self, cr: Any, cx: float, cy: float, scale: float, color: tuple[float, float, float]) -> None:
+        if scale <= 1e-4:
+            return
         cr.save()
         cr.translate(cx, cy)
         cr.scale(scale, scale)
@@ -404,6 +405,8 @@ class WeatherIconWidget(Gtk.DrawingArea):
 
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
         alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
         s = float(min(alloc.width, alloc.height))
         cx = alloc.width / 2.0
         cy = alloc.height / 2.0
@@ -511,6 +514,8 @@ class MoonPhaseWidget(Gtk.DrawingArea):
 
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
         alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
         s = float(min(alloc.width, alloc.height))
         cx = alloc.width / 2.0
         cy = alloc.height / 2.0
@@ -583,6 +588,8 @@ class MiniProgressBarWidget(Gtk.DrawingArea):
 
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
         alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
         w = float(alloc.width)
         h = float(alloc.height)
         ctx = widget.get_style_context()
@@ -613,6 +620,8 @@ class TempRangeBarWidget(Gtk.DrawingArea):
 
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
         alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
         w = float(alloc.width)
         h = float(alloc.height)
         ctx = widget.get_style_context()
@@ -653,8 +662,35 @@ class AirQualityScaleWidget(Gtk.DrawingArea):
             return (0.976, 0.451, 0.086)  # #F97316 Orange
         return (0.863, 0.149, 0.149)      # #DC2626 Red
 
+    _SCALE_STOPS: tuple[tuple[float, float, float, float], ...] = (
+        (0.00, 0.063, 0.725, 0.506),  # Sehr gut (#10B981)
+        (0.25, 0.518, 0.800, 0.086),  # Gut (#84CC16)
+        (0.50, 0.961, 0.620, 0.043),  # Maessig (#F59E0B)
+        (0.75, 0.976, 0.451, 0.086),  # Schlecht (#F97316)
+        (1.00, 0.863, 0.149, 0.149),  # Sehr schlecht (#DC2626)
+    )
+
+    @classmethod
+    def _sample_gradient(cls, t: float) -> tuple[float, float, float]:
+        t = max(0.0, min(1.0, t))
+        stops = cls._SCALE_STOPS
+        for idx in range(len(stops) - 1):
+            p0, r0, g0, b0 = stops[idx]
+            p1, r1, g1, b1 = stops[idx + 1]
+            if t <= p1:
+                local = 0.0 if p1 <= p0 else (t - p0) / (p1 - p0)
+                return (
+                    r0 + (r1 - r0) * local,
+                    g0 + (g1 - g0) * local,
+                    b0 + (b1 - b0) * local,
+                )
+        _, r_end, g_end, b_end = stops[-1]
+        return (r_end, g_end, b_end)
+
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
         alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
         w = float(alloc.width)
         h = float(alloc.height)
         pad = 7.0
@@ -662,16 +698,19 @@ class AirQualityScaleWidget(Gtk.DrawingArea):
         bar_h = 8.0
         bar_y = (h - bar_h) / 2.0
 
-        grad = cairo.LinearGradient(pad, 0.0, pad + bar_w, 0.0)
-        grad.add_color_stop_rgb(0.00, 0.063, 0.725, 0.506)  # Sehr gut (#10B981)
-        grad.add_color_stop_rgb(0.25, 0.518, 0.800, 0.086)  # Gut (#84CC16)
-        grad.add_color_stop_rgb(0.50, 0.961, 0.620, 0.043)  # Maessig (#F59E0B)
-        grad.add_color_stop_rgb(0.75, 0.976, 0.451, 0.086)  # Schlecht (#F97316)
-        grad.add_color_stop_rgb(1.00, 0.863, 0.149, 0.149)  # Sehr schlecht (#DC2626)
-
+        # Sanfter Farbverlauf ohne direkte pycairo-LinearGradient-Abhaengigkeit
+        cr.save()
         _rounded_bar(cr, pad, bar_y, bar_w, bar_h, bar_h / 2.0)
-        cr.set_source(grad)
-        cr.fill()
+        cr.clip()
+        steps = 64
+        step_w = bar_w / float(steps)
+        for i in range(steps):
+            t = (i + 0.5) / float(steps)
+            r, g, b = self._sample_gradient(t)
+            cr.set_source_rgb(r, g, b)
+            cr.rectangle(pad + i * step_w, bar_y, step_w + 0.75, bar_h)
+            cr.fill()
+        cr.restore()
 
         if self._eaqi is not None:
             frac = max(0.0, min(1.0, self._eaqi / 100.0))

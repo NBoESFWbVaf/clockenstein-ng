@@ -1636,8 +1636,15 @@ class CalendarViewsWidget(Gtk.Box):
         v_sb = scrolled.get_vscrollbar()
         if v_sb is not None:
             last_sb_w = [-1]
+            alive = [True]
+            pending_id = [0]
 
-            def _sync_sb_width(*_args: Any) -> None:
+            def _apply_sb_width() -> bool:
+                pending_id[0] = 0
+                if not alive[0]:
+                    return False
+                if hdr_sb_spacer.get_parent() is None or ad_sb_spacer.get_parent() is None:
+                    return False
                 sb_w = v_sb.get_allocated_width() if v_sb.get_visible() else 0
                 if sb_w <= 1:
                     sb_w = 0
@@ -1645,10 +1652,21 @@ class CalendarViewsWidget(Gtk.Box):
                     last_sb_w[0] = sb_w
                     hdr_sb_spacer.set_size_request(sb_w, -1)
                     ad_sb_spacer.set_size_request(sb_w, -1)
+                return False
 
-            v_sb.connect("size-allocate", _sync_sb_width)
-            v_sb.connect("show", _sync_sb_width)
-            v_sb.connect("hide", _sync_sb_width)
+            def _schedule_sb_sync(*_args: Any) -> None:
+                if not alive[0] or pending_id[0]:
+                    return
+                pending_id[0] = GLib.idle_add(_apply_sb_width)
+
+            def _on_timeline_destroy(*_args: Any) -> None:
+                alive[0] = False
+                if pending_id[0]:
+                    GLib.source_remove(pending_id[0])
+                    pending_id[0] = 0
+
+            timeline_col.connect("destroy", _on_timeline_destroy)
+            scrolled.connect("size-allocate", _schedule_sb_sync)
         scroll_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         scroll_body.set_vexpand(True)
 
