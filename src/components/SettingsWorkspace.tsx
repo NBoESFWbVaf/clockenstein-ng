@@ -6,6 +6,7 @@ import {
   CloudOff,
   Download,
   Globe,
+  LayoutGrid,
   Lock,
   Monitor,
   Moon,
@@ -268,7 +269,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
     {
       id: 'modules',
       label: 'Module',
-      subtitle: 'Aufgaben, Wecker, Weltzeit',
+      subtitle: 'Aufgaben, Deck, Wecker, Weltzeit',
       icon: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
     },
     {
@@ -296,6 +297,12 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
       title: 'Aufgaben & Zeitblockung',
       description: 'Aufgabenliste mit Prioritäten, Filtern und Ein-Klick-Zeitblockung im Kalender.',
       icon: <CheckSquare className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
+    },
+    {
+      key: 'deck',
+      title: 'Deck Kanban (Nextcloud Deck)',
+      description: 'Kanban-Boards mit Spalten, WIP-Splits („Zu klären“), Spaltengruppe, Markdown-Editor, Suche & GOA-Sync.',
+      icon: <LayoutGrid className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
     },
     {
       key: 'clocks',

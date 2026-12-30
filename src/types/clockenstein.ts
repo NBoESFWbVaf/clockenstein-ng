@@ -1,6 +1,7 @@
 export type WorkspaceSection =
   | 'calendar'
   | 'tasks'
+  | 'deck'
   | 'clocks'
   | 'worldclock'
   | 'install'
@@ -226,6 +227,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface ModuleSettings {
   tasks: boolean;
+  deck: boolean;
   clocks: boolean;
   worldclock: boolean;
 }

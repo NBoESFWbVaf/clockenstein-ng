@@ -130,8 +130,10 @@ fi
 echo "==> Installiere clockenstein-ng v${APP_VER} nach ${PREFIX}..."
 mkdir -p "${PY_SITE}/clockenstein_ng" "${BIN_DIR}" "${APP_DIR}" "${UNIT_DIR}"
 
-rm -rf "${PY_SITE}/clockenstein_ng/__pycache__"
+rm -rf "${PY_SITE}/clockenstein_ng/__pycache__" "${PY_SITE}/clockenstein_ng/deck_kanban"
 cp "${REPO_DIR}"/clockenstein_ng/*.py "${PY_SITE}/clockenstein_ng/"
+cp -r "${REPO_DIR}/clockenstein_ng/deck_kanban" "${PY_SITE}/clockenstein_ng/deck_kanban"
+find "${PY_SITE}/clockenstein_ng/deck_kanban" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 install -m 755 "${REPO_DIR}/bin/clockenstein-ng" "${BIN_DIR}/clockenstein-ng"
 install -m 755 "${REPO_DIR}/bin/clockenstein-ng-agent" "${BIN_DIR}/clockenstein-ng-agent"
 install -m 644 "${REPO_DIR}/data/clockenstein-ng.desktop" "${APP_DIR}/clockenstein-ng.desktop"

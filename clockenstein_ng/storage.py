@@ -448,6 +448,7 @@ def default_store() -> dict[str, Any]:
             "sidebar_width": 272,
             "modules": {
                 "tasks": True,
+                "deck": True,
                 "clocks": True,
                 "worldclock": True,
             },

@@ -1635,7 +1635,7 @@ class SettingsPage(Gtk.Box):
         self._tab_rows: dict[str, Gtk.ListBoxRow] = {}
 
         tab_defs = [
-            ("modules", "Module", "Aufgaben, Wecker, Weltzeit", "preferences-other-symbolic"),
+            ("modules", "Module", "Aufgaben, Deck, Wecker, Weltzeit", "preferences-other-symbolic"),
             (
                 "appearance",
                 "Theme & Darstellung",
@@ -1740,6 +1740,11 @@ class SettingsPage(Gtk.Box):
                 "tasks",
                 "Aufgaben & Zeitblockung",
                 "Aufgabenliste mit Prioritäten, Filtern und Ein-Klick-Zeitblockung im Kalender.",
+            ),
+            (
+                "deck",
+                "Deck Kanban (Nextcloud Deck)",
+                "Kanban-Boards mit Spalten, WIP-Splits („Zu klären“), Spaltengruppe, Markdown-Editor, Suche & GOA-Sync.",
             ),
             (
                 "clocks",

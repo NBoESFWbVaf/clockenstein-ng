@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Globe,
+  LayoutGrid,
 } from 'lucide-react';
 import { ModuleSettings, WorkspaceSection } from '../types/clockenstein';
 import { APP_VERSION } from '../version';
@@ -26,6 +27,7 @@ interface SidebarProps {
   onSelectDate: (date: Date) => void;
   modules: ModuleSettings;
   openTasksCount: number;
+  openDeckCardsCount: number;
   activeAlarmsCount: number;
   eventDateKeys: Set<string>;
   showWeekNumbers: boolean;
@@ -42,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectDate,
   modules,
   openTasksCount,
+  openDeckCardsCount,
   activeAlarmsCount,
   eventDateKeys,
   showWeekNumbers,
@@ -91,6 +94,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             label: 'Aufgaben',
             icon: <CheckSquare className="w-4 h-4 shrink-0" />,
             meta: openTasksCount > 0 ? String(openTasksCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.deck
+      ? [
+          {
+            id: 'deck' as WorkspaceSection,
+            label: 'Deck Kanban',
+            icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
+            meta: openDeckCardsCount > 0 ? String(openDeckCardsCount) : undefined,
           },
         ]
       : []),

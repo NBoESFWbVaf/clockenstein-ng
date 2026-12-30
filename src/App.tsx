@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { CalendarViews } from './components/CalendarViews';
 import { ClocksWorkspace } from './components/ClocksWorkspace';
+import { DeckWorkspace } from './components/DeckWorkspace';
 import { EventModal } from './components/EventModal';
 import { InstallWorkspace } from './components/InstallWorkspace';
 import { NotificationBanner } from './components/NotificationBanner';
@@ -27,6 +28,8 @@ import {
   DEFAULT_SETTINGS,
   generateRandomTestEvents,
 } from './data/seedData';
+import { INITIAL_BOARDS } from './data/deckInitialData';
+import { DeckBoard } from './types/deck';
 import {
   ActiveNotification,
   AlarmItem,
@@ -66,6 +69,7 @@ const STORAGE_KEYS = {
   tasks: 'clockenstein_tasks_v1',
   alarms: 'clockenstein_alarms_v1',
   worldClocks: 'clockenstein_worldclocks_v1',
+  deckBoards: 'clockenstein_deck_boards_v1',
   settings: 'clockenstein_settings_v2',
   randomTestSeed: 'clockenstein_random_test_seed_v1',
 };
@@ -107,6 +111,9 @@ export default function App() {
   );
   const [worldClocks, setWorldClocks] = useState<WorldClockCity[]>(() =>
     loadFromStorage(STORAGE_KEYS.worldClocks, createInitialWorldClocks)
+  );
+  const [deckBoards, setDeckBoards] = useState<DeckBoard[]>(() =>
+    loadFromStorage(STORAGE_KEYS.deckBoards, () => INITIAL_BOARDS)
   );
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadFromStorage(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
@@ -169,6 +176,9 @@ export default function App() {
     window.localStorage.setItem(STORAGE_KEYS.worldClocks, JSON.stringify(worldClocks));
   }, [worldClocks]);
   useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.deckBoards, JSON.stringify(deckBoards));
+  }, [deckBoards]);
+  useEffect(() => {
     window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
   }, [settings]);
 
@@ -199,6 +209,7 @@ export default function App() {
   useEffect(() => {
     if (
       (activeSection === 'tasks' && !settings.modules.tasks) ||
+      (activeSection === 'deck' && !settings.modules.deck) ||
       (activeSection === 'clocks' && !settings.modules.clocks) ||
       (activeSection === 'worldclock' && !settings.modules.worldclock)
     ) {
@@ -448,7 +459,7 @@ export default function App() {
         return;
       }
 
-      if (activeSection === 'settings') return;
+      if (activeSection === 'settings' || activeSection === 'deck') return;
 
       const key = e.key.toLowerCase();
       if (key === 't') {
@@ -629,6 +640,7 @@ export default function App() {
     setTasks(createInitialTasks());
     setAlarms(createInitialAlarms());
     setWorldClocks(createInitialWorldClocks());
+    setDeckBoards(INITIAL_BOARDS);
     setSettings(DEFAULT_SETTINGS);
   };
 
@@ -660,6 +672,13 @@ export default function App() {
     : null;
 
   const openTasksCount = tasks.filter((t) => !t.completed).length;
+  const openDeckCardsCount = useMemo(
+    () =>
+      deckBoards
+        .filter((b) => !b.archived)
+        .reduce((sum, b) => sum + b.cards.filter((c) => !c.archived).length, 0),
+    [deckBoards]
+  );
   const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
 
   return (
@@ -762,6 +781,7 @@ export default function App() {
         ) : (
           <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
             {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
+            {activeSection === 'deck' && 'Deck Kanban'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
             {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
             {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
@@ -864,6 +884,7 @@ export default function App() {
             onSelectDate={setSelectedDate}
             modules={settings.modules}
             openTasksCount={openTasksCount}
+            openDeckCardsCount={openDeckCardsCount}
             activeAlarmsCount={activeAlarmsCount}
             eventDateKeys={eventDateKeys}
             showWeekNumbers={settings.showWeekNumbers}
@@ -956,6 +977,17 @@ export default function App() {
                   )
                 );
               }}
+            />
+          )}
+
+          {activeSection === 'deck' && (
+            <DeckWorkspace
+              boards={deckBoards}
+              onChangeBoards={setDeckBoards}
+              resolvedTheme={effectiveDark ? 'dark' : 'light'}
+              onToggleTheme={(mode) =>
+                setSettings((prev) => ({ ...prev, theme: mode }))
+              }
             />
           )}
 

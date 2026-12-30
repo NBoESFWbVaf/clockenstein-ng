@@ -21,6 +21,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget, SidebarMiniCalendar
 from .daemon import send_desktop_notification
+from .deck_workspace import DeckKanbanPage
 from .dialogs import SettingsPage, open_event_editor_dialog, open_quick_add_dialog
 from .ics import touch_sync_metadata
 from .storage import (
@@ -48,6 +49,7 @@ from .workspaces import ClocksPage, TasksPage, WorldClockPage
 SECTION_TITLES = {
     "calendar": "Kalender",
     "tasks": "Aufgaben & Zeitblockung",
+    "deck": "Deck Kanban",
     "clocks": "Wecker & Fokus-Timer",
     "worldclock": "Weltzeituhr & Zeitzonen-Planer",
     "settings": "Einstellungen",
@@ -90,6 +92,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._build_main_stack(body)
 
         self.connect("key-press-event", self._on_key_press)
+        self.connect("destroy", self._on_window_destroy)
         GLib.timeout_add_seconds(60, self._on_minute_tick)
         GLib.timeout_add_seconds(3, self._on_startup_sync_once)
         GLib.timeout_add_seconds(600, self._on_periodic_sync_tick)
@@ -243,6 +246,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         nav_items = [
             ("calendar", "Kalender", "x-office-calendar-symbolic"),
             ("tasks", "Aufgaben", "emblem-ok-symbolic"),
+            ("deck", "Deck Kanban", "view-grid-symbolic"),
             ("clocks", "Wecker & Timer", "alarm-symbolic"),
             ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
         ]
@@ -347,6 +351,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_task_delete=self._delete_task_remote_async,
             on_event_upsert=self._push_event_async,
         )
+        self.deck_page = DeckKanbanPage(
+            parent_window=self,
+            on_card_count_changed=self._refresh_sidebar_badges,
+        )
         self.clocks_page = ClocksPage(
             get_store=lambda: self.store,
             on_mutate=self.persist_and_refresh,
@@ -368,6 +376,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         self.stack.add_named(self.calendar_views, "calendar")
         self.stack.add_named(self.tasks_page, "tasks")
+        self.stack.add_named(self.deck_page, "deck")
         self.stack.add_named(self.clocks_page, "clocks")
         self.stack.add_named(self.world_clock_page, "worldclock")
         self.stack.add_named(self.settings_page, "settings")
@@ -389,12 +398,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def _sync_module_visibility(self) -> None:
         mods = self.store["settings"].get("modules", {})
-        for mod_key in ("tasks", "clocks", "worldclock"):
+        for mod_key in ("tasks", "deck", "clocks", "worldclock"):
             enabled = bool(mods.get(mod_key, True))
             row = self.nav_rows.get(mod_key)
             if row is not None:
                 row.set_visible(enabled)
-        if self.active_section in ("tasks", "clocks", "worldclock") and not bool(
+        if self.active_section in ("tasks", "deck", "clocks", "worldclock") and not bool(
             mods.get(self.active_section, True)
         ):
             self.switch_section("calendar")
@@ -429,6 +438,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.active_section = section_id
         if section_id == "settings":
             self.settings_page.refresh()
+        if hasattr(self, "deck_page"):
+            self.deck_page.set_active_foreground(section_id == "deck")
         self.stack.set_visible_child_name(section_id)
 
         self._syncing_ui = True
@@ -597,8 +608,11 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
     def _refresh_sidebar_badges(self) -> None:
         open_tasks = sum(1 for t in self.store.get("tasks", []) if not t.get("completed"))
         active_alarms = sum(1 for a in self.store.get("alarms", []) if a.get("enabled"))
+        open_deck_cards = self.deck_page.get_open_card_count() if hasattr(self, "deck_page") else 0
 
         self.nav_badges["tasks"].set_text(str(open_tasks) if open_tasks else "")
+        if "deck" in self.nav_badges:
+            self.nav_badges["deck"].set_text(str(open_deck_cards) if open_deck_cards else "")
         self.nav_badges["clocks"].set_text(str(active_alarms) if active_alarms else "")
 
     def _has_real_remote_sources(self) -> bool:
@@ -1175,7 +1189,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             self.switch_section("calendar")
             return True
 
-        if self.active_section == "settings":
+        if self.active_section in ("settings", "deck"):
             return False
 
         if key_name == "t":
@@ -1204,6 +1218,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             self.step_period(1)
             return True
         return False
+
+    def _on_window_destroy(self, *_args: Any) -> None:
+        if hasattr(self, "deck_page"):
+            self.deck_page.shutdown()
 
     def _on_minute_tick(self) -> bool:
         if self.active_section == "calendar":

@@ -581,6 +581,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarWidth: 264,
   modules: {
     tasks: true,
+    deck: true,
     clocks: true,
     worldclock: true,
   },
