@@ -28,6 +28,7 @@ from .storage import (
     parse_dt,
     start_of_week,
 )
+from .weather import format_temp, get_wmo_meta
 from .theme import hex_to_rgba_tuple
 
 HOUR_HEIGHT = 40
@@ -909,6 +910,7 @@ class CalendarViewsWidget(Gtk.Box):
         on_click_event: Callable[[str], None],
         on_create_slot: Callable[[datetime, datetime], None],
         on_move_event: Callable[[str, datetime, datetime, bool], None] | None = None,
+        on_open_weather_date: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.store = store
@@ -920,15 +922,70 @@ class CalendarViewsWidget(Gtk.Box):
         self._off_hours_collapsed: bool = bool(store.get("settings", {}).get("collapse_off_hours", False))
         self._last_weekend_setting: bool | None = None
         self._weekend_collapsed: bool = bool(store.get("settings", {}).get("collapse_weekend", False))
+        self._weather_snapshot: dict[str, Any] | None = None
 
         self.on_select_date = on_select_date
         self.on_change_view = on_change_view
         self.on_click_event = on_click_event
         self.on_create_slot = on_create_slot
         self.on_move_event = on_move_event
+        self.on_open_weather_date = on_open_weather_date
 
         self.content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.pack_start(self.content_box, True, True, 0)
+
+    def set_weather_snapshot(self, snapshot: dict[str, Any] | None) -> None:
+        self._weather_snapshot = snapshot
+
+    def _build_weather_chip(self, day: date, compact: bool) -> Gtk.Widget | None:
+        settings = self.store.get("settings", {})
+        if not bool(settings.get("modules", {}).get("weather", False)):
+            return None
+        if not bool(settings.get("weather_show_in_calendar", True)):
+            return None
+        if not self._weather_snapshot:
+            return None
+        day_iso = day.isoformat()
+        daily_entry = next(
+            (d for d in (self._weather_snapshot.get("daily") or []) if d.get("date") == day_iso),
+            None,
+        )
+        if not daily_entry:
+            return None
+
+        unit = str(settings.get("weather_unit", "celsius"))
+        wmo = get_wmo_meta(daily_entry.get("weather_code", 0), True)
+        has_alert = any(
+            str(al.get("onset", ""))[:10] <= day_iso <= (str(al.get("expires", ""))[:10] or day_iso)
+            for al in (self._weather_snapshot.get("alerts") or [])
+            if al.get("onset")
+        )
+        t_max = format_temp(daily_entry.get("temp_max"), unit, with_unit=False)
+        t_min = format_temp(daily_entry.get("temp_min"), unit, with_unit=False)
+        rain_p = int(daily_entry.get("precipitation_probability_max", 0))
+
+        btn = Gtk.Button()
+        btn.set_relief(Gtk.ReliefStyle.NONE)
+        btn.set_valign(Gtk.Align.CENTER)
+        lbl = Gtk.Label()
+        alert_mark = "<span foreground='#D97706'>⚠ </span>" if has_alert else ""
+        if compact:
+            lbl.set_markup(
+                f"<small>{alert_mark}{wmo['emoji']} <b>{t_max}</b></small>"
+            )
+        else:
+            rain_part = f" · 💧{rain_p}%" if rain_p >= 20 else ""
+            lbl.set_markup(
+                f"<small>{alert_mark}{wmo['emoji']} <b>{t_max}</b>/{t_min}{rain_part}</small>"
+            )
+        lbl.get_style_context().add_class("cn-mono")
+        btn.add(lbl)
+        btn.set_tooltip_text(
+            f"{wmo['label']} · Max {t_max} / Min {t_min} · Regen {rain_p}% (Klicken für Wetterdetails)"
+        )
+        if self.on_open_weather_date:
+            btn.connect("clicked", lambda _b, iso=day_iso: self.on_open_weather_date(iso))
+        return btn
 
     def _is_event_locked(self, ev: dict[str, Any]) -> bool:
         for src in self.store.get("sources", []):
@@ -1333,6 +1390,10 @@ class CalendarViewsWidget(Gtk.Box):
                 day_btn.connect("clicked", self._on_month_day_jump, day)
                 top_row.pack_start(day_btn, False, False, 0)
 
+                w_chip = self._build_weather_chip(day, compact=True)
+                if w_chip is not None:
+                    top_row.pack_start(w_chip, False, False, 0)
+
                 add_btn = Gtk.Button.new_with_label("+")
                 add_btn.set_relief(Gtk.ReliefStyle.NONE)
                 add_btn.set_tooltip_text(f"Termin am {day.strftime('%d.%m.%Y')} anlegen")
@@ -1431,6 +1492,10 @@ class CalendarViewsWidget(Gtk.Box):
             btn.add(lbl)
             btn.connect("clicked", lambda _b, d=day: self.on_select_date(d))
             cell_box.pack_start(btn, True, True, 0)
+
+            w_chip = self._build_weather_chip(day, compact=False)
+            if w_chip is not None:
+                cell_box.pack_start(w_chip, False, False, 0)
 
             if is_week_view and not weekend_collapsed and day_idx == 6:
                 collapse_btn = Gtk.Button()

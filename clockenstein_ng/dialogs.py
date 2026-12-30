@@ -51,6 +51,7 @@ from .sync import (
     store_source_password,
     validate_remote_url,
 )
+from .weather import search_weather_locations
 
 GERMAN_MONTHS_SHORT = [
     "Jan.",
@@ -1635,7 +1636,7 @@ class SettingsPage(Gtk.Box):
         self._tab_rows: dict[str, Gtk.ListBoxRow] = {}
 
         tab_defs = [
-            ("modules", "Module", "Aufgaben, Deck, Wecker, Weltzeit", "preferences-other-symbolic"),
+            ("modules", "Module", "Aufgaben, Deck, Wecker, Weltzeit, Wetter", "preferences-other-symbolic"),
             (
                 "appearance",
                 "Theme & Darstellung",
@@ -1643,10 +1644,13 @@ class SettingsPage(Gtk.Box):
                 "preferences-desktop-theme-symbolic",
             ),
             ("calendars", "Kalenderauswahl", "Quellen, Nextcloud, .ics", "x-office-calendar-symbolic"),
+            ("weather", "Wetter", "Orte, Warnungen, Einheit", "weather-few-clouds-symbolic"),
         ]
         for tab_id, label, sub, icon_name in tab_defs:
             row = Gtk.ListBoxRow()
             row.tab_id = tab_id  # type: ignore[attr-defined]
+            if tab_id == "weather":
+                row.set_no_show_all(True)
             hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             hbox.set_margin_top(4)
             hbox.set_margin_bottom(4)
@@ -1666,6 +1670,8 @@ class SettingsPage(Gtk.Box):
             hbox.pack_start(ic, False, False, 0)
             hbox.pack_start(tbox, True, True, 0)
             row.add(hbox)
+            if tab_id == "weather":
+                hbox.show_all()
             self._tab_rows[tab_id] = row
             self._tab_list.add(row)
 
@@ -1684,6 +1690,7 @@ class SettingsPage(Gtk.Box):
         self._build_modules_tab()
         self._build_appearance_tab()
         self._build_calendars_tab()
+        self._build_weather_tab()
 
         self._tab_list.select_row(self._tab_rows["modules"])
         self._tab_list.connect("row-selected", self._on_tab_selected)
@@ -1691,6 +1698,15 @@ class SettingsPage(Gtk.Box):
 
     def _on_destroy(self, *_args: Any) -> None:
         self._alive = False
+
+    def _sync_weather_tab_visibility(self) -> None:
+        weather_enabled = bool(self._get_store()["settings"].get("modules", {}).get("weather", False))
+        w_row = self._tab_rows.get("weather")
+        if w_row is not None:
+            w_row.set_visible(weather_enabled)
+        if not weather_enabled and self._stack.get_visible_child_name() == "weather":
+            self._tab_list.select_row(self._tab_rows["modules"])
+            self._stack.set_visible_child_name("modules")
 
     def _on_tab_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row is None:
@@ -1721,7 +1737,7 @@ class SettingsPage(Gtk.Box):
         m_hdr.set_markup("<big><b>Zuschaltbare Module</b></big>")
         m_hdr.set_xalign(0.0)
         m_sub = Gtk.Label(
-            label="Alle Module sind standardmäßig aktiv. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten."
+            label="Das Wettermodul ist standardmäßig deaktiviert und blendet bei Aktivierung einen eigenen Einstellungsreiter ein. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten."
         )
         m_sub.set_xalign(0.0)
         m_sub.set_line_wrap(True)
@@ -1756,6 +1772,11 @@ class SettingsPage(Gtk.Box):
                 "Weltzeit",
                 "Internationale Zeitzonen mit interaktivem Zeitversatz-Regler für Meetings.",
             ),
+            (
+                "weather",
+                "Wetter & Vorhersage",
+                "Aktuelles Wetter, 24h- & 7-Tage-Prognose (Open-Meteo DWD ICON), Unwetterwarnungen, UV, Luftqualität & Pollenflug.",
+            ),
         ]
 
         def on_module_switched(sw: Gtk.Switch, _pspec: Any, mod_key: str) -> None:
@@ -1763,6 +1784,7 @@ class SettingsPage(Gtk.Box):
                 return
             store = self._get_store()
             store["settings"].setdefault("modules", {})[mod_key] = sw.get_active()
+            self._sync_weather_tab_visibility()
             self._on_settings_changed()
 
         cur_modules = self._get_store()["settings"].get("modules", {})
@@ -1783,7 +1805,7 @@ class SettingsPage(Gtk.Box):
 
             sw = Gtk.Switch()
             sw.set_valign(Gtk.Align.CENTER)
-            sw.set_active(bool(cur_modules.get(mod_key, True)))
+            sw.set_active(bool(cur_modules.get(mod_key, mod_key != "weather")))
             sw.connect("notify::active", on_module_switched, mod_key)
             self._mod_switches[mod_key] = sw
             row.pack_end(sw, False, False, 0)
@@ -1825,10 +1847,26 @@ class SettingsPage(Gtk.Box):
         theme_row.pack_start(self._theme_combo, False, False, 0)
         theme_page.pack_start(theme_row, False, False, 0)
 
-        self._gtk3_prio_check = Gtk.CheckButton.new_with_label(
-            "GTK3-Systemtheme vor Desktop-Portalen priorisieren"
-        )
-        theme_page.pack_start(self._gtk3_prio_check, False, False, 0)
+        gtk3_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        gtk3_panel.get_style_context().add_class("cn-panel")
+        gtk3_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        gtk3_row.set_border_width(8)
+        gtk3_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        gtk3_t = Gtk.Label()
+        gtk3_t.set_markup("<b>GTK3-Systemtheme priorisieren</b>")
+        gtk3_t.set_xalign(0.0)
+        gtk3_s = Gtk.Label(label="GTK3-Systemtheme vor Desktop-Portalen priorisieren")
+        gtk3_s.set_xalign(0.0)
+        gtk3_s.set_line_wrap(True)
+        gtk3_s.get_style_context().add_class("dim-label")
+        gtk3_txt.pack_start(gtk3_t, False, False, 0)
+        gtk3_txt.pack_start(gtk3_s, False, False, 0)
+        gtk3_row.pack_start(gtk3_txt, True, True, 0)
+        self._gtk3_prio_switch = Gtk.Switch()
+        self._gtk3_prio_switch.set_valign(Gtk.Align.CENTER)
+        gtk3_row.pack_end(self._gtk3_prio_switch, False, False, 0)
+        gtk3_panel.pack_start(gtk3_row, False, False, 0)
+        theme_page.pack_start(gtk3_panel, False, False, 0)
 
         theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
@@ -1862,7 +1900,7 @@ class SettingsPage(Gtk.Box):
         theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
         wh_hdr = Gtk.Label()
-        wh_hdr.set_markup("<b>Kernarbeitszeit (Tages- &amp; Wochenansicht)</b>")
+        wh_hdr.set_markup("<b>Kernarbeitszeit &amp; Kalender-Optionen</b>")
         wh_hdr.set_xalign(0.0)
         theme_page.pack_start(wh_hdr, False, False, 0)
 
@@ -1876,43 +1914,50 @@ class SettingsPage(Gtk.Box):
         work_row.pack_start(Gtk.Label(label="Uhr"), False, False, 0)
         theme_page.pack_start(work_row, False, False, 0)
 
-        wk_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        wk_panel.get_style_context().add_class("cn-panel")
-        wk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        wk_row.set_border_width(4)
-        wk_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        wk_t_lbl = Gtk.Label()
-        wk_t_lbl.set_markup("<b>Wochenende in der Wochenansicht einklappen</b>")
-        wk_t_lbl.set_xalign(0.0)
-        wk_s_lbl = Gtk.Label(
-            label="Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)"
-        )
-        wk_s_lbl.set_xalign(0.0)
-        wk_s_lbl.set_line_wrap(True)
-        wk_s_lbl.get_style_context().add_class("dim-label")
-        wk_txt.pack_start(wk_t_lbl, False, False, 0)
-        wk_txt.pack_start(wk_s_lbl, False, False, 0)
-        wk_row.pack_start(wk_txt, True, True, 0)
-        self._collapse_weekend_switch = Gtk.Switch()
-        self._collapse_weekend_switch.set_valign(Gtk.Align.CENTER)
-        wk_row.pack_end(self._collapse_weekend_switch, False, False, 0)
-        wk_panel.pack_start(wk_row, False, False, 0)
-        theme_page.pack_start(wk_panel, False, False, 0)
+        opts_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        opts_panel.get_style_context().add_class("cn-panel")
+        opts_list = Gtk.ListBox()
+        opts_list.set_selection_mode(Gtk.SelectionMode.NONE)
 
-        self._collapse_off_check = Gtk.CheckButton.new_with_label(
-            "Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht einklappen"
-        )
-        theme_page.pack_start(self._collapse_off_check, False, False, 0)
+        def _make_switch_row(title: str, subtitle: str) -> tuple[Gtk.Box, Gtk.Switch]:
+            r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            r_box.set_border_width(8)
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tl = Gtk.Label()
+            tl.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+            tl.set_xalign(0.0)
+            sl = Gtk.Label(label=subtitle)
+            sl.set_xalign(0.0)
+            sl.set_line_wrap(True)
+            sl.get_style_context().add_class("dim-label")
+            txt.pack_start(tl, False, False, 0)
+            txt.pack_start(sl, False, False, 0)
+            r_box.pack_start(txt, True, True, 0)
+            sw_ctrl = Gtk.Switch()
+            sw_ctrl.set_valign(Gtk.Align.CENTER)
+            r_box.pack_end(sw_ctrl, False, False, 0)
+            return r_box, sw_ctrl
 
-        self._show_kw_check = Gtk.CheckButton.new_with_label(
-            "Kalenderwochen (KW) in Monats-, Jahres- und 3-Monats-Ansicht anzeigen"
+        wk_row, self._collapse_weekend_switch = _make_switch_row(
+            "Wochenende in der Wochenansicht einklappen",
+            "Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)",
         )
-        theme_page.pack_start(self._show_kw_check, False, False, 0)
-
-        self._sound_check = Gtk.CheckButton.new_with_label(
-            "Hinweistöne für Erinnerungen, Wecker und Timer aktivieren"
+        off_row, self._collapse_off_switch = _make_switch_row(
+            "Randzeiten einklappen",
+            "Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht standardmäßig einklappen",
         )
-        theme_page.pack_start(self._sound_check, False, False, 0)
+        kw_row, self._show_kw_switch = _make_switch_row(
+            "Kalenderwochen (KW) anzeigen",
+            "Kalenderwochen in Monats-, Jahres- und 3-Monats-Ansicht anzeigen",
+        )
+        snd_row, self._sound_switch = _make_switch_row(
+            "Hinweistöne aktivieren",
+            "Hinweistöne für Erinnerungen, Wecker und Timer abspielen",
+        )
+        for opt_row in (wk_row, off_row, kw_row, snd_row):
+            opts_list.add(opt_row)
+        opts_panel.pack_start(opts_list, False, False, 0)
+        theme_page.pack_start(opts_panel, False, False, 0)
 
         theme_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
@@ -1992,10 +2037,10 @@ class SettingsPage(Gtk.Box):
             self._get_store()["settings"]["theme"] = self._theme_combo.get_active_id() or "system"
             self._on_theme_changed()
 
-        def on_gtk3_prio_toggled(cb: Gtk.CheckButton) -> None:
+        def on_gtk3_prio_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
-            self._get_store()["settings"]["prefer_gtk3_theme"] = cb.get_active()
+            self._get_store()["settings"]["prefer_gtk3_theme"] = sw.get_active()
             self._on_theme_changed()
 
         def on_cal_count_changed(_combo: Gtk.ComboBoxText) -> None:
@@ -2030,35 +2075,35 @@ class SettingsPage(Gtk.Box):
             self._get_store()["settings"]["collapse_weekend"] = sw.get_active()
             self._on_settings_changed()
 
-        def on_collapse_off_toggled(cb: Gtk.CheckButton) -> None:
+        def on_collapse_off_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
-            self._get_store()["settings"]["collapse_off_hours"] = cb.get_active()
+            self._get_store()["settings"]["collapse_off_hours"] = sw.get_active()
             self._on_settings_changed()
 
-        def on_show_kw_toggled(cb: Gtk.CheckButton) -> None:
+        def on_show_kw_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
-            self._get_store()["settings"]["show_week_numbers"] = cb.get_active()
+            self._get_store()["settings"]["show_week_numbers"] = sw.get_active()
             self._on_settings_changed()
 
-        def on_sound_toggled(cb: Gtk.CheckButton) -> None:
+        def on_sound_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
-            self._get_store()["settings"]["sound_enabled"] = cb.get_active()
+            self._get_store()["settings"]["sound_enabled"] = sw.get_active()
             self._on_settings_changed()
 
         self._theme_combo.connect("changed", on_theme_combo_changed)
-        self._gtk3_prio_check.connect("toggled", on_gtk3_prio_toggled)
+        self._gtk3_prio_switch.connect("notify::active", on_gtk3_prio_switched)
         self._cal_count_combo.connect("changed", on_cal_count_changed)
         self._sidebar_width_scale.connect("value-changed", on_sidebar_width_changed)
         width_reset_btn.connect("clicked", on_sidebar_width_reset)
         self._ws_spin.connect("value-changed", on_workhours_changed)
         self._we_spin.connect("value-changed", on_workhours_changed)
         self._collapse_weekend_switch.connect("notify::active", on_collapse_weekend_switched)
-        self._collapse_off_check.connect("toggled", on_collapse_off_toggled)
-        self._show_kw_check.connect("toggled", on_show_kw_toggled)
-        self._sound_check.connect("toggled", on_sound_toggled)
+        self._collapse_off_switch.connect("notify::active", on_collapse_off_switched)
+        self._show_kw_switch.connect("notify::active", on_show_kw_switched)
+        self._sound_switch.connect("notify::active", on_sound_switched)
 
         self._stack.add_named(self._wrap_scrollable_page(theme_page), "appearance")
 
@@ -2582,12 +2627,230 @@ class SettingsPage(Gtk.Box):
 
         threading.Thread(target=_worker, daemon=True, name="clockenstein-sys-scan").start()
 
-    def _on_toggle_visible(self, cb: Gtk.CheckButton, source_id: str) -> None:
+    # ------------------------------------------------------------------
+    # REITER 4: WETTER (nur sichtbar, wenn Modul Wetter aktiviert ist)
+    # ------------------------------------------------------------------
+    def _build_weather_tab(self) -> None:
+        w_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        w_hdr = Gtk.Label()
+        w_hdr.set_markup("<big><b>Wetter-Einstellungen</b></big>")
+        w_hdr.set_xalign(0.0)
+        w_sub = Gtk.Label(
+            label="Kalender-Vorschau, DWD-Unwetterwarnungen (Open-Meteo / Bright Sky), Temperatureinheit und gespeicherte Standorte verwalten."
+        )
+        w_sub.set_xalign(0.0)
+        w_sub.set_line_wrap(True)
+        w_sub.get_style_context().add_class("dim-label")
+        w_page.pack_start(w_hdr, False, False, 0)
+        w_page.pack_start(w_sub, False, False, 0)
+
+        w_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        w_panel.get_style_context().add_class("cn-panel")
+        w_list = Gtk.ListBox()
+        w_list.set_selection_mode(Gtk.SelectionMode.NONE)
+
+        def _make_w_row(title: str, sub: str) -> tuple[Gtk.Box, Gtk.Switch]:
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            r.set_border_width(8)
+            tb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tl = Gtk.Label()
+            tl.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+            tl.set_xalign(0.0)
+            sl = Gtk.Label(label=sub)
+            sl.set_xalign(0.0)
+            sl.set_line_wrap(True)
+            sl.get_style_context().add_class("dim-label")
+            tb.pack_start(tl, False, False, 0)
+            tb.pack_start(sl, False, False, 0)
+            r.pack_start(tb, True, True, 0)
+            sw = Gtk.Switch()
+            sw.set_valign(Gtk.Align.CENTER)
+            r.pack_end(sw, False, False, 0)
+            return r, sw
+
+        cal_row, self._weather_cal_switch = _make_w_row(
+            "Kompakte Wetter-Vorschau im Kalender",
+            "Zeigt die 7-Tage-Vorhersage des Standard-Standorts in Tages-, Wochen- und Monatsansicht an.",
+        )
+        al_row, self._weather_alerts_switch = _make_w_row(
+            "Unwetterwarnungen als Desktop-Benachrichtigung",
+            "Informiert automatisch über neue DWD- oder Unwetterwarnungen am Standard-Standort.",
+        )
+        w_list.add(cal_row)
+        w_list.add(al_row)
+        w_panel.pack_start(w_list, False, False, 0)
+        w_page.pack_start(w_panel, False, False, 0)
+
+        combo_grid = Gtk.Grid(column_spacing=16, row_spacing=10)
+        combo_grid.attach(Gtk.Label(label="Mindest-Warnstufe:", xalign=0.0), 0, 0, 1, 1)
+        self._weather_sev_combo = Gtk.ComboBoxText()
+        self._weather_sev_combo.append("minor", "Alle Hinweise (ab Stufe 1)")
+        self._weather_sev_combo.append("moderate", "Markante Warnungen (ab Stufe 2)")
+        self._weather_sev_combo.append("severe", "Unwetterwarnungen (ab Stufe 3)")
+        self._weather_sev_combo.append("extreme", "Extreme Unwetter (nur Stufe 4)")
+        combo_grid.attach(self._weather_sev_combo, 1, 0, 1, 1)
+
+        combo_grid.attach(Gtk.Label(label="Temperatureinheit:", xalign=0.0), 0, 1, 1, 1)
+        self._weather_unit_combo = Gtk.ComboBoxText()
+        self._weather_unit_combo.append("celsius", "Grad Celsius (°C)")
+        self._weather_unit_combo.append("fahrenheit", "Grad Fahrenheit (°F)")
+        combo_grid.attach(self._weather_unit_combo, 1, 1, 1, 1)
+        w_page.pack_start(combo_grid, False, False, 0)
+
+        w_page.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+        loc_hdr = Gtk.Label()
+        loc_hdr.set_markup("<b>Gespeicherte Standorte</b>")
+        loc_hdr.set_xalign(0.0)
+        w_page.pack_start(loc_hdr, False, False, 0)
+
+        loc_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        loc_panel.get_style_context().add_class("cn-panel")
+        self._weather_locs_list = Gtk.ListBox()
+        self._weather_locs_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        loc_panel.pack_start(self._weather_locs_list, False, False, 0)
+        w_page.pack_start(loc_panel, False, False, 0)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._w_search_entry = Gtk.Entry()
+        self._w_search_entry.set_placeholder_text("Neuen Standort suchen (z. B. Hamburg, Köln, Zürich)…")
+        self._w_search_entry.connect("activate", self._on_settings_weather_search)
+        w_go_btn = Gtk.Button.new_with_label("Suchen")
+        w_go_btn.get_style_context().add_class("cn-primary-btn")
+        w_go_btn.connect("clicked", self._on_settings_weather_search)
+        add_box.pack_start(self._w_search_entry, True, True, 0)
+        add_box.pack_end(w_go_btn, False, False, 0)
+        w_page.pack_start(add_box, False, False, 0)
+
+        self._w_search_status = Gtk.Label()
+        self._w_search_status.set_xalign(0.0)
+        self._w_search_status.get_style_context().add_class("dim-label")
+        w_page.pack_start(self._w_search_status, False, False, 0)
+
+        self._w_search_results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        w_page.pack_start(self._w_search_results, False, False, 0)
+
+        def on_w_cal_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["weather_show_in_calendar"] = sw.get_active()
+            self._on_settings_changed()
+
+        def on_w_alerts_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["weather_alerts_enabled"] = sw.get_active()
+            self._on_settings_changed()
+
+        def on_w_sev_changed(_combo: Gtk.ComboBoxText) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["weather_alert_min_severity"] = (
+                self._weather_sev_combo.get_active_id() or "moderate"
+            )
+            self._on_settings_changed()
+
+        def on_w_unit_changed(_combo: Gtk.ComboBoxText) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["weather_unit"] = (
+                self._weather_unit_combo.get_active_id() or "celsius"
+            )
+            self._on_settings_changed()
+
+        self._weather_cal_switch.connect("notify::active", on_w_cal_switched)
+        self._weather_alerts_switch.connect("notify::active", on_w_alerts_switched)
+        self._weather_sev_combo.connect("changed", on_w_sev_changed)
+        self._weather_unit_combo.connect("changed", on_w_unit_changed)
+
+        self._stack.add_named(self._wrap_scrollable_page(w_page), "weather")
+
+    def _on_settings_weather_search(self, *_args: Any) -> None:
+        q = self._w_search_entry.get_text().strip()
+        if len(q) < 2:
+            self._w_search_status.set_text("Bitte mindestens 2 Zeichen eingeben.")
+            return
+        self._w_search_status.set_text(f"Suche nach „{q}“…")
+
+        def _worker() -> None:
+            try:
+                hits = search_weather_locations(q)
+                err = ""
+            except Exception as exc:
+                hits = []
+                err = f"Suche fehlgeschlagen: {exc}"
+
+            def _render() -> bool:
+                if not self._alive:
+                    return False
+                self._clear_box(self._w_search_results)
+                if err:
+                    self._w_search_status.set_text(err)
+                    return False
+                if not hits:
+                    self._w_search_status.set_text("Keine Orte gefunden.")
+                    return False
+                self._w_search_status.set_text(f"{len(hits)} Orte gefunden:")
+                for item in hits[:6]:
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    sub = ", ".join(p for p in [item.get("admin1"), item.get("country")] if p)
+                    lbl = Gtk.Label()
+                    lbl.set_markup(
+                        f"<b>{GLib.markup_escape_text(item['name'])}</b>"
+                        + (f" <small>({GLib.markup_escape_text(sub)})</small>" if sub else "")
+                    )
+                    lbl.set_xalign(0.0)
+                    btn = Gtk.Button.new_with_label("+ Hinzufügen")
+                    btn.connect("clicked", self._on_settings_add_weather_loc, item)
+                    row.pack_start(lbl, True, True, 0)
+                    row.pack_end(btn, False, False, 0)
+                    self._w_search_results.pack_start(row, False, False, 0)
+                self._w_search_results.show_all()
+                return False
+
+            GLib.idle_add(_render)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-settings-geo").start()
+
+    def _on_settings_add_weather_loc(self, _btn: Gtk.Button, loc: dict[str, Any]) -> None:
+        store = self._get_store()
+        locs = store.setdefault("weather_locations", [])
+        if not any(existing.get("id") == loc["id"] for existing in locs):
+            new_loc = dict(loc)
+            new_loc["is_default"] = len(locs) == 0
+            locs.append(new_loc)
+        self._w_search_entry.set_text("")
+        self._w_search_status.set_text(f"Standort „{loc['name']}“ hinzugefügt.")
+        self._clear_box(self._w_search_results)
+        self._on_settings_changed()
+        self.refresh()
+
+    def _on_settings_set_default_weather_loc(self, _btn: Gtk.Button, loc_id: str) -> None:
+        locs = self._get_store().setdefault("weather_locations", [])
+        for loc in locs:
+            loc["is_default"] = loc.get("id") == loc_id
+        self._on_settings_changed()
+        self.refresh()
+
+    def _on_settings_remove_weather_loc(self, _btn: Gtk.Button, loc_id: str) -> None:
+        store = self._get_store()
+        locs = store.setdefault("weather_locations", [])
+        if len(locs) <= 1:
+            return
+        remaining = [loc for loc in locs if loc.get("id") != loc_id]
+        if remaining and not any(loc.get("is_default") for loc in remaining):
+            remaining[0]["is_default"] = True
+        store["weather_locations"] = remaining
+        self._on_settings_changed()
+        self.refresh()
+
+    def _on_toggle_visible(self, sw: Gtk.Switch, _pspec: Any, source_id: str) -> None:
         if self._updating:
             return
         for src in self._get_store()["sources"]:
             if src["id"] == source_id:
-                src["visible"] = cb.get_active()
+                src["visible"] = sw.get_active()
         self._on_settings_changed()
 
     def _on_toggle_offline(self, _btn: Gtk.Button, source_id: str) -> None:
@@ -2733,9 +2996,9 @@ class SettingsPage(Gtk.Box):
             settings = store["settings"]
             mods = settings.get("modules", {})
             for mk, sw in self._mod_switches.items():
-                sw.set_active(bool(mods.get(mk, True)))
+                sw.set_active(bool(mods.get(mk, mk != "weather")))
             self._theme_combo.set_active_id(settings.get("theme", "system"))
-            self._gtk3_prio_check.set_active(bool(settings.get("prefer_gtk3_theme", True)))
+            self._gtk3_prio_switch.set_active(bool(settings.get("prefer_gtk3_theme", True)))
             cnt = 1 if int(settings.get("sidebar_calendar_count", 3)) == 1 else 3
             self._cal_count_combo.set_active_id(str(cnt))
             sb_w = max(220, min(420, int(settings.get("sidebar_width", 272))))
@@ -2744,11 +3007,49 @@ class SettingsPage(Gtk.Box):
             self._ws_spin.set_value(int(settings.get("workday_start_hour", 8)))
             self._we_spin.set_value(int(settings.get("workday_end_hour", 18)))
             self._collapse_weekend_switch.set_active(bool(settings.get("collapse_weekend", False)))
-            self._collapse_off_check.set_active(bool(settings.get("collapse_off_hours", False)))
-            self._show_kw_check.set_active(bool(settings.get("show_week_numbers", True)))
-            self._sound_check.set_active(bool(settings.get("sound_enabled", True)))
+            self._collapse_off_switch.set_active(bool(settings.get("collapse_off_hours", False)))
+            self._show_kw_switch.set_active(bool(settings.get("show_week_numbers", True)))
+            self._sound_switch.set_active(bool(settings.get("sound_enabled", True)))
             for s_key, default_val, _title, _sub in self._desc_defs:
                 self._desc_switches[s_key].set_active(bool(settings.get(s_key, default_val)))
+
+            # Wetter-Einstellungen synchronisieren
+            self._weather_cal_switch.set_active(bool(settings.get("weather_show_in_calendar", True)))
+            self._weather_alerts_switch.set_active(bool(settings.get("weather_alerts_enabled", True)))
+            self._weather_sev_combo.set_active_id(str(settings.get("weather_alert_min_severity", "moderate")))
+            self._weather_unit_combo.set_active_id(str(settings.get("weather_unit", "celsius")))
+            self._sync_weather_tab_visibility()
+
+            for child in self._weather_locs_list.get_children():
+                self._weather_locs_list.remove(child)
+            w_locs = store.get("weather_locations") or []
+            for loc in w_locs:
+                w_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                w_row.set_border_width(8)
+                sub = ", ".join(p for p in [loc.get("admin1"), loc.get("country")] if p)
+                star = "★ " if loc.get("is_default") else ""
+                wl = Gtk.Label()
+                wl.set_markup(
+                    f"<b>{star}{GLib.markup_escape_text(str(loc.get('name', 'Ort')))}</b>"
+                    + (f"  <small>{GLib.markup_escape_text(sub)}</small>" if sub else "")
+                )
+                wl.set_xalign(0.0)
+                w_row.pack_start(wl, True, True, 0)
+                if not loc.get("is_default"):
+                    def_b = Gtk.Button.new_with_label("Als Standard")
+                    def_b.connect("clicked", self._on_settings_set_default_weather_loc, loc["id"])
+                    w_row.pack_start(def_b, False, False, 0)
+                else:
+                    def_lbl = Gtk.Label()
+                    def_lbl.set_markup("<small><b>Standard</b></small>")
+                    def_lbl.get_style_context().add_class("dim-label")
+                    w_row.pack_start(def_lbl, False, False, 0)
+                if len(w_locs) > 1:
+                    rm_b = Gtk.Button.new_with_label("Entfernen")
+                    rm_b.connect("clicked", self._on_settings_remove_weather_loc, loc["id"])
+                    w_row.pack_end(rm_b, False, False, 0)
+                self._weather_locs_list.add(w_row)
+            self._weather_locs_list.show_all()
 
             for child in self._sources_list.get_children():
                 self._sources_list.remove(child)
@@ -2765,11 +3066,6 @@ class SettingsPage(Gtk.Box):
                 status = str(src.get("sync_status", "local"))
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
                 row.set_border_width(8)
-
-                vis_cb = Gtk.CheckButton()
-                vis_cb.set_active(bool(src.get("visible", True)))
-                vis_cb.connect("toggled", self._on_toggle_visible, src["id"])
-                row.pack_start(vis_cb, False, False, 0)
 
                 info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 dot_col = normalize_hex_color(src.get("color"))
@@ -2811,6 +3107,13 @@ class SettingsPage(Gtk.Box):
                     info.pack_start(err_lbl, False, False, 0)
 
                 row.pack_start(info, True, True, 0)
+
+                vis_sw = Gtk.Switch()
+                vis_sw.set_valign(Gtk.Align.CENTER)
+                vis_sw.set_tooltip_text("Kalender ein- oder ausblenden")
+                vis_sw.set_active(bool(src.get("visible", True)))
+                vis_sw.connect("notify::active", self._on_toggle_visible, src["id"])
+                row.pack_start(vis_sw, False, False, 0)
 
                 if src.get("provider") != "local":
                     off_btn = Gtk.Button.new_with_label(

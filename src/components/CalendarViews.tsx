@@ -18,7 +18,12 @@ import {
   CalendarSource,
   CalendarViewMode,
   ExpandedEventInstance,
+  WeatherAlert,
+  WeatherDailyForecast,
+  WeatherUnit,
 } from '../types/clockenstein';
+import { formatTemp, getWmoWeatherMeta } from '../utils/weatherService';
+import { WeatherIcon } from './WeatherIcon';
 import {
   addDays,
   endOfDay,
@@ -62,6 +67,10 @@ interface CalendarViewsProps {
   onClickEvent: (eventId: string) => void;
   onCreateAtSlot: (start: Date, end: Date, allDay?: boolean) => void;
   onMoveEvent: (eventId: string, newStart: Date, newEnd: Date, newAllDay?: boolean) => void;
+  weatherDailyByDate?: Record<string, WeatherDailyForecast>;
+  weatherAlertsByDate?: Record<string, WeatherAlert[]>;
+  weatherUnit?: WeatherUnit;
+  onOpenWeatherForDate?: (dateKey: string) => void;
 }
 
 interface TimelineDragState {
@@ -99,6 +108,10 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   onClickEvent,
   onCreateAtSlot,
   onMoveEvent,
+  weatherDailyByDate,
+  weatherAlertsByDate,
+  weatherUnit = 'celsius',
+  onOpenWeatherForDate,
 }) => {
   const [agendaQuery, setAgendaQuery] = useState('');
   const [freeSlotDuration, setFreeSlotDuration] = useState(60);
@@ -774,7 +787,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center justify-between gap-1 mb-1">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -782,7 +795,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                             onSelectDate(day);
                             onChangeView('day');
                           }}
-                          className={`h-6 min-w-6 px-1.5 rounded-md text-xs font-mono tabular-nums inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          className={`h-6 min-w-6 px-1.5 rounded-md text-xs font-mono tabular-nums inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                             isToday
                               ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
                               : inMonth
@@ -793,19 +806,49 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           {day.getDate()}
                         </button>
 
-                        <button
-                          type="button"
-                          aria-label={`Termin am ${day.getDate()}. erstellen`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10, 0);
-                            const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 11, 0);
-                            onCreateAtSlot(s, end, false);
-                          }}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-opacity cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 min-w-0">
+                          {weatherDailyByDate?.[dayKey] && (() => {
+                            const wDay = weatherDailyByDate[dayKey];
+                            const wMeta = getWmoWeatherMeta(wDay.weatherCode, true);
+                            const hasAlert = (weatherAlertsByDate?.[dayKey]?.length || 0) > 0;
+                            return (
+                              <button
+                                type="button"
+                                title={`${wMeta.label} · ${formatTemp(wDay.tempMax, weatherUnit)} / ${formatTemp(wDay.tempMin, weatherUnit)}${wDay.precipitationProbabilityMax >= 30 ? ` · Regen ${Math.round(wDay.precipitationProbabilityMax)}%` : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenWeatherForDate?.(dayKey);
+                                }}
+                                className="inline-flex items-center gap-1 px-1 py-0.5 rounded text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer"
+                              >
+                                {hasAlert && (
+                                  <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                                )}
+                                <WeatherIcon iconKey={wMeta.iconKey} className="w-3.5 h-3.5 shrink-0" />
+                                <span className="font-medium text-slate-800 dark:text-slate-200">
+                                  {formatTemp(wDay.tempMax, weatherUnit, false)}
+                                </span>
+                                <span className="hidden xl:inline text-slate-400 dark:text-slate-500">
+                                  /{formatTemp(wDay.tempMin, weatherUnit, false)}
+                                </span>
+                              </button>
+                            );
+                          })()}
+
+                          <button
+                            type="button"
+                            aria-label={`Termin am ${day.getDate()}. erstellen`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10, 0);
+                              const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 11, 0);
+                              onCreateAtSlot(s, end, false);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-opacity cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="space-y-1 flex-1 min-w-0">
@@ -1050,14 +1093,18 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             KW {pad2(getIsoWeekNumber(visibleGridDays[0]))}
           </div>
           {visibleGridDays.map((day, dayIdx) => {
+            const dayKey = toDateKey(day);
             const isToday = isSameDay(day, now);
             const isSelected = isSameDay(day, selectedDate);
             const isSundayCollapseHost =
               viewMode === 'week' && !isWeekWithWeekendCollapsed && dayIdx === 6;
             const fullWeekday = GERMAN_WEEKDAYS_FULL[(day.getDay() + 6) % 7];
+            const wDay = weatherDailyByDate?.[dayKey];
+            const wAlerts = weatherAlertsByDate?.[dayKey] || [];
+            const wMeta = wDay ? getWmoWeatherMeta(wDay.weatherCode, true) : null;
             return (
               <div
-                key={toDateKey(day)}
+                key={dayKey}
                 className={`relative flex items-stretch min-w-0 border-r border-slate-200 dark:border-slate-800 last:border-r-0 transition-colors ${
                   isSelected && viewMode === 'week'
                     ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
@@ -1071,22 +1118,64 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                     isSundayCollapseHost ? 'pl-3 pr-8' : 'px-3'
                   }`}
                 >
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
-                    {fullWeekday}
-                  </div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5">
-                    <span
-                      className={`font-mono tabular-nums text-lg font-semibold leading-none ${
-                        isToday
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {day.getDate()}
-                    </span>
-                    {isToday && (
-                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                        Heute
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                        {fullWeekday}
+                      </div>
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <span
+                          className={`font-mono tabular-nums text-lg font-semibold leading-none ${
+                            isToday
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {day.getDate()}
+                        </span>
+                        {isToday && (
+                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            Heute
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {wDay && wMeta && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        title={`${wMeta.label} · ${formatTemp(wDay.tempMax, weatherUnit)} / ${formatTemp(wDay.tempMin, weatherUnit)}${wDay.precipitationProbabilityMax >= 30 ? ` · Regen ${Math.round(wDay.precipitationProbabilityMax)}%` : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenWeatherForDate?.(dayKey);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenWeatherForDate?.(dayKey);
+                          }
+                        }}
+                        className="inline-flex flex-col items-end gap-0.5 px-1.5 py-1 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer shrink-0"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          {wAlerts.length > 0 && (
+                            <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                          )}
+                          <WeatherIcon iconKey={wMeta.iconKey} className="w-4 h-4 shrink-0" />
+                          <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                            {formatTemp(wDay.tempMax, weatherUnit, false)}
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500">
+                            /{formatTemp(wDay.tempMin, weatherUnit, false)}
+                          </span>
+                        </span>
+                        {wDay.precipitationProbabilityMax >= 30 && (
+                          <span className="font-mono tabular-nums text-[10px] leading-none text-sky-700 dark:text-sky-400">
+                            {Math.round(wDay.precipitationProbabilityMax)}% Regen
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>

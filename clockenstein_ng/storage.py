@@ -446,13 +446,32 @@ def default_store() -> dict[str, Any]:
             "show_description_agenda": True,
             "sidebar_calendar_count": 3,
             "sidebar_width": 272,
+            "weather_show_in_calendar": True,
+            "weather_alerts_enabled": True,
+            "weather_alert_min_severity": "moderate",
+            "weather_unit": "celsius",
             "modules": {
                 "tasks": True,
                 "deck": True,
                 "clocks": True,
                 "worldclock": True,
+                "weather": False,
             },
         },
+        "weather_locations": [
+            {
+                "id": "wloc_berlin",
+                "name": "Berlin",
+                "admin1": "Berlin",
+                "country": "Deutschland",
+                "country_code": "DE",
+                "latitude": 52.52,
+                "longitude": 13.405,
+                "time_zone": "Europe/Berlin",
+                "is_default": True,
+            },
+        ],
+        "weather_seen_alerts": [],
         "sources": default_sources,
         "events": [
             {
@@ -607,6 +626,8 @@ def load_store() -> dict[str, Any]:
         modules = settings.setdefault("modules", {})
         for m_key, m_val in defaults["settings"]["modules"].items():
             modules.setdefault(m_key, m_val)
+        if not isinstance(data.get("weather_locations"), list) or not data["weather_locations"]:
+            data["weather_locations"] = defaults["weather_locations"]
         return data
     except (OSError, json.JSONDecodeError):
         return default_store()

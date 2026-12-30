@@ -18,12 +18,14 @@ import { QuickAddModal } from './components/QuickAddModal';
 import { SettingsWorkspace } from './components/SettingsWorkspace';
 import { Sidebar } from './components/Sidebar';
 import { TasksWorkspace } from './components/TasksWorkspace';
+import { WeatherWorkspace } from './components/WeatherWorkspace';
 import { WorldClockWorkspace } from './components/WorldClockWorkspace';
 import {
   createInitialAlarms,
   createInitialEvents,
   createInitialSources,
   createInitialTasks,
+  createInitialWeatherLocations,
   createInitialWorldClocks,
   DEFAULT_SETTINGS,
   generateRandomTestEvents,
@@ -38,6 +40,10 @@ import {
   CalendarSource,
   CalendarViewMode,
   TaskItem,
+  WeatherAlert,
+  WeatherDailyForecast,
+  WeatherLocation,
+  WeatherSnapshot,
   WorkspaceSection,
   WorldClockCity,
 } from './types/clockenstein';
@@ -62,6 +68,12 @@ import {
 } from './utils/dateUtils';
 import { getEffectiveAlarms, touchSyncMetadata } from './utils/icsUtils';
 import { playNotificationSound } from './utils/soundUtils';
+import {
+  alertMeetsMinSeverity,
+  fetchWeatherSnapshot,
+  formatTemp,
+  getAlertSeverityMeta,
+} from './utils/weatherService';
 
 const STORAGE_KEYS = {
   sources: 'clockenstein_sources_v1',
@@ -70,6 +82,9 @@ const STORAGE_KEYS = {
   alarms: 'clockenstein_alarms_v1',
   worldClocks: 'clockenstein_worldclocks_v1',
   deckBoards: 'clockenstein_deck_boards_v1',
+  weatherLocations: 'clockenstein_weather_locations_v1',
+  weatherCache: 'clockenstein_weather_cache_v1',
+  weatherSeenAlerts: 'clockenstein_weather_seen_alerts_v1',
   settings: 'clockenstein_settings_v2',
   randomTestSeed: 'clockenstein_random_test_seed_v1',
 };
@@ -115,6 +130,15 @@ export default function App() {
   const [deckBoards, setDeckBoards] = useState<DeckBoard[]>(() =>
     loadFromStorage(STORAGE_KEYS.deckBoards, () => INITIAL_BOARDS)
   );
+  const [weatherLocations, setWeatherLocations] = useState<WeatherLocation[]>(() =>
+    loadFromStorage(STORAGE_KEYS.weatherLocations, createInitialWeatherLocations)
+  );
+  const [weatherSnapshots, setWeatherSnapshots] = useState<Record<string, WeatherSnapshot>>(() =>
+    loadFromStorage(STORAGE_KEYS.weatherCache, () => ({}))
+  );
+  const [weatherLoadingIds, setWeatherLoadingIds] = useState<Record<string, boolean>>({});
+  const [weatherErrors, setWeatherErrors] = useState<Record<string, string | null>>({});
+  const [weatherFocusDate, setWeatherFocusDate] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadFromStorage(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
     return {
@@ -180,6 +204,18 @@ export default function App() {
     window.localStorage.setItem(STORAGE_KEYS.deckBoards, JSON.stringify(deckBoards));
   }, [deckBoards]);
   useEffect(() => {
+    window.localStorage.setItem(
+      STORAGE_KEYS.weatherLocations,
+      JSON.stringify(weatherLocations)
+    );
+  }, [weatherLocations]);
+  useEffect(() => {
+    window.localStorage.setItem(
+      STORAGE_KEYS.weatherCache,
+      JSON.stringify(weatherSnapshots)
+    );
+  }, [weatherSnapshots]);
+  useEffect(() => {
     window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
   }, [settings]);
 
@@ -211,6 +247,7 @@ export default function App() {
     if (
       (activeSection === 'tasks' && !settings.modules.tasks) ||
       (activeSection === 'deck' && !settings.modules.deck) ||
+      (activeSection === 'weather' && !settings.modules.weather) ||
       (activeSection === 'clocks' && !settings.modules.clocks) ||
       (activeSection === 'worldclock' && !settings.modules.worldclock)
     ) {
@@ -234,6 +271,152 @@ export default function App() {
     },
     [settings.soundEnabled]
   );
+
+  // Weather Module: default location, lazy Open-Meteo fetch, periodic refresh & severe weather alert triggers
+  const defaultWeatherLocation = useMemo(
+    () => weatherLocations.find((l) => l.isDefault) || weatherLocations[0] || null,
+    [weatherLocations]
+  );
+
+  const seenWeatherAlertIdsRef = useRef<Set<string>>(
+    new Set(loadFromStorage<string[]>(STORAGE_KEYS.weatherSeenAlerts, () => []))
+  );
+
+  const refreshWeatherForLocation = useCallback(async (loc: WeatherLocation) => {
+    setWeatherLoadingIds((prev) => ({ ...prev, [loc.id]: true }));
+    setWeatherErrors((prev) => ({ ...prev, [loc.id]: null }));
+    try {
+      const snap = await fetchWeatherSnapshot(loc);
+      setWeatherSnapshots((prev) => ({ ...prev, [loc.id]: snap }));
+    } catch (err) {
+      setWeatherErrors((prev) => ({
+        ...prev,
+        [loc.id]: err instanceof Error ? err.message : 'Wetterabruf fehlgeschlagen.',
+      }));
+    } finally {
+      setWeatherLoadingIds((prev) => ({ ...prev, [loc.id]: false }));
+    }
+  }, []);
+
+  // Only poll Open-Meteo / Bright Sky when Weather module is enabled!
+  useEffect(() => {
+    if (!settings.modules.weather || !defaultWeatherLocation) return;
+    const cached = weatherSnapshots[defaultWeatherLocation.id];
+    const ageMs = cached ? Date.now() - Date.parse(cached.fetchedAt) : Infinity;
+    if (!cached || Number.isNaN(ageMs) || ageMs > 15 * 60 * 1000) {
+      void refreshWeatherForLocation(defaultWeatherLocation);
+    }
+    const intervalId = window.setInterval(() => {
+      void refreshWeatherForLocation(defaultWeatherLocation);
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [
+    settings.modules.weather,
+    defaultWeatherLocation?.id,
+    refreshWeatherForLocation,
+  ]);
+
+  // Trigger severe weather desktop notifications for unseen alerts on default location
+  useEffect(() => {
+    if (!settings.modules.weather || !settings.weatherAlertsEnabled || !defaultWeatherLocation) {
+      return;
+    }
+    const snap = weatherSnapshots[defaultWeatherLocation.id];
+    if (!snap || snap.alerts.length === 0) return;
+
+    let added = false;
+    for (const alert of snap.alerts) {
+      if (!alertMeetsMinSeverity(alert.severity, settings.weatherAlertMinSeverity)) continue;
+      if (seenWeatherAlertIdsRef.current.has(alert.id)) continue;
+      seenWeatherAlertIdsRef.current.add(alert.id);
+      added = true;
+      const meta = getAlertSeverityMeta(alert.severity);
+      pushNotification({
+        id: `weather_alert_${alert.id}`,
+        kind: 'weather',
+        title: `${meta.label}: ${alert.event}`,
+        subtitle: `${defaultWeatherLocation.name} · ${alert.headline}`,
+        triggeredAt: new Date().toISOString(),
+        snoozeMinutes: 15,
+        sound: alert.severity === 'severe' || alert.severity === 'extreme' ? 'bell' : 'chime',
+        sourceId: alert.id,
+      });
+    }
+    if (added) {
+      const persisted = Array.from(seenWeatherAlertIdsRef.current).slice(-80);
+      window.localStorage.setItem(STORAGE_KEYS.weatherSeenAlerts, JSON.stringify(persisted));
+    }
+  }, [
+    settings.modules.weather,
+    settings.weatherAlertsEnabled,
+    settings.weatherAlertMinSeverity,
+    defaultWeatherLocation,
+    weatherSnapshots,
+    pushNotification,
+  ]);
+
+  const handleAddWeatherLocation = useCallback((loc: Omit<WeatherLocation, 'isDefault'>) => {
+    setWeatherLocations((prev) => {
+      if (prev.some((x) => x.id === loc.id)) return prev;
+      return [...prev, { ...loc, isDefault: prev.length === 0 }];
+    });
+  }, []);
+
+  const handleRemoveWeatherLocation = useCallback((locationId: string) => {
+    setWeatherLocations((prev) => {
+      const next = prev.filter((x) => x.id !== locationId);
+      if (next.length > 0 && !next.some((x) => x.isDefault)) {
+        next[0] = { ...next[0], isDefault: true };
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSetDefaultWeatherLocation = useCallback((locationId: string) => {
+    setWeatherLocations((prev) =>
+      prev.map((x) => ({ ...x, isDefault: x.id === locationId }))
+    );
+  }, []);
+
+  // Calendar compact weather lookup maps (only active when module & calendar preview are enabled)
+  const defaultWeatherSnapshot = defaultWeatherLocation
+    ? weatherSnapshots[defaultWeatherLocation.id]
+    : undefined;
+
+  const calendarWeatherDailyByDate = useMemo(() => {
+    if (!settings.modules.weather || !settings.weatherShowInCalendar || !defaultWeatherSnapshot) {
+      return undefined;
+    }
+    const map: Record<string, WeatherDailyForecast> = {};
+    for (const day of defaultWeatherSnapshot.daily) {
+      map[day.date] = day;
+    }
+    return map;
+  }, [settings.modules.weather, settings.weatherShowInCalendar, defaultWeatherSnapshot]);
+
+  const calendarWeatherAlertsByDate = useMemo(() => {
+    if (!settings.modules.weather || !settings.weatherShowInCalendar || !defaultWeatherSnapshot) {
+      return undefined;
+    }
+    const map: Record<string, WeatherAlert[]> = {};
+    const todayKey = toDateKey(new Date());
+    for (const alert of defaultWeatherSnapshot.alerts) {
+      const onsetKey = alert.onset?.slice(0, 10) || todayKey;
+      const expiresKey = alert.expires?.slice(0, 10) || onsetKey;
+      for (const day of defaultWeatherSnapshot.daily) {
+        if (day.date >= onsetKey && day.date <= expiresKey) {
+          if (!map[day.date]) map[day.date] = [];
+          map[day.date].push(alert);
+        }
+      }
+    }
+    return map;
+  }, [settings.modules.weather, settings.weatherShowInCalendar, defaultWeatherSnapshot]);
+
+  const sidebarWeatherTemp = useMemo(() => {
+    if (!settings.modules.weather || !defaultWeatherSnapshot) return undefined;
+    return formatTemp(defaultWeatherSnapshot.current.temperature, settings.weatherUnit, false);
+  }, [settings.modules.weather, defaultWeatherSnapshot, settings.weatherUnit]);
 
   // Background Focus Timer tick
   useEffect(() => {
@@ -642,6 +825,8 @@ export default function App() {
     setAlarms(createInitialAlarms());
     setWorldClocks(createInitialWorldClocks());
     setDeckBoards(INITIAL_BOARDS);
+    setWeatherLocations(createInitialWeatherLocations());
+    setWeatherSnapshots({});
     setSettings(DEFAULT_SETTINGS);
   };
 
@@ -783,6 +968,7 @@ export default function App() {
           <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
             {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
             {activeSection === 'deck' && 'Deck Kanban'}
+            {activeSection === 'weather' && 'Wetter & Vorhersage'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
             {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
             {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
@@ -887,6 +1073,7 @@ export default function App() {
             openTasksCount={openTasksCount}
             openDeckCardsCount={openDeckCardsCount}
             activeAlarmsCount={activeAlarmsCount}
+            weatherCurrentTemp={sidebarWeatherTemp}
             eventDateKeys={eventDateKeys}
             showWeekNumbers={settings.showWeekNumbers}
             sidebarCalendarCount={settings.sidebarCalendarCount}
@@ -920,6 +1107,13 @@ export default function App() {
               }}
               onCreateAtSlot={(start, end, allDay) => handleOpenNewEvent(start, end, allDay)}
               onMoveEvent={handleMoveEvent}
+              weatherDailyByDate={calendarWeatherDailyByDate}
+              weatherAlertsByDate={calendarWeatherAlertsByDate}
+              weatherUnit={settings.weatherUnit}
+              onOpenWeatherForDate={(dateKey) => {
+                setWeatherFocusDate(dateKey);
+                setActiveSection('weather');
+              }}
             />
           )}
 
@@ -992,6 +1186,22 @@ export default function App() {
               }
               sidebarPortalTarget={deckSidebarSlot}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
+            />
+          )}
+
+          {activeSection === 'weather' && (
+            <WeatherWorkspace
+              locations={weatherLocations}
+              snapshots={weatherSnapshots}
+              loadingIds={weatherLoadingIds}
+              errors={weatherErrors}
+              unit={settings.weatherUnit}
+              focusDate={weatherFocusDate}
+              onClearFocusDate={() => setWeatherFocusDate(null)}
+              onRefreshLocation={(loc) => void refreshWeatherForLocation(loc)}
+              onAddLocation={handleAddWeatherLocation}
+              onRemoveLocation={handleRemoveWeatherLocation}
+              onSetDefaultLocation={handleSetDefaultWeatherLocation}
             />
           )}
 
@@ -1078,6 +1288,10 @@ export default function App() {
               events={events}
               tasks={tasks}
               isSyncingAll={isSyncingAll}
+              weatherLocations={weatherLocations}
+              onAddWeatherLocation={handleAddWeatherLocation}
+              onRemoveWeatherLocation={handleRemoveWeatherLocation}
+              onSetDefaultWeatherLocation={handleSetDefaultWeatherLocation}
               onUpdateSettings={(partial) =>
                 setSettings((prev) => ({ ...prev, ...partial }))
               }

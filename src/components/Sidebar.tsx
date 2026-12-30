@@ -5,6 +5,7 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  CloudSun,
   Download,
   Globe,
   LayoutGrid,
@@ -29,6 +30,7 @@ interface SidebarProps {
   openTasksCount: number;
   openDeckCardsCount: number;
   activeAlarmsCount: number;
+  weatherCurrentTemp?: string;
   eventDateKeys: Set<string>;
   showWeekNumbers: boolean;
   sidebarCalendarCount: 1 | 3;
@@ -47,6 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openTasksCount,
   openDeckCardsCount,
   activeAlarmsCount,
+  weatherCurrentTemp,
   eventDateKeys,
   showWeekNumbers,
   sidebarCalendarCount,
@@ -106,6 +109,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             label: 'Deck Kanban',
             icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
             meta: openDeckCardsCount > 0 ? String(openDeckCardsCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.weather
+      ? [
+          {
+            id: 'weather' as WorkspaceSection,
+            label: 'Wetter',
+            icon: <CloudSun className="w-4 h-4 shrink-0" />,
+            meta: weatherCurrentTemp || undefined,
           },
         ]
       : []),

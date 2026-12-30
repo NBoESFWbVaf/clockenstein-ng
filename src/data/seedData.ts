@@ -4,6 +4,7 @@ import {
   CalendarEvent,
   CalendarSource,
   TaskItem,
+  WeatherLocation,
   WorldClockCity,
 } from '../types/clockenstein';
 import { addDays, pad2, startOfDay, toDateKey, toLocalDateTimeInput } from '../utils/dateUtils';
@@ -564,6 +565,22 @@ export const WORLD_CLOCK_DIRECTORY: Omit<WorldClockCity, 'id'>[] = [
   { city: 'Auckland', country: 'Neuseeland', timeZone: 'Pacific/Auckland' },
 ];
 
+export function createInitialWeatherLocations(): WeatherLocation[] {
+  return [
+    {
+      id: 'wloc_berlin',
+      name: 'Berlin',
+      admin1: 'Berlin',
+      country: 'Deutschland',
+      countryCode: 'DE',
+      latitude: 52.52,
+      longitude: 13.405,
+      timeZone: 'Europe/Berlin',
+      isDefault: true,
+    },
+  ];
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   preferGtk3Theme: true,
@@ -579,9 +596,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showDescriptionAgenda: true,
   sidebarCalendarCount: 3,
   sidebarWidth: 264,
+  weatherShowInCalendar: true,
+  weatherAlertsEnabled: true,
+  weatherAlertMinSeverity: 'moderate',
+  weatherUnit: 'celsius',
   modules: {
     tasks: true,
     deck: true,
+    weather: false,
     clocks: true,
     worldclock: true,
   },

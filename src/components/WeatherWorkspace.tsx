@@ -1,0 +1,1098 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Droplets,
+  Flower2,
+  Gauge,
+  Loader2,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Search,
+  Star,
+  Sun,
+  Sunrise,
+  Sunset,
+  Trash2,
+  Wind,
+  X,
+} from 'lucide-react';
+import type {
+  WeatherLocation,
+  WeatherSnapshot,
+  WeatherUnit,
+} from '../types/clockenstein';
+import { GERMAN_WEEKDAYS_FULL, pad2, toDateKey } from '../utils/dateUtils';
+import {
+  formatTemp,
+  formatWindDirection,
+  getAlertSeverityMeta,
+  getEaqiMeta,
+  getPollenLevelMeta,
+  getUvRiskMeta,
+  getWmoWeatherMeta,
+  searchWeatherLocations,
+  type WeatherGeocodingResult,
+} from '../utils/weatherService';
+import { WeatherIcon } from './WeatherIcon';
+
+interface WeatherWorkspaceProps {
+  locations: WeatherLocation[];
+  snapshots: Record<string, WeatherSnapshot>;
+  loadingIds: Record<string, boolean>;
+  errors: Record<string, string | null>;
+  unit: WeatherUnit;
+  focusDate: string | null;
+  onClearFocusDate: () => void;
+  onRefreshLocation: (location: WeatherLocation) => void;
+  onAddLocation: (loc: Omit<WeatherLocation, 'isDefault'>) => void;
+  onRemoveLocation: (locationId: string) => void;
+  onSetDefaultLocation: (locationId: string) => void;
+}
+
+function formatClockHHMM(iso: string | undefined): string {
+  if (!iso) return '—';
+  const match = iso.match(/T(\d{2}:\d{2})/);
+  if (match) return match[1];
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function formatShortDateGerman(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateKey;
+  return `${pad2(parts[2])}.${pad2(parts[1])}.`;
+}
+
+function getFullGermanWeekday(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return GERMAN_WEEKDAYS_FULL[(d.getDay() + 6) % 7];
+}
+
+function formatDaylightDuration(sunriseIso: string, sunsetIso: string): {
+  label: string;
+  progress: number;
+} {
+  const sr = Date.parse(sunriseIso);
+  const ss = Date.parse(sunsetIso);
+  if (Number.isNaN(sr) || Number.isNaN(ss) || ss <= sr) {
+    return { label: '—', progress: 0 };
+  }
+  const diffMin = Math.round((ss - sr) / 60000);
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  const now = Date.now();
+  const progress = Math.max(0, Math.min(1, (now - sr) / (ss - sr)));
+  return { label: `${h} Std. ${pad2(m)} Min.`, progress };
+}
+
+function formatAlertWindow(onset?: string, expires?: string): string {
+  const fmt = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}. ${pad2(d.getHours())}:${pad2(d.getMinutes())} Uhr`;
+  };
+  const a = fmt(onset);
+  const b = fmt(expires);
+  if (a && b) return `${a} – ${b}`;
+  if (b) return `bis ${b}`;
+  if (a) return `ab ${a}`;
+  return '';
+}
+
+export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
+  locations,
+  snapshots,
+  loadingIds,
+  errors,
+  unit,
+  focusDate,
+  onClearFocusDate,
+  onRefreshLocation,
+  onAddLocation,
+  onRemoveLocation,
+  onSetDefaultLocation,
+}) => {
+  const defaultLocation = useMemo(
+    () => locations.find((l) => l.isDefault) || locations[0] || null,
+    [locations]
+  );
+
+  const [activeLocationId, setActiveLocationId] = useState<string>(
+    () => defaultLocation?.id || ''
+  );
+  const [selectedDayDate, setSelectedDayDate] = useState<string | null>(focusDate);
+  const [expandedAlertIds, setExpandedAlertIds] = useState<Record<string, boolean>>({});
+
+  // Inline location search state
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<WeatherGeocodingResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keep activeLocationId valid when locations change
+  useEffect(() => {
+    if (!locations.some((l) => l.id === activeLocationId)) {
+      setActiveLocationId(defaultLocation?.id || '');
+    }
+  }, [locations, activeLocationId, defaultLocation]);
+
+  // Apply external focusDate (from Calendar click) and jump to default location
+  useEffect(() => {
+    if (focusDate) {
+      if (defaultLocation) {
+        setActiveLocationId(defaultLocation.id);
+      }
+      setSelectedDayDate(focusDate);
+    }
+  }, [focusDate, defaultLocation]);
+
+  const activeLocation = useMemo(
+    () => locations.find((l) => l.id === activeLocationId) || defaultLocation,
+    [locations, activeLocationId, defaultLocation]
+  );
+
+  // Fetch active location on switch if missing
+  useEffect(() => {
+    if (!activeLocation) return;
+    if (!snapshots[activeLocation.id] && !loadingIds[activeLocation.id]) {
+      onRefreshLocation(activeLocation);
+    }
+  }, [activeLocation, snapshots, loadingIds, onRefreshLocation]);
+
+  // Debounced Open-Meteo Geocoding search
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchResults([]);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setSearchLoading(true);
+    setSearchError(null);
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await searchWeatherLocations(q, ctrl.signal);
+        setSearchResults(results);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setSearchError(err instanceof Error ? err.message : 'Ortssuche fehlgeschlagen.');
+        }
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [searchOpen, searchQuery]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 30);
+    }
+  }, [searchOpen]);
+
+  const snapshot = activeLocation ? snapshots[activeLocation.id] : undefined;
+  const isLoading = activeLocation ? Boolean(loadingIds[activeLocation.id]) : false;
+  const errorMessage = activeLocation ? errors[activeLocation.id] : null;
+
+  const todayKey = toDateKey(new Date());
+
+  // Determine which 24 hourly points to display
+  const hourlyDisplay = useMemo(() => {
+    if (!snapshot) return { title: 'Stündliche Vorhersage', points: [], isFilteredDay: false };
+    if (selectedDayDate) {
+      const forDay = snapshot.hourly.filter((h) => h.time.startsWith(selectedDayDate));
+      if (forDay.length > 0) {
+        const weekday = getFullGermanWeekday(selectedDayDate);
+        return {
+          title: `Stündlich · ${weekday}, ${formatShortDateGerman(selectedDayDate)}`,
+          points: forDay,
+          isFilteredDay: true,
+        };
+      }
+    }
+    // Next 24 hours starting at current local hour
+    const nowHourPrefix = snapshot.current.time.slice(0, 13);
+    const startIdx = Math.max(
+      0,
+      snapshot.hourly.findIndex((h) => h.time.slice(0, 13) >= nowHourPrefix)
+    );
+    return {
+      title: 'Nächste 24 Stunden',
+      points: snapshot.hourly.slice(startIdx, startIdx + 24),
+      isFilteredDay: false,
+    };
+  }, [snapshot, selectedDayDate]);
+
+  // Weekly min/max bounds for proportional temperature bar
+  const weekBounds = useMemo(() => {
+    if (!snapshot || snapshot.daily.length === 0) return { min: 0, max: 20 };
+    const min = Math.min(...snapshot.daily.map((d) => d.tempMin));
+    const max = Math.max(...snapshot.daily.map((d) => d.tempMax));
+    return { min, max: Math.max(min + 1, max) };
+  }, [snapshot]);
+
+  const todayForecast = useMemo(() => {
+    if (!snapshot || snapshot.daily.length === 0) return null;
+    if (selectedDayDate) {
+      return snapshot.daily.find((d) => d.date === selectedDayDate) || snapshot.daily[0];
+    }
+    return snapshot.daily.find((d) => d.date === todayKey) || snapshot.daily[0];
+  }, [snapshot, selectedDayDate, todayKey]);
+
+  const handleSelectGeocodingResult = (res: WeatherGeocodingResult) => {
+    onAddLocation({
+      id: res.id,
+      name: res.name,
+      admin1: res.admin1,
+      country: res.country,
+      countryCode: res.countryCode,
+      latitude: res.latitude,
+      longitude: res.longitude,
+      timeZone: res.timeZone,
+    });
+    setActiveLocationId(res.id);
+    setSelectedDayDate(null);
+    onClearFocusDate();
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+  };
+
+  const fetchedTimeLabel = useMemo(() => {
+    if (!snapshot?.fetchedAt) return null;
+    const d = new Date(snapshot.fetchedAt);
+    if (Number.isNaN(d.getTime())) return null;
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())} Uhr`;
+  }, [snapshot?.fetchedAt]);
+
+  return (
+    <div className="h-full overflow-y-auto bg-slate-50 dark:bg-[#0B1117]">
+      <div className="max-w-5xl mx-auto p-4 lg:p-6 space-y-5">
+        {/* Location Switcher & Actions Bar */}
+        <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {locations.map((loc) => {
+                const isActive = activeLocation?.id === loc.id;
+                const locSnap = snapshots[loc.id];
+                const hasAlerts = (locSnap?.alerts.length || 0) > 0;
+                return (
+                  <div
+                    key={loc.id}
+                    className={`inline-flex items-center rounded-lg border text-xs transition-colors ${
+                      isActive
+                        ? 'border-emerald-600/60 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D131B] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLocationId(loc.id);
+                        setSelectedDayDate(null);
+                        onClearFocusDate();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-medium cursor-pointer"
+                    >
+                      {loc.isDefault && (
+                        <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
+                      )}
+                      <span className="truncate max-w-[140px]">{loc.name}</span>
+                      {locSnap && (
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatTemp(locSnap.current.temperature, unit, false)}
+                        </span>
+                      )}
+                      {hasAlerts && (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      )}
+                    </button>
+
+                    {!loc.isDefault && (
+                      <button
+                        type="button"
+                        title="Als Standard-Standort festlegen"
+                        aria-label={`${loc.name} als Standard-Standort festlegen`}
+                        onClick={() => onSetDefaultLocation(loc.id)}
+                        className="p-1 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer"
+                      >
+                        <Star className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {locations.length > 1 && (
+                      <button
+                        type="button"
+                        title="Standort entfernen"
+                        aria-label={`${loc.name} entfernen`}
+                        onClick={() => onRemoveLocation(loc.id)}
+                        className="p-1 pr-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Ort hinzufügen</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {fetchedTimeLabel && (
+                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  Stand {fetchedTimeLabel}
+                </span>
+              )}
+              {activeLocation && (
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => onRefreshLocation(activeLocation)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>Aktualisieren</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Open-Meteo Geocoding Search */}
+          {searchOpen && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Stadt oder Postleitzahl suchen (z. B. Hamburg, München, Wien, Zürich)..."
+                  className="w-full pl-9 pr-9 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  aria-label="Suche schließen"
+                  onClick={() => {
+                    setSearchOpen(false);
+                    setSearchQuery('');
+                    setSearchResults([]);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {searchLoading && (
+                <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Suche Orte über Open-Meteo…</span>
+                </div>
+              )}
+
+              {searchError && (
+                <div className="px-2 py-1.5 text-xs text-rose-600 dark:text-rose-400">
+                  {searchError}
+                </div>
+              )}
+
+              {!searchLoading && searchResults.length > 0 && (
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-[#0D131B]">
+                  {searchResults.map((res) => {
+                    const alreadyAdded = locations.some((l) => l.id === res.id);
+                    return (
+                      <button
+                        key={res.id}
+                        type="button"
+                        onClick={() => handleSelectGeocodingResult(res)}
+                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {res.name}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {[res.admin1, res.country].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                          {alreadyAdded
+                            ? 'Bereits gespeichert'
+                            : `${res.latitude.toFixed(2)}°, ${res.longitude.toFixed(2)}°`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!searchLoading &&
+                !searchError &&
+                searchQuery.trim().length >= 2 &&
+                searchResults.length === 0 && (
+                  <div className="px-2 py-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    Keine passenden Orte gefunden.
+                  </div>
+                )}
+            </div>
+          )}
+        </section>
+
+        {/* Empty State (if no locations exist) */}
+        {!activeLocation && (
+          <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+            <MapPin className="w-7 h-7 mx-auto text-slate-400" />
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Kein Standort hinterlegt
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Füge einen Ort hinzu, um aktuelles Wetter, 7-Tage-Prognose, Pollenflug und Warnungen zu sehen.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Ersten Standort suchen</span>
+            </button>
+          </section>
+        )}
+
+        {/* Error notice (inline if cached snapshot exists, full card if no snapshot) */}
+        {activeLocation && errorMessage && !snapshot && !isLoading && (
+          <section className="rounded-xl bg-white dark:bg-[#111821] border border-rose-200 dark:border-rose-900/60 p-6 space-y-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Wetterdaten für {activeLocation.name} nicht abrufbar
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">{errorMessage}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRefreshLocation(activeLocation)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Erneut versuchen</span>
+            </button>
+          </section>
+        )}
+
+        {/* Initial Loading Skeleton */}
+        {activeLocation && !snapshot && isLoading && (
+          <section className="space-y-4 animate-pulse">
+            <div className="h-44 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between">
+              <div className="h-5 w-48 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-12 w-32 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="grid grid-cols-4 gap-3">
+                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+                <div className="h-8 rounded bg-slate-200/80 dark:bg-slate-800" />
+              </div>
+            </div>
+            <div className="h-36 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
+            <div className="h-64 rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800" />
+          </section>
+        )}
+
+        {/* Main Weather Content */}
+        {activeLocation && snapshot && (
+          <>
+            {errorMessage && (
+              <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+                <span>
+                  Offline-Ansicht (zwischengespeicherte Daten vom {fetchedTimeLabel}) · {errorMessage}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRefreshLocation(activeLocation)}
+                  className="font-medium underline hover:no-underline cursor-pointer shrink-0"
+                >
+                  Erneut laden
+                </button>
+              </div>
+            )}
+
+            {/* Active Severe Weather Alerts */}
+            {snapshot.alerts.length > 0 && (
+              <section aria-label="Aktive Wetterwarnungen" className="space-y-2">
+                {snapshot.alerts.map((alert) => {
+                  const meta = getAlertSeverityMeta(alert.severity);
+                  const expanded = Boolean(expandedAlertIds[alert.id]);
+                  const windowLabel = formatAlertWindow(alert.onset, alert.expires);
+                  const toneClasses =
+                    meta.tone === 'rose'
+                      ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30'
+                      : meta.tone === 'orange'
+                      ? 'border-orange-300 dark:border-orange-800/80 bg-orange-50/70 dark:bg-orange-950/30'
+                      : 'border-amber-300 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/30';
+                  const iconColor =
+                    meta.tone === 'rose'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : meta.tone === 'orange'
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : 'text-amber-700 dark:text-amber-400';
+
+                  return (
+                    <div
+                      key={alert.id}
+                      className={`rounded-xl border p-3.5 transition-colors ${toneClasses}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAlertIds((prev) => ({
+                            ...prev,
+                            [alert.id]: !prev[alert.id],
+                          }))
+                        }
+                        className="w-full flex items-start justify-between gap-3 text-left cursor-pointer"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {alert.headline}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                              {meta.label}
+                              {windowLabel ? ` · ${windowLabel}` : ''}
+                              {alert.source === 'dwd_brightsky' ? ' · DWD' : ' · Modell-Hinweis'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0 mt-0.5">
+                          {expanded ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </span>
+                      </button>
+
+                      {expanded && (
+                        <div className="mt-2.5 pt-2.5 border-t border-slate-300/60 dark:border-slate-700/60 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+                          {alert.description && <p className="leading-relaxed">{alert.description}</p>}
+                          {alert.instruction && (
+                            <p className="font-medium text-slate-900 dark:text-slate-100">
+                              Handlungsempfehlung: {alert.instruction}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
+            {/* Current Weather Hero Card */}
+            {(() => {
+              const curMeta = getWmoWeatherMeta(snapshot.current.weatherCode, snapshot.current.isDay);
+              const firstDay = snapshot.daily[0];
+              return (
+                <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate">
+                          {[activeLocation.admin1, activeLocation.country].filter(Boolean).join(' · ') ||
+                            activeLocation.country}
+                        </span>
+                        <span>·</span>
+                        <span className="truncate">{snapshot.modelLabel}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {activeLocation.name}
+                        </h2>
+                        {activeLocation.isDefault && (
+                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                            Standard-Standort
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        {curMeta.label} · Gefühlt{' '}
+                        <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                          {formatTemp(snapshot.current.apparentTemperature, unit)}
+                        </span>
+                        {firstDay && (
+                          <>
+                            {' · '}H{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatTemp(firstDay.tempMax, unit, false)}
+                            </span>{' '}
+                            / T{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatTemp(firstDay.tempMin, unit, false)}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3.5 shrink-0">
+                      <WeatherIcon iconKey={curMeta.iconKey} className="w-12 h-12 shrink-0" />
+                      <div className="font-mono tabular-nums text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                        {formatTemp(snapshot.current.temperature, unit)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4 Key Metrics Strip */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        <span>Niederschlag</span>
+                      </div>
+                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {snapshot.current.precipitation.toFixed(1)} mm
+                        {firstDay && (
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            {' '}· {Math.round(firstDay.precipitationProbabilityMax)}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                        <span>Wind & Böen</span>
+                      </div>
+                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {Math.round(snapshot.current.windSpeed)} km/h{' '}
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          {formatWindDirection(snapshot.current.windDirection)} · Böen{' '}
+                          {Math.round(snapshot.current.windGusts)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <Compass className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                        <span>Luftfeuchtigkeit</span>
+                      </div>
+                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {Math.round(snapshot.current.humidity)}%{' '}
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          · Bewölkung {Math.round(snapshot.current.cloudCover)}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                        <span>Luftdruck</span>
+                      </div>
+                      <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {Math.round(snapshot.current.pressure)} hPa
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
+            {/* 24h Hourly Forecast Strip */}
+            <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  {hourlyDisplay.title}
+                </h3>
+                {hourlyDisplay.isFilteredDay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDayDate(null);
+                      onClearFocusDate();
+                    }}
+                    className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Zurück zu den nächsten 24 Std.
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-stretch gap-2 overflow-x-auto pb-1.5">
+                {hourlyDisplay.points.map((pt, idx) => {
+                  const meta = getWmoWeatherMeta(pt.weatherCode, pt.isDay);
+                  const hourLabel = formatClockHHMM(pt.time);
+                  const rainProb = Math.max(0, Math.min(100, Math.round(pt.precipitationProbability)));
+                  const isNow = !hourlyDisplay.isFilteredDay && idx === 0;
+                  return (
+                    <div
+                      key={pt.time}
+                      title={`${hourLabel} Uhr · ${meta.label} · Wind ${Math.round(pt.windSpeed)} km/h`}
+                      className={`w-[74px] shrink-0 rounded-lg border px-2 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center ${
+                        isNow
+                          ? 'border-emerald-600/50 bg-emerald-50/50 dark:bg-emerald-950/30'
+                          : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]'
+                      }`}
+                    >
+                      <span
+                        className={`text-[11px] font-mono tabular-nums ${
+                          isNow
+                            ? 'font-semibold text-emerald-800 dark:text-emerald-300'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {isNow ? 'Jetzt' : hourLabel}
+                      </span>
+
+                      <WeatherIcon iconKey={meta.iconKey} className="w-5 h-5" />
+
+                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {formatTemp(pt.temperature, unit, false)}
+                      </span>
+
+                      {/* Rain probability bar + mm */}
+                      <div className="w-full space-y-1">
+                        <div className="h-1 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-sky-500 dark:bg-sky-400 rounded-full"
+                            style={{ width: `${rainProb}%` }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-mono tabular-nums text-sky-700 dark:text-sky-400 leading-none">
+                          {rainProb}%
+                          {pt.precipitation >= 0.1 ? ` · ${pt.precipitation.toFixed(1)}` : ''}
+                        </div>
+                      </div>
+
+                      <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                        {Math.round(pt.windSpeed)} km/h
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 7-Day Forecast Table */}
+            <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  7-Tage-Vorhersage
+                </h3>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Tag anklicken für stündliche Details
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                {snapshot.daily.map((day) => {
+                  const meta = getWmoWeatherMeta(day.weatherCode, true);
+                  const isToday = day.date === todayKey;
+                  const isSelected = selectedDayDate === day.date;
+                  const weekday = getFullGermanWeekday(day.date);
+                  const span = Math.max(1, weekBounds.max - weekBounds.min);
+                  const leftPct = ((day.tempMin - weekBounds.min) / span) * 100;
+                  const widthPct = Math.max(6, ((day.tempMax - day.tempMin) / span) * 100);
+
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      onClick={() =>
+                        setSelectedDayDate((prev) => (prev === day.date ? null : day.date))
+                      }
+                      className={`w-full py-2.5 px-2.5 -mx-2.5 rounded-lg grid grid-cols-[minmax(120px,1.2fr)_32px_minmax(70px,0.8fr)_minmax(76px,0.8fr)_minmax(130px,1.4fr)] items-center gap-2 text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/35'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {isToday ? `Heute (${weekday})` : weekday}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {formatShortDateGerman(day.date)} · {meta.label}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-center">
+                        <WeatherIcon iconKey={meta.iconKey} className="w-5 h-5" />
+                      </div>
+
+                      <div className="font-mono tabular-nums text-xs text-sky-700 dark:text-sky-400">
+                        {Math.round(day.precipitationProbabilityMax)}%
+                        {day.precipitationSum >= 0.1 && (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {' '}· {day.precipitationSum.toFixed(1)} mm
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="hidden sm:flex items-center gap-1 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                        <Wind className="w-3 h-3 shrink-0" />
+                        <span>{Math.round(day.windGustsMax)} km/h</span>
+                      </div>
+
+                      <div className="flex items-center gap-2 col-span-2 sm:col-span-1">
+                        <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 w-8 text-right shrink-0">
+                          {formatTemp(day.tempMin, unit, false)}
+                        </span>
+                        <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 relative overflow-hidden">
+                          <div
+                            className="absolute inset-y-0 rounded-full bg-emerald-600 dark:bg-emerald-500"
+                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          />
+                        </div>
+                        <span className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 w-8 shrink-0">
+                          {formatTemp(day.tempMax, unit, false)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Bottom 2-Column Section: Sun & UV + Air Quality & Pollen */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Sun & UV Index Card */}
+              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Sonne & UV-Index
+                </h3>
+
+                {todayForecast && (() => {
+                  const daylight = formatDaylightDuration(
+                    todayForecast.sunrise,
+                    todayForecast.sunset
+                  );
+                  const currentUv = snapshot.airQuality?.uvIndex ?? null;
+                  const maxUv = todayForecast.uvIndexMax;
+                  const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
+                  const uvToneClass =
+                    uvMeta.tone === 'rose'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : uvMeta.tone === 'orange'
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : uvMeta.tone === 'amber'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-emerald-700 dark:text-emerald-400';
+
+                  return (
+                    <div className="space-y-4">
+                      {/* Sunrise / Sunset + Daylight bar */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                            <Sunrise className="w-4 h-4 text-amber-500" />
+                            <span>Aufgang</span>
+                            <span className="font-mono tabular-nums font-semibold">
+                              {formatClockHHMM(todayForecast.sunrise)}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                            <Sunset className="w-4 h-4 text-orange-500" />
+                            <span>Untergang</span>
+                            <span className="font-mono tabular-nums font-semibold">
+                              {formatClockHHMM(todayForecast.sunset)}
+                            </span>
+                          </span>
+                        </div>
+
+                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-amber-500 dark:bg-amber-400"
+                            style={{ width: `${Math.round(daylight.progress * 100)}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                          <span>Tageslänge</span>
+                          <span className="font-mono tabular-nums">{daylight.label}</span>
+                        </div>
+                      </div>
+
+                      {/* UV Index */}
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                            <Sun className="w-4 h-4 text-amber-500" />
+                            <span>UV-Index</span>
+                          </span>
+                          <span className={`text-xs font-semibold ${uvToneClass}`}>
+                            {uvMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-baseline gap-4 font-mono tabular-nums">
+                          {currentUv !== null && (
+                            <div className="text-xs text-slate-600 dark:text-slate-300">
+                              Aktuell:{' '}
+                              <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                {currentUv.toFixed(1)}
+                              </span>
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-600 dark:text-slate-300">
+                            Tagesmaximum:{' '}
+                            <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                              {maxUv.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {uvMeta.advice}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </section>
+
+              {/* Air Quality & Pollen Card */}
+              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Luftqualität & Pollenflug
+                </h3>
+
+                {snapshot.airQuality ? (() => {
+                  const aq = snapshot.airQuality;
+                  const eaqiMeta = getEaqiMeta(aq.europeanAqi);
+                  const eaqiColor =
+                    eaqiMeta.tone === 'rose'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : eaqiMeta.tone === 'orange'
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : eaqiMeta.tone === 'amber'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : eaqiMeta.tone === 'emerald'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400';
+
+                  return (
+                    <div className="space-y-4">
+                      {/* European AQI */}
+                      <div className="space-y-2">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                              {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
+                            </span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">EAQI</span>
+                          </div>
+                          <span className={`text-xs font-semibold ${eaqiColor}`}>
+                            {eaqiMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {eaqiMeta.description}
+                        </p>
+
+                        <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                          {[
+                            ['PM2.5', aq.pm25, 'µg/m³'],
+                            ['PM10', aq.pm10, 'µg/m³'],
+                            ['O₃', aq.ozone, 'µg/m³'],
+                            ['NO₂', aq.nitrogenDioxide, 'µg/m³'],
+                          ].map(([label, val, unitStr]) => (
+                            <div
+                              key={String(label)}
+                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-2 py-1.5"
+                            >
+                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                {label}
+                              </div>
+                              <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                {typeof val === 'number' ? val.toFixed(0) : '—'}
+                              </div>
+                              <div className="text-[9px] text-slate-400 dark:text-slate-500">
+                                {unitStr}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Pollen */}
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                          <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                          <span>Pollenflug (Europa)</span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5">
+                          {aq.pollen.map((item) => {
+                            const pMeta = getPollenLevelMeta(item.value);
+                            const pTone =
+                              pMeta.tone === 'rose'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : pMeta.tone === 'amber'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : pMeta.tone === 'emerald'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-400 dark:text-slate-500';
+                            return (
+                              <div
+                                key={item.key}
+                                className="flex items-center justify-between text-xs py-0.5 border-b border-slate-100 dark:border-slate-800/70"
+                              >
+                                <span className="text-slate-700 dark:text-slate-300">
+                                  {item.label}
+                                </span>
+                                <span className={`font-medium ${pTone}`}>{pMeta.label}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })() : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Luftqualitäts- und Pollenflugdaten sind für diesen Standort derzeit nicht verfügbar.
+                  </p>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

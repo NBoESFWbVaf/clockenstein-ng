@@ -9,7 +9,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .ics import compute_alarm_fire_times, get_effective_alarms
-from .storage import event_occurs_on_date, load_store, parse_dt
+from .storage import event_occurs_on_date, load_store, parse_dt, save_store
+from .weather import alert_meets_min_severity, fetch_weather_snapshot
 
 
 def send_desktop_notification(title: str, body: str) -> None:
@@ -162,8 +163,48 @@ def evaluate_due_notifications(
     return due_notifs
 
 
+def evaluate_weather_alerts(store: dict[str, Any]) -> list[tuple[str, str]]:
+    """Prueft aktive Unwetterwarnungen am Standard-Standort, wenn Wettermodul & Warnungen aktiv sind."""
+    settings = store.get("settings", {})
+    if not bool(settings.get("modules", {}).get("weather", False)):
+        return []
+    if not bool(settings.get("weather_alerts_enabled", True)):
+        return []
+    locs = store.get("weather_locations") or []
+    if not locs:
+        return []
+    default_loc = next((loc for loc in locs if loc.get("is_default")), locs[0])
+    try:
+        snap = fetch_weather_snapshot(default_loc)
+    except Exception:
+        return []
+
+    min_sev = str(settings.get("weather_alert_min_severity", "moderate"))
+    seen = store.setdefault("weather_seen_alerts", [])
+    seen_set = set(seen)
+    out: list[tuple[str, str]] = []
+    changed = False
+    for al in snap.get("alerts") or []:
+        aid = str(al.get("id") or "")
+        if not aid or aid in seen_set:
+            continue
+        if not alert_meets_min_severity(str(al.get("severity", "moderate")), min_sev):
+            continue
+        seen.append(aid)
+        seen_set.add(aid)
+        changed = True
+        headline = str(al.get("headline") or "Wetterwarnung")
+        desc = str(al.get("description") or f"Standort: {default_loc['name']}")
+        out.append((f"Wetterwarnung ({default_loc['name']}): {headline}", desc[:240]))
+    if changed:
+        store["weather_seen_alerts"] = seen[-200:]
+        save_store(store)
+    return out
+
+
 def run_agent_loop() -> None:
     fired: set[str] = set()
+    last_weather_check = 0.0
     print("clockenstein-ng-agent gestartet.", flush=True)
 
     while True:
@@ -171,6 +212,11 @@ def run_agent_loop() -> None:
         store = load_store()
         for title, body in evaluate_due_notifications(store, now, fired):
             send_desktop_notification(title, body)
+        now_mono = time.monotonic()
+        if now_mono - last_weather_check >= 900.0:
+            last_weather_check = now_mono
+            for title, body in evaluate_weather_alerts(store):
+                send_desktop_notification(title, body)
         time.sleep(20)
 
 

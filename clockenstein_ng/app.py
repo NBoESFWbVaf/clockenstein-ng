@@ -43,6 +43,7 @@ from .sync import (
     sync_source,
 )
 from .theme import apply_preferred_gtk3_theme, install_app_css
+from .weather import WeatherPage, alert_meets_min_severity, format_temp
 from .workspaces import ClocksPage, TasksPage, WorldClockPage
 
 
@@ -52,6 +53,7 @@ SECTION_TITLES = {
     "deck": "Deck Kanban",
     "clocks": "Wecker & Fokus-Timer",
     "worldclock": "Weltzeituhr & Zeitzonen-Planer",
+    "weather": "Wetter & Vorhersage",
     "settings": "Einstellungen",
 }
 
@@ -96,6 +98,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         GLib.timeout_add_seconds(60, self._on_minute_tick)
         GLib.timeout_add_seconds(3, self._on_startup_sync_once)
         GLib.timeout_add_seconds(600, self._on_periodic_sync_tick)
+        GLib.timeout_add_seconds(900, self._on_weather_poll_tick)
 
         self.refresh_all()
         # GTK 3: explizites show_all(), sonst bleibt das Fenster leer
@@ -245,6 +248,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             ("deck", "Deck Kanban", "view-grid-symbolic"),
             ("clocks", "Wecker & Timer", "alarm-symbolic"),
             ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
+            ("weather", "Wetter", "weather-few-clouds-symbolic"),
         ]
         for sec_id, label, icon_name in nav_items:
             row = Gtk.ListBoxRow()
@@ -355,6 +359,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_click_event=self.open_event_by_id,
             on_create_slot=lambda s, e: self.open_event_editor(None, (s, e)),
             on_move_event=self._on_move_event,
+            on_open_weather_date=self._on_open_weather_for_date,
         )
         self.tasks_page = TasksPage(
             get_store=lambda: self.store,
@@ -381,10 +386,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             on_mutate=self.persist_and_refresh,
             on_schedule_meeting=self._on_schedule_world_meeting,
         )
+        self.weather_page = WeatherPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_snapshot_updated=self._on_weather_snapshot_updated,
+        )
         self.settings_page = SettingsPage(
             parent_window=self,
             get_store=lambda: self.store,
-            on_settings_changed=self.persist_and_refresh,
+            on_settings_changed=self._on_settings_mutated,
             on_theme_changed=self._on_theme_setting_changed,
             on_sync_calendars=self._on_sync_calendars,
             on_reset_demo=self._on_reset_demo_data,
@@ -395,6 +405,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.stack.add_named(self.deck_page, "deck")
         self.stack.add_named(self.clocks_page, "clocks")
         self.stack.add_named(self.world_clock_page, "worldclock")
+        self.stack.add_named(self.weather_page, "weather")
         self.stack.add_named(self.settings_page, "settings")
 
         parent.pack_start(self.stack, True, True, 0)
@@ -412,15 +423,66 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.apply_theme()
         self.refresh_all()
 
+    def _on_settings_mutated(self) -> None:
+        self.persist_and_refresh()
+        if bool(self.store["settings"].get("modules", {}).get("weather", False)):
+            self.weather_page.refresh_default_location(force=False)
+
+    def _on_open_weather_for_date(self, date_iso: str) -> None:
+        if not bool(self.store["settings"].get("modules", {}).get("weather", False)):
+            return
+        self.weather_page.focus_date(date_iso)
+        self.switch_section("weather")
+
+    def _on_weather_snapshot_updated(self, loc_id: str, snap: dict[str, Any]) -> None:
+        default_loc = self.weather_page.get_default_location()
+        if default_loc and default_loc.get("id") == loc_id:
+            self.calendar_views.set_weather_snapshot(snap)
+            self._refresh_sidebar_badges()
+            if self.active_section == "calendar":
+                self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+            # Neue Unwetterwarnungen als Desktop-Benachrichtigung melden
+            settings = self.store.get("settings", {})
+            if bool(settings.get("modules", {}).get("weather", False)) and bool(
+                settings.get("weather_alerts_enabled", True)
+            ):
+                min_sev = str(settings.get("weather_alert_min_severity", "moderate"))
+                seen = self.store.setdefault("weather_seen_alerts", [])
+                seen_set = set(seen)
+                changed = False
+                for al in snap.get("alerts") or []:
+                    aid = str(al.get("id") or "")
+                    if not aid or aid in seen_set:
+                        continue
+                    if not alert_meets_min_severity(str(al.get("severity", "moderate")), min_sev):
+                        continue
+                    seen.append(aid)
+                    seen_set.add(aid)
+                    changed = True
+                    headline = str(al.get("headline") or "Wetterwarnung")
+                    desc = str(al.get("description") or f"Standort: {default_loc['name']}")
+                    send_desktop_notification(
+                        f"Wetterwarnung ({default_loc['name']}): {headline}",
+                        desc[:240],
+                    )
+                if changed:
+                    self.store["weather_seen_alerts"] = seen[-200:]
+                    save_store(self.store)
+
+    def _on_weather_poll_tick(self) -> bool:
+        if bool(self.store["settings"].get("modules", {}).get("weather", False)):
+            self.weather_page.refresh_default_location(force=True)
+        return True
+
     def _sync_module_visibility(self) -> None:
         mods = self.store["settings"].get("modules", {})
-        for mod_key in ("tasks", "deck", "clocks", "worldclock"):
-            enabled = bool(mods.get(mod_key, True))
+        for mod_key in ("tasks", "deck", "clocks", "worldclock", "weather"):
+            enabled = bool(mods.get(mod_key, mod_key != "weather"))
             row = self.nav_rows.get(mod_key)
             if row is not None:
                 row.set_visible(enabled)
-        if self.active_section in ("tasks", "deck", "clocks", "worldclock") and not bool(
-            mods.get(self.active_section, True)
+        if self.active_section in ("tasks", "deck", "clocks", "worldclock", "weather") and not bool(
+            mods.get(self.active_section, self.active_section != "weather")
         ):
             self.switch_section("calendar")
 
@@ -454,6 +516,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.active_section = section_id
         if section_id == "settings":
             self.settings_page.refresh()
+        elif section_id == "weather":
+            self.weather_page.refresh()
+            self.weather_page.refresh_active_location(force=False)
         if hasattr(self, "deck_page"):
             self.deck_page.set_active_foreground(section_id == "deck")
         self.stack.set_visible_child_name(section_id)
@@ -635,6 +700,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         if "deck" in self.nav_badges:
             self.nav_badges["deck"].set_text(str(open_deck_cards) if open_deck_cards else "")
         self.nav_badges["clocks"].set_text(str(active_alarms) if active_alarms else "")
+        if "weather" in self.nav_badges and hasattr(self, "weather_page"):
+            snap = self.weather_page.get_default_snapshot()
+            unit = str(self.store["settings"].get("weather_unit", "celsius"))
+            if snap and snap.get("current"):
+                self.nav_badges["weather"].set_text(
+                    format_temp(snap["current"].get("temperature"), unit, with_unit=False)
+                )
+            else:
+                self.nav_badges["weather"].set_text("")
 
     def _has_real_remote_sources(self) -> bool:
         for src in self.store.get("sources", []):
@@ -650,6 +724,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
     def _on_startup_sync_once(self) -> bool:
         if self._has_real_remote_sources():
             self._on_sync_calendars(silent=True)
+        if bool(self.store["settings"].get("modules", {}).get("weather", False)):
+            self.weather_page.refresh_default_location(force=False)
         return False
 
     def _on_periodic_sync_tick(self) -> bool:
@@ -1263,10 +1339,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._update_period_heading()
         self._update_timer_badge()
 
+        self.calendar_views.set_weather_snapshot(self.weather_page.get_default_snapshot())
         self.calendar_views.render(self.store, self.view_mode, self.selected_date)
         self.tasks_page.refresh()
         self.clocks_page.refresh()
         self.world_clock_page.refresh()
+        self.weather_page.refresh()
         self.settings_page.refresh()
 
 

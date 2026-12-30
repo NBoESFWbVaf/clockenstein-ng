@@ -2,6 +2,7 @@ export type WorkspaceSection =
   | 'calendar'
   | 'tasks'
   | 'deck'
+  | 'weather'
   | 'clocks'
   | 'worldclock'
   | 'install'
@@ -214,7 +215,7 @@ export interface WorldClockCity {
 
 export interface ActiveNotification {
   id: string;
-  kind: 'event' | 'alarm' | 'timer';
+  kind: 'event' | 'alarm' | 'timer' | 'weather';
   title: string;
   subtitle: string;
   triggeredAt: string;
@@ -225,9 +226,108 @@ export interface ActiveNotification {
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type WeatherAlertSeverity = 'minor' | 'moderate' | 'severe' | 'extreme';
+
+export type WeatherUnit = 'celsius' | 'fahrenheit';
+
+export interface WeatherLocation {
+  id: string;
+  name: string;
+  admin1?: string;
+  country: string;
+  countryCode?: string;
+  latitude: number;
+  longitude: number;
+  timeZone?: string;
+  isDefault: boolean;
+}
+
+export interface WeatherCurrent {
+  time: string;
+  temperature: number;
+  apparentTemperature: number;
+  humidity: number;
+  pressure: number;
+  cloudCover: number;
+  precipitation: number;
+  weatherCode: number;
+  isDay: boolean;
+  windSpeed: number;
+  windGusts: number;
+  windDirection: number;
+}
+
+export interface WeatherHourlyPoint {
+  time: string; // YYYY-MM-DDTHH:mm
+  temperature: number;
+  apparentTemperature: number;
+  precipitationProbability: number;
+  precipitation: number;
+  weatherCode: number;
+  windSpeed: number;
+  windGusts: number;
+  uvIndex: number;
+  isDay: boolean;
+}
+
+export interface WeatherDailyForecast {
+  date: string; // YYYY-MM-DD
+  weatherCode: number;
+  tempMax: number;
+  tempMin: number;
+  sunrise: string; // ISO
+  sunset: string; // ISO
+  uvIndexMax: number;
+  precipitationSum: number;
+  precipitationProbabilityMax: number;
+  windSpeedMax: number;
+  windGustsMax: number;
+}
+
+export interface WeatherPollenItem {
+  key: 'alder' | 'birch' | 'grass' | 'mugwort' | 'olive' | 'ragweed';
+  label: string;
+  value: number | null; // grains/m³
+}
+
+export interface WeatherAirQuality {
+  europeanAqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+  ozone: number | null;
+  nitrogenDioxide: number | null;
+  uvIndex: number | null;
+  pollen: WeatherPollenItem[];
+}
+
+export interface WeatherAlert {
+  id: string;
+  severity: WeatherAlertSeverity;
+  event: string;
+  headline: string;
+  description: string;
+  instruction?: string;
+  onset?: string;
+  expires?: string;
+  source: 'dwd_brightsky' | 'open_meteo_wmo';
+}
+
+export interface WeatherSnapshot {
+  locationId: string;
+  fetchedAt: string;
+  timeZone: string;
+  modelLabel: string;
+  current: WeatherCurrent;
+  hourly: WeatherHourlyPoint[];
+  daily: WeatherDailyForecast[];
+  airQuality: WeatherAirQuality | null;
+  alerts: WeatherAlert[];
+}
+
 export interface ModuleSettings {
   tasks: boolean;
   deck: boolean;
+  weather: boolean;
   clocks: boolean;
   worldclock: boolean;
 }
@@ -247,5 +347,9 @@ export interface AppSettings {
   showDescriptionAgenda: boolean;
   sidebarCalendarCount: 1 | 3;
   sidebarWidth: number;
+  weatherShowInCalendar: boolean;
+  weatherAlertsEnabled: boolean;
+  weatherAlertMinSeverity: WeatherAlertSeverity;
+  weatherUnit: WeatherUnit;
   modules: ModuleSettings;
 }

@@ -1,21 +1,26 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
   Calendar as CalendarIcon,
   CheckSquare,
   CloudOff,
+  CloudSun,
   Download,
   Globe,
   LayoutGrid,
+  Loader2,
   Lock,
+  MapPin,
   Monitor,
   Moon,
   Palette,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Shuffle,
   SlidersHorizontal,
+  Star,
   Sun,
   Trash2,
   Upload,
@@ -29,14 +34,48 @@ import {
   ModuleSettings,
   TaskItem,
   ThemeMode,
+  WeatherAlertSeverity,
+  WeatherLocation,
+  WeatherUnit,
 } from '../types/clockenstein';
 import {
   exportEventsToIcs,
   parseIcsComponents,
   triggerFileDownload,
 } from '../utils/icsUtils';
+import {
+  searchWeatherLocations,
+  type WeatherGeocodingResult,
+} from '../utils/weatherService';
 
-type SettingsTab = 'modules' | 'appearance' | 'calendars';
+type SettingsTab = 'modules' | 'appearance' | 'calendars' | 'weather';
+
+interface ToggleSwitchProps {
+  checked: boolean;
+  onToggle: () => void;
+  ariaLabel: string;
+}
+
+const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onToggle, ariaLabel }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    onClick={onToggle}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
+      checked
+        ? 'bg-emerald-700 dark:bg-emerald-600'
+        : 'bg-slate-300 dark:bg-slate-700'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+        checked ? 'translate-x-6' : 'translate-x-1'
+      }`}
+    />
+  </button>
+);
 
 interface SettingsWorkspaceProps {
   settings: AppSettings;
@@ -45,6 +84,10 @@ interface SettingsWorkspaceProps {
   events: CalendarEvent[];
   tasks: TaskItem[];
   isSyncingAll: boolean;
+  weatherLocations: WeatherLocation[];
+  onAddWeatherLocation: (loc: Omit<WeatherLocation, 'isDefault'>) => void;
+  onRemoveWeatherLocation: (locationId: string) => void;
+  onSetDefaultWeatherLocation: (locationId: string) => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onToggleSourceVisibility: (sourceId: string) => void;
   onAddSource: (source: CalendarSource) => void;
@@ -71,6 +114,10 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   events,
   tasks,
   isSyncingAll,
+  weatherLocations,
+  onAddWeatherLocation,
+  onRemoveWeatherLocation,
+  onSetDefaultWeatherLocation,
   onUpdateSettings,
   onToggleSourceVisibility,
   onAddSource,
@@ -93,8 +140,50 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   const [discoveredCalendars, setDiscoveredCalendars] = useState<
     { name: string; url: string; color: string; readOnly: boolean }[]
   >([]);
+  const [weatherQuery, setWeatherQuery] = useState('');
+  const [weatherResults, setWeatherResults] = useState<WeatherGeocodingResult[]>([]);
+  const [weatherSearching, setWeatherSearching] = useState(false);
+  const [weatherSearchErr, setWeatherSearchErr] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // If Weather module is turned off while viewing the Weather settings tab, fall back cleanly
+  useEffect(() => {
+    if (activeTab === 'weather' && !settings.modules.weather) {
+      setActiveTab('modules');
+    }
+  }, [activeTab, settings.modules.weather]);
+
+  // Debounced geocoding search inside Weather settings tab
+  useEffect(() => {
+    if (activeTab !== 'weather') return;
+    const q = weatherQuery.trim();
+    if (q.length < 2) {
+      setWeatherResults([]);
+      setWeatherSearchErr(null);
+      setWeatherSearching(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setWeatherSearching(true);
+    setWeatherSearchErr(null);
+    const tid = window.setTimeout(async () => {
+      try {
+        const list = await searchWeatherLocations(q, ctrl.signal);
+        setWeatherResults(list);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setWeatherSearchErr(err instanceof Error ? err.message : 'Ortssuche fehlgeschlagen.');
+        }
+      } finally {
+        setWeatherSearching(false);
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(tid);
+      ctrl.abort();
+    };
+  }, [activeTab, weatherQuery]);
 
   const showStatus = (msg: string) => {
     setStatusMessage(msg);
@@ -269,7 +358,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
     {
       id: 'modules',
       label: 'Module',
-      subtitle: 'Aufgaben, Deck, Wecker, Weltzeit',
+      subtitle: 'Aufgaben, Deck, Wetter, Uhren',
       icon: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
     },
     {
@@ -284,6 +373,16 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
       subtitle: 'Quellen, Nextcloud, .ics',
       icon: <CalendarIcon className="w-4 h-4 shrink-0" />,
     },
+    ...(settings.modules.weather
+      ? [
+          {
+            id: 'weather' as SettingsTab,
+            label: 'Wetter',
+            subtitle: 'Standorte, Warnungen, Einheit',
+            icon: <CloudSun className="w-4 h-4 shrink-0" />,
+          },
+        ]
+      : []),
   ];
 
   const moduleRows: {
@@ -303,6 +402,12 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
       title: 'Deck Kanban (Nextcloud Deck)',
       description: 'Kanban-Boards mit Spalten, WIP-Splits („Zu klären“), Spaltengruppe, Markdown-Editor, Suche & GOA-Sync.',
       icon: <LayoutGrid className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
+    },
+    {
+      key: 'weather',
+      title: 'Wetter & Vorhersage (Open-Meteo / DWD)',
+      description: 'Aktuelles Wetter, 24h- & 7-Tage-Prognose, Pollenflug, Luftqualität, Unwetterwarnungen sowie kompakte Kalender-Vorschau. Standardmäßig deaktiviert.',
+      icon: <CloudSun className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
     },
     {
       key: 'clocks',
@@ -398,7 +503,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   Zuschaltbare Module
                 </h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                  Alle Module sind standardmäßig aktiv. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten.
+                  Wähle aus, welche Bereiche in der Seitenleiste erscheinen. Deaktivierte Module senden keine Hintergrundabfragen; bestehende Daten bleiben erhalten.
                 </p>
               </div>
 
@@ -406,8 +511,9 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                 {moduleRows.map((mod) => {
                   const enabled = settings.modules[mod.key];
                   return (
-                    <label
+                    <div
                       key={mod.key}
+                      onClick={() => toggleModule(mod.key)}
                       className="flex items-center justify-between gap-4 p-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
                     >
                       <div className="flex items-start gap-3 min-w-0">
@@ -424,24 +530,14 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={enabled}
-                        onClick={() => toggleModule(mod.key)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          enabled
-                            ? 'bg-emerald-700 dark:bg-emerald-600'
-                            : 'bg-slate-300 dark:bg-slate-700'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                            enabled ? 'translate-x-6' : 'translate-x-1'
-                          }`}
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <ToggleSwitch
+                          checked={enabled}
+                          onToggle={() => toggleModule(mod.key)}
+                          ariaLabel={mod.title}
                         />
-                      </button>
-                    </label>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -517,17 +613,32 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   })}
                 </div>
 
-                <label className="flex items-center gap-2.5 pt-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.preferGtk3Theme}
-                    onChange={(e) => onUpdateSettings({ preferGtk3Theme: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"
-                  />
-                  <span className="text-sm text-slate-800 dark:text-slate-200">
-                    GTK3-Systemtheme vor Desktop-Portalen priorisieren
-                  </span>
-                </label>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                  <div
+                    onClick={() =>
+                      onUpdateSettings({ preferGtk3Theme: !settings.preferGtk3Theme })
+                    }
+                    className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        GTK3-Systemtheme priorisieren
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        GTK3-Systemtheme vor Desktop-Portalen bevorzugen
+                      </div>
+                    </div>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ToggleSwitch
+                        checked={settings.preferGtk3Theme}
+                        onToggle={() =>
+                          onUpdateSettings({ preferGtk3Theme: !settings.preferGtk3Theme })
+                        }
+                        ariaLabel="GTK3-Systemtheme vor Desktop-Portalen priorisieren"
+                      />
+                    </div>
+                  </div>
+                </div>
               </section>
 
               <section className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-4">
@@ -661,74 +772,58 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   </select>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
-                  <label className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer">
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        Wochenende in der Wochenansicht einklappen
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                  {(
+                    [
+                      {
+                        key: 'collapseWeekend' as const,
+                        title: 'Wochenende in der Wochenansicht einklappen',
+                        sub: 'Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)',
+                        checked: Boolean(settings.collapseWeekend),
+                      },
+                      {
+                        key: 'collapseOffHours' as const,
+                        title: 'Randzeiten einklappen',
+                        sub: 'Zeiten außerhalb der Kernarbeitszeiten in Tages- und Wochenansicht einklappen',
+                        checked: Boolean(settings.collapseOffHours),
+                      },
+                      {
+                        key: 'showWeekNumbers' as const,
+                        title: 'Kalenderwochen (KW) anzeigen',
+                        sub: 'Kalenderwochen in Monats-, Jahres- und 3-Monats-Ansicht einblenden',
+                        checked: Boolean(settings.showWeekNumbers),
+                      },
+                      {
+                        key: 'soundEnabled' as const,
+                        title: 'Hinweistöne aktivieren',
+                        sub: 'Akustische Signale für Erinnerungen, Wecker, Timer und Warnungen abspielen',
+                        checked: Boolean(settings.soundEnabled),
+                      },
+                    ]
+                  ).map((item) => (
+                    <div
+                      key={item.key}
+                      onClick={() => onUpdateSettings({ [item.key]: !item.checked })}
+                      className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {item.title}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {item.sub}
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Samstag und Sonntag in der Wochenansicht standardmäßig einklappen (auf Klick aufklappbar)
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <ToggleSwitch
+                          checked={item.checked}
+                          onToggle={() => onUpdateSettings({ [item.key]: !item.checked })}
+                          ariaLabel={item.title}
+                        />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={Boolean(settings.collapseWeekend)}
-                      aria-label="Samstag und Sonntag in der Wochenansicht einklappen"
-                      onClick={() =>
-                        onUpdateSettings({ collapseWeekend: !settings.collapseWeekend })
-                      }
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                        settings.collapseWeekend
-                          ? 'bg-emerald-700 dark:bg-emerald-600'
-                          : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          settings.collapseWeekend ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </label>
+                  ))}
                 </div>
-
-                <label className="flex items-center gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.collapseOffHours}
-                    onChange={(e) => onUpdateSettings({ collapseOffHours: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"
-                  />
-                  <span className="text-sm text-slate-800 dark:text-slate-200">
-                    Zeiten außerhalb der Kernzeiten in Tages- und Wochenansicht einklappen
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.showWeekNumbers}
-                    onChange={(e) => onUpdateSettings({ showWeekNumbers: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"
-                  />
-                  <span className="text-sm text-slate-800 dark:text-slate-200">
-                    Kalenderwochen (KW) in Monats-, Jahres- und 3-Monats-Ansicht anzeigen
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.soundEnabled}
-                    onChange={(e) => onUpdateSettings({ soundEnabled: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-600 text-emerald-700 focus:ring-emerald-600"
-                  />
-                  <span className="text-sm text-slate-800 dark:text-slate-200">
-                    Hinweistöne für Erinnerungen, Wecker und Timer aktivieren
-                  </span>
-                </label>
               </section>
 
               <section className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
@@ -763,8 +858,9 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   ).map((item) => {
                     const active = settings[item.key];
                     return (
-                      <label
+                      <div
                         key={item.key}
+                        onClick={() => onUpdateSettings({ [item.key]: !active })}
                         className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
@@ -775,25 +871,14 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                             {item.sub}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={active}
-                          aria-label={`Beschreibung in ${item.title} anzeigen`}
-                          onClick={() => onUpdateSettings({ [item.key]: !active })}
-                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-emerald-700 dark:bg-emerald-600'
-                              : 'bg-slate-300 dark:bg-slate-700'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                              active ? 'translate-x-6' : 'translate-x-1'
-                            }`}
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <ToggleSwitch
+                            checked={active}
+                            onToggle={() => onUpdateSettings({ [item.key]: !active })}
+                            ariaLabel={`Beschreibung in ${item.title} anzeigen`}
                           />
-                        </button>
-                      </label>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -835,34 +920,18 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                         key={src.id}
                         className="p-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
-                        <button
-                          type="button"
+                        <div
                           onClick={() => onToggleSourceVisibility(src.id)}
                           className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <span
-                            className="w-4 h-4 rounded shrink-0 flex items-center justify-center border transition-colors"
+                            aria-hidden="true"
+                            className="w-3 h-3 rounded-full shrink-0"
                             style={{
-                              backgroundColor: src.visible ? src.color : 'transparent',
-                              borderColor: src.color,
+                              backgroundColor: src.color,
+                              opacity: src.visible ? 1 : 0.35,
                             }}
-                          >
-                            {src.visible && (
-                              <svg
-                                viewBox="0 0 12 12"
-                                className="w-2.5 h-2.5 text-white"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                              >
-                                <path
-                                  d="M2.5 6.5L5 9L9.5 3.5"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                />
-                              </svg>
-                            )}
-                          </span>
+                          />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span
@@ -888,9 +957,9 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                               {isOffline ? ' · Offline (Nur-Lesen)' : ''}
                             </div>
                           </div>
-                        </button>
+                        </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0">
                           {src.provider !== 'local' && (
                             <button
                               type="button"
@@ -900,6 +969,11 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                               {isOffline ? 'Verbinden' : 'Offline-Cache'}
                             </button>
                           )}
+                          <ToggleSwitch
+                            checked={src.visible}
+                            onToggle={() => onToggleSourceVisibility(src.id)}
+                            ariaLabel={`Kalender ${src.name} ein- oder ausblenden`}
+                          />
                           {sources.length > 1 && (
                             <button
                               type="button"
@@ -1133,6 +1207,287 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Beispieldaten zurücksetzen</span>
                   </button>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 4: WETTER (erscheint dynamisch nur bei aktiviertem Wettermodul) */}
+          {activeTab === 'weather' && settings.modules.weather && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                  Wetter &amp; Vorhersage
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  Datenquelle: Open-Meteo (DWD ICON) &amp; Bright Sky DWD-Warnungen ohne API-Schlüssel.
+                </p>
+              </div>
+
+              {/* Verhalten & Benachrichtigungen */}
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Anzeige &amp; Warnungen
+                </h4>
+
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                  <div
+                    onClick={() =>
+                      onUpdateSettings({
+                        weatherShowInCalendar: !settings.weatherShowInCalendar,
+                      })
+                    }
+                    className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        Kompakte Wettervorschau im Kalender anzeigen
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Zeigt Icon, Höchst-/Tiefsttemperatur und Regenwahrscheinlichkeit des Standard-Standorts in Tages-, Wochen- und Monatsansicht.
+                      </div>
+                    </div>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ToggleSwitch
+                        checked={settings.weatherShowInCalendar}
+                        onToggle={() =>
+                          onUpdateSettings({
+                            weatherShowInCalendar: !settings.weatherShowInCalendar,
+                          })
+                        }
+                        ariaLabel="Kompakte Wettervorschau im Kalender anzeigen"
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() =>
+                      onUpdateSettings({
+                        weatherAlertsEnabled: !settings.weatherAlertsEnabled,
+                      })
+                    }
+                    className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        Desktop-Benachrichtigungen bei Unwetterwarnungen
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Informiert automatisch bei neuen amtlichen DWD- oder Unwetterwarnungen für den Standard-Standort.
+                      </div>
+                    </div>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ToggleSwitch
+                        checked={settings.weatherAlertsEnabled}
+                        onToggle={() =>
+                          onUpdateSettings({
+                            weatherAlertsEnabled: !settings.weatherAlertsEnabled,
+                          })
+                        }
+                        ariaLabel="Desktop-Benachrichtigungen bei Unwetterwarnungen"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] space-y-2">
+                    <label
+                      htmlFor="weather-min-severity"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      Mindest-Warnstufe für Benachrichtigungen
+                    </label>
+                    <select
+                      id="weather-min-severity"
+                      disabled={!settings.weatherAlertsEnabled}
+                      value={settings.weatherAlertMinSeverity}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          weatherAlertMinSeverity: e.target.value as WeatherAlertSeverity,
+                        })
+                      }
+                      className={`${inputClass} w-full disabled:opacity-50`}
+                    >
+                      <option value="minor">Ab Stufe 1 (Wetterwarnung)</option>
+                      <option value="moderate">Ab Stufe 2 (Markantes Wetter)</option>
+                      <option value="severe">Ab Stufe 3 (Unwetter)</option>
+                      <option value="extreme">Nur Stufe 4 (Extremes Unwetter)</option>
+                    </select>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] space-y-2">
+                    <label
+                      htmlFor="weather-unit-select"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      Temperatureinheit
+                    </label>
+                    <select
+                      id="weather-unit-select"
+                      value={settings.weatherUnit}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          weatherUnit: e.target.value as WeatherUnit,
+                        })
+                      }
+                      className={`${inputClass} w-full`}
+                    >
+                      <option value="celsius">Grad Celsius (°C)</option>
+                      <option value="fahrenheit">Grad Fahrenheit (°F)</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              {/* Gespeicherte Standorte */}
+              <section className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Gespeicherte Standorte
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Der mit einem Stern markierte Standard-Standort wird für die Kalender-Vorschau und Unwetterwarnungen verwendet.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                  {weatherLocations.map((loc) => (
+                    <div
+                      key={loc.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {loc.name}
+                            </span>
+                            {loc.isDefault && (
+                              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                Standard
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {[loc.admin1, loc.country].filter(Boolean).join(' · ')} ·{' '}
+                            <span className="font-mono tabular-nums">
+                              {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onSetDefaultWeatherLocation(loc.id)}
+                          disabled={loc.isDefault}
+                          title={
+                            loc.isDefault
+                              ? 'Aktueller Standard-Standort'
+                              : 'Als Standard-Standort festlegen'
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                            loc.isDefault
+                              ? 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 ${
+                              loc.isDefault ? 'fill-amber-500 text-amber-500' : ''
+                            }`}
+                          />
+                          <span>{loc.isDefault ? 'Standard' : 'Als Standard'}</span>
+                        </button>
+                        {weatherLocations.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`${loc.name} entfernen`}
+                            onClick={() => onRemoveWeatherLocation(loc.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Ort suchen & hinzufügen */}
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Weiteren Standort hinzufügen
+                  </div>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={weatherQuery}
+                      onChange={(e) => setWeatherQuery(e.target.value)}
+                      placeholder="Stadt oder Ort suchen (z. B. Köln, München, Wien)..."
+                      className={`${inputClass} w-full pl-9`}
+                    />
+                  </div>
+
+                  {weatherSearching && (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Suche Orte…</span>
+                    </div>
+                  )}
+
+                  {weatherSearchErr && (
+                    <div className="text-xs text-rose-600 dark:text-rose-400">
+                      {weatherSearchErr}
+                    </div>
+                  )}
+
+                  {!weatherSearching && weatherResults.length > 0 && (
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                      {weatherResults.map((res) => {
+                        const exists = weatherLocations.some((l) => l.id === res.id);
+                        return (
+                          <button
+                            key={res.id}
+                            type="button"
+                            disabled={exists}
+                            onClick={() => {
+                              onAddWeatherLocation({
+                                id: res.id,
+                                name: res.name,
+                                admin1: res.admin1,
+                                country: res.country,
+                                countryCode: res.countryCode,
+                                latitude: res.latitude,
+                                longitude: res.longitude,
+                                timeZone: res.timeZone,
+                              });
+                              setWeatherQuery('');
+                              setWeatherResults([]);
+                              showStatus(`Standort „${res.name}“ wurde hinzugefügt.`);
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-50 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {res.name}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {[res.admin1, res.country].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                              {exists ? 'Gespeichert' : '+ Hinzufügen'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </section>
             </div>
