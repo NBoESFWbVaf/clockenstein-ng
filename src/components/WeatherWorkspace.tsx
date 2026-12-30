@@ -8,16 +8,17 @@ import {
   Droplets,
   Flower2,
   Gauge,
+  GripVertical,
   Loader2,
   MapPin,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Star,
   Sun,
   Sunrise,
   Sunset,
-  Trash2,
   Wind,
   X,
 } from 'lucide-react';
@@ -61,6 +62,130 @@ const WEATHER_ABBR_HELP: Record<string, string> = {
   POLLEN:
     'Pollenkonzentration in der Luft (Pollenkörner pro Kubikmeter): Keine (< 1), Gering (1–14), Mäßig (15–59), Hoch (≥ 60).',
 };
+
+type WeatherWidgetId = 'current' | 'sun_uv' | 'air_quality' | 'hourly' | 'daily';
+
+type WeatherDropTarget =
+  | { kind: 'row'; rowIndex: number }
+  | { kind: 'col'; rowIndex: number; colIndex: number };
+
+const WEATHER_LAYOUT_STORAGE_KEY = 'clockenstein_ng_weather_layout_v1';
+
+const ALL_WEATHER_WIDGET_IDS: WeatherWidgetId[] = [
+  'current',
+  'sun_uv',
+  'air_quality',
+  'hourly',
+  'daily',
+];
+
+const DEFAULT_WEATHER_LAYOUT: WeatherWidgetId[][] = [
+  ['current', 'sun_uv', 'air_quality'],
+  ['hourly'],
+  ['daily'],
+];
+
+function normalizeWeatherLayout(raw: unknown): WeatherWidgetId[][] {
+  const validSet = new Set<string>(ALL_WEATHER_WIDGET_IDS);
+  const seen = new Set<WeatherWidgetId>();
+  const rows: WeatherWidgetId[][] = [];
+
+  if (Array.isArray(raw)) {
+    for (const row of raw) {
+      if (!Array.isArray(row)) continue;
+      const cleanRow: WeatherWidgetId[] = [];
+      for (const item of row) {
+        if (typeof item === 'string' && validSet.has(item)) {
+          const id = item as WeatherWidgetId;
+          if (!seen.has(id)) {
+            seen.add(id);
+            cleanRow.push(id);
+          }
+        }
+      }
+      if (cleanRow.length > 0) {
+        rows.push(cleanRow);
+      }
+    }
+  }
+
+  for (const id of ALL_WEATHER_WIDGET_IDS) {
+    if (!seen.has(id)) {
+      rows.push([id]);
+    }
+  }
+
+  return rows.length > 0 ? rows : DEFAULT_WEATHER_LAYOUT.map((r) => [...r]);
+}
+
+function isDefaultWeatherLayout(layout: WeatherWidgetId[][]): boolean {
+  if (layout.length !== DEFAULT_WEATHER_LAYOUT.length) return false;
+  return layout.every(
+    (row, rIdx) =>
+      row.length === DEFAULT_WEATHER_LAYOUT[rIdx].length &&
+      row.every((id, cIdx) => id === DEFAULT_WEATHER_LAYOUT[rIdx][cIdx])
+  );
+}
+
+function moveWeatherWidget(
+  layout: WeatherWidgetId[][],
+  widgetId: WeatherWidgetId,
+  target: WeatherDropTarget
+): WeatherWidgetId[][] {
+  let fromRow = -1;
+  let fromCol = -1;
+  for (let r = 0; r < layout.length; r++) {
+    const c = layout[r].indexOf(widgetId);
+    if (c !== -1) {
+      fromRow = r;
+      fromCol = c;
+      break;
+    }
+  }
+  if (fromRow === -1) return layout;
+
+  const next = layout.map((r) => [...r]);
+  const removedSingleRow = next[fromRow].length === 1;
+
+  if (target.kind === 'row') {
+    if (removedSingleRow && (target.rowIndex === fromRow || target.rowIndex === fromRow + 1)) {
+      return layout;
+    }
+    next[fromRow].splice(fromCol, 1);
+    let insertAt = target.rowIndex;
+    if (removedSingleRow) {
+      next.splice(fromRow, 1);
+      if (fromRow < insertAt) insertAt -= 1;
+    }
+    insertAt = Math.max(0, Math.min(next.length, insertAt));
+    next.splice(insertAt, 0, [widgetId]);
+    return next;
+  }
+
+  // target.kind === 'col'
+  let targetRow = target.rowIndex;
+  let targetCol = target.colIndex;
+  if (fromRow === targetRow) {
+    if (targetCol === fromCol || targetCol === fromCol + 1) {
+      return layout;
+    }
+    next[fromRow].splice(fromCol, 1);
+    if (fromCol < targetCol) targetCol -= 1;
+    targetCol = Math.max(0, Math.min(next[fromRow].length, targetCol));
+    next[fromRow].splice(targetCol, 0, widgetId);
+    return next;
+  }
+
+  next[fromRow].splice(fromCol, 1);
+  if (removedSingleRow) {
+    next.splice(fromRow, 1);
+    if (fromRow < targetRow) targetRow -= 1;
+  }
+  targetRow = Math.max(0, Math.min(next.length - 1, targetRow));
+  targetCol = Math.max(0, Math.min(next[targetRow].length, targetCol));
+  next[targetRow].splice(targetCol, 0, widgetId);
+  return next;
+}
 
 interface WeatherWorkspaceProps {
   locations: WeatherLocation[];
@@ -157,6 +282,64 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   );
   const [selectedDayDate, setSelectedDayDate] = useState<string | null>(focusDate);
   const [expandedAlertIds, setExpandedAlertIds] = useState<Record<string, boolean>>({});
+
+  // Draggable row/column grid layout state (persisted locally)
+  const [widgetLayout, setWidgetLayout] = useState<WeatherWidgetId[][]>(() => {
+    try {
+      const saved = window.localStorage.getItem(WEATHER_LAYOUT_STORAGE_KEY);
+      if (saved) return normalizeWeatherLayout(JSON.parse(saved));
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_WEATHER_LAYOUT.map((r) => [...r]);
+  });
+  const [draggingWidgetId, setDraggingWidgetId] = useState<WeatherWidgetId | null>(null);
+  const [dropTarget, setDropTarget] = useState<WeatherDropTarget | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WEATHER_LAYOUT_STORAGE_KEY, JSON.stringify(widgetLayout));
+    } catch {
+      // ignore storage errors
+    }
+  }, [widgetLayout]);
+
+  const isCustomLayout = useMemo(() => !isDefaultWeatherLayout(widgetLayout), [widgetLayout]);
+
+  const handleWidgetDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    widgetId: WeatherWidgetId
+  ) => {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', widgetId);
+    setDraggingWidgetId(widgetId);
+    setDropTarget(null);
+  };
+
+  const handleWidgetDragEnd = () => {
+    setDraggingWidgetId(null);
+    setDropTarget(null);
+  };
+
+  const handleDropOnTarget = (e: React.DragEvent<HTMLElement>, target: WeatherDropTarget) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rawId = (e.dataTransfer.getData('text/plain') || draggingWidgetId || '') as WeatherWidgetId;
+    if (ALL_WEATHER_WIDGET_IDS.includes(rawId)) {
+      setWidgetLayout((prev) => moveWeatherWidget(prev, rawId, target));
+    }
+    setDraggingWidgetId(null);
+    setDropTarget(null);
+  };
+
+  const isSameDropTarget = (a: WeatherDropTarget | null, b: WeatherDropTarget): boolean => {
+    if (!a || a.kind !== b.kind) return false;
+    if (a.kind === 'row' && b.kind === 'row') return a.rowIndex === b.rowIndex;
+    if (a.kind === 'col' && b.kind === 'col') {
+      return a.rowIndex === b.rowIndex && a.colIndex === b.colIndex;
+    }
+    return false;
+  };
 
   // Inline location search state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -416,6 +599,18 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
           <span>Ort hinzufügen</span>
         </button>
 
+        {isCustomLayout && (
+          <button
+            type="button"
+            onClick={() => setWidgetLayout(DEFAULT_WEATHER_LAYOUT.map((r) => [...r]))}
+            title="Spalten-Anordnung auf Standard zurücksetzen"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Standard-Anordnung</span>
+          </button>
+        )}
+
         {/* Inline Open-Meteo Geocoding Search inside Sidebar */}
         {searchOpen && (
           <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
@@ -671,223 +866,185 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
               </section>
             )}
 
-            {/* Top 3-Column Row: Current Weather | Sun & UV | Air Quality & Pollen */}
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1.05fr)] gap-4 items-stretch">
-              {/* Column 1: Current Weather Hero Card */}
-              {(() => {
-                const curMeta = getWmoWeatherMeta(snapshot.current.weatherCode, snapshot.current.isDay);
-                const firstDay = snapshot.daily[0];
-                return (
-                  <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-4">
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                            <span className="truncate">
-                              {[activeLocation.admin1, activeLocation.country].filter(Boolean).join(' · ') ||
-                                activeLocation.country}
-                            </span>
+            {/* Rearrangeable Row/Column Grid with explicit row-gaps and column-gaps */}
+            {(() => {
+              const renderDragHandle = (title: string) => (
+                <span
+                  title={`${title} mit der Maus verschieben`}
+                  aria-label={`${title} verschieben`}
+                  className="inline-flex items-center justify-center p-1 -mr-1 rounded text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
+              );
+
+              const renderWidgetCard = (widgetId: WeatherWidgetId, rowCols: number) => {
+                if (widgetId === 'current') {
+                  const curMeta = getWmoWeatherMeta(snapshot.current.weatherCode, snapshot.current.isDay);
+                  const firstDay = snapshot.daily[0];
+                  return (
+                    <div className="flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                              <span className="truncate">
+                                {[activeLocation.admin1, activeLocation.country].filter(Boolean).join(' · ') ||
+                                  activeLocation.country}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {activeLocation.name}
+                              </h2>
+                              {activeLocation.isDefault && (
+                                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                  Standard
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              title={WEATHER_ABBR_HELP.MODEL}
+                              className="text-[11px] text-slate-400 dark:text-slate-500 truncate cursor-help"
+                            >
+                              {snapshot.modelLabel}
+                            </div>
                           </div>
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {activeLocation.name}
-                            </h2>
-                            {activeLocation.isDefault && (
-                              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                                Standard
+
+                          <div className="flex items-start gap-2 shrink-0">
+                            <div className="flex items-center gap-2.5">
+                              <WeatherIcon iconKey={curMeta.iconKey} className="w-14 h-14 shrink-0" />
+                              <div className="font-mono tabular-nums text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                                {formatTemp(snapshot.current.temperature, unit)}
+                              </div>
+                            </div>
+                            {renderDragHandle('Aktuelles Wetter')}
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{curMeta.label}</span>
+                          {' · '}Gefühlt{' '}
+                          <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                            {formatTemp(snapshot.current.apparentTemperature, unit)}
+                          </span>
+                          {firstDay && (
+                            <span title={WEATHER_ABBR_HELP.HT} className="cursor-help">
+                              {' · '}
+                              <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                                H
+                              </span>{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatTemp(firstDay.tempMax, unit, false)}
+                              </span>{' '}
+                              /{' '}
+                              <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                                T
+                              </span>{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatTemp(firstDay.tempMin, unit, false)}
+                              </span>
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      {/* Key Metrics Strip (adapts 4 cols in full-width row, 2x2 in multi-column row) */}
+                      <div
+                        className={`grid gap-3 pt-3 border-t border-slate-200 dark:border-slate-800 ${
+                          rowCols === 1 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
+                        }`}
+                      >
+                        <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.MM}>
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                            <span>Niederschlag</span>
+                          </div>
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {snapshot.current.precipitation.toFixed(1)} mm
+                            {firstDay && (
+                              <span className="font-normal text-slate-500 dark:text-slate-400">
+                                {' '}· {Math.round(firstDay.precipitationProbabilityMax)}%
                               </span>
                             )}
                           </div>
-                          <div
-                            title={WEATHER_ABBR_HELP.MODEL}
-                            className="text-[11px] text-slate-400 dark:text-slate-500 truncate cursor-help"
-                          >
-                            {snapshot.modelLabel}
+                        </div>
+
+                        <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.WIND}>
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <span>Wind & Böen</span>
                           </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0">
-                          <WeatherIcon iconKey={curMeta.iconKey} className="w-14 h-14 shrink-0" />
-                          <div className="font-mono tabular-nums text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                            {formatTemp(snapshot.current.temperature, unit)}
-                          </div>
-                        </div>
-                      </div>
-
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
-                        <span className="font-medium text-slate-800 dark:text-slate-200">{curMeta.label}</span>
-                        {' · '}Gefühlt{' '}
-                        <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
-                          {formatTemp(snapshot.current.apparentTemperature, unit)}
-                        </span>
-                        {firstDay && (
-                          <span
-                            title={WEATHER_ABBR_HELP.HT}
-                            className="cursor-help"
-                          >
-                            {' · '}
-                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                              H
-                            </span>{' '}
-                            <span className="font-mono tabular-nums">
-                              {formatTemp(firstDay.tempMax, unit, false)}
-                            </span>{' '}
-                            /{' '}
-                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                              T
-                            </span>{' '}
-                            <span className="font-mono tabular-nums">
-                              {formatTemp(firstDay.tempMin, unit, false)}
-                            </span>
-                          </span>
-                        )}
-                      </p>
-                    </div>
-
-                    {/* 2x2 Key Metrics Strip */}
-                    <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.MM}>
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          <Droplets className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                          <span>Niederschlag</span>
-                        </div>
-                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {snapshot.current.precipitation.toFixed(1)} mm
-                          {firstDay && (
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {Math.round(snapshot.current.windSpeed)} km/h{' '}
                             <span className="font-normal text-slate-500 dark:text-slate-400">
-                              {' '}· {Math.round(firstDay.precipitationProbabilityMax)}%
+                              {formatWindDirection(snapshot.current.windDirection)} · {Math.round(snapshot.current.windGusts)}
                             </span>
-                          )}
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.WIND}>
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          <Wind className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>Wind & Böen</span>
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <Compass className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <span>Luftfeuchtigkeit</span>
+                          </div>
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {Math.round(snapshot.current.humidity)}%{' '}
+                            <span className="font-normal text-slate-500 dark:text-slate-400">
+                              · Wolken {Math.round(snapshot.current.cloudCover)}%
+                            </span>
+                          </div>
                         </div>
-                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {Math.round(snapshot.current.windSpeed)} km/h{' '}
-                          <span className="font-normal text-slate-500 dark:text-slate-400">
-                            {formatWindDirection(snapshot.current.windDirection)} · {Math.round(snapshot.current.windGusts)}
-                          </span>
-                        </div>
-                      </div>
 
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          <Compass className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>Luftfeuchtigkeit</span>
-                        </div>
-                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {Math.round(snapshot.current.humidity)}%{' '}
-                          <span className="font-normal text-slate-500 dark:text-slate-400">
-                            · Wolken {Math.round(snapshot.current.cloudCover)}%
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.HPA}>
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>Luftdruck</span>
-                        </div>
-                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {Math.round(snapshot.current.pressure)}{' '}
-                          <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                            hPa
-                          </span>
+                        <div className="space-y-0.5 cursor-help" title={WEATHER_ABBR_HELP.HPA}>
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <Gauge className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <span>Luftdruck</span>
+                          </div>
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {Math.round(snapshot.current.pressure)}{' '}
+                            <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                              hPa
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </section>
-                );
-              })()}
-
-              {/* Column 2: Sun & UV Index Card */}
-              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Sonne & UV-Index
-                </h3>
-
-                {todayForecast && (() => {
-                  const activeDay =
-                    (selectedDayDate
-                      ? snapshot.daily.find((d) => d.date === selectedDayDate)
-                      : null) || todayForecast;
-                  const daylight = formatDaylightDuration(
-                    activeDay.sunrise,
-                    activeDay.sunset
                   );
-                  const currentUv = snapshot.airQuality?.uvIndex ?? null;
-                  const maxUv = activeDay.uvIndexMax;
-                  const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
-                  const moon = getMoonPhaseInfo(activeDay.date);
-                  const uvToneClass =
-                    uvMeta.tone === 'rose'
-                      ? 'text-rose-700 dark:text-rose-400'
-                      : uvMeta.tone === 'orange'
-                      ? 'text-orange-700 dark:text-orange-400'
-                      : uvMeta.tone === 'amber'
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : 'text-emerald-700 dark:text-emerald-400';
+                }
 
+                if (widgetId === 'sun_uv') {
                   return (
-                    <div className="flex-1 flex flex-col justify-between gap-3.5">
-                      {/* Sunrise / Sunset + Daylight bar */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunrise className="w-5 h-5 text-amber-500 shrink-0" />
-                            <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(activeDay.sunrise)}
-                            </span>
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                            <Sunset className="w-5 h-5 text-orange-500 shrink-0" />
-                            <span className="font-mono tabular-nums font-semibold">
-                              {formatClockHHMM(activeDay.sunset)}
-                            </span>
-                          </span>
-                        </div>
-
-                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-amber-500 dark:bg-amber-400"
-                            style={{ width: `${Math.round(daylight.progress * 100)}%` }}
-                          />
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                          <span>Tageslänge</span>
-                          <span className="font-mono tabular-nums">{daylight.label}</span>
-                        </div>
+                    <div className="flex-1 flex flex-col justify-between gap-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 truncate">
+                          Sonne & UV-Index
+                        </h3>
+                        {renderDragHandle('Sonne & UV-Index')}
                       </div>
 
-                      {/* Moon Phase */}
-                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
-                        <MoonPhaseIcon
-                          phase={moon.phase}
-                          illumination={moon.illumination}
-                          className="w-10 h-10 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {moon.label}
-                            </span>
-                            <span className="font-mono tabular-nums text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
-                              {moon.illumination}%
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            Mondphase · {moon.nextMilestone}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* UV Index */}
-                      {(() => {
+                      {todayForecast && (() => {
+                        const activeDay =
+                          (selectedDayDate
+                            ? snapshot.daily.find((d) => d.date === selectedDayDate)
+                            : null) || todayForecast;
+                        const daylight = formatDaylightDuration(
+                          activeDay.sunrise,
+                          activeDay.sunset
+                        );
+                        const currentUv = snapshot.airQuality?.uvIndex ?? null;
+                        const maxUv = activeDay.uvIndexMax;
+                        const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
+                        const moon = getMoonPhaseInfo(activeDay.date);
+                        const uvToneClass =
+                          uvMeta.tone === 'rose'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : uvMeta.tone === 'orange'
+                            ? 'text-orange-700 dark:text-orange-400'
+                            : uvMeta.tone === 'amber'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400';
                         const isFutureDay = Boolean(selectedDayDate && selectedDayDate !== todayKey);
                         const uvDisplayVal = isFutureDay
                           ? maxUv
@@ -909,398 +1066,620 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         const showPeakTick = !isFutureDay && maxUv > uvDisplayVal + 0.35;
 
                         return (
-                          <div
-                            className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2"
-                            title={WEATHER_ABBR_HELP.UV}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-help">
-                                <Sun className="w-5 h-5 text-amber-500" />
-                                <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                                  UV-Index
+                          <div className="flex-1 flex flex-col justify-between gap-3.5">
+                            {/* Sunrise / Sunset + Daylight bar */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                                  <Sunrise className="w-5 h-5 text-amber-500 shrink-0" />
+                                  <span className="font-mono tabular-nums font-semibold">
+                                    {formatClockHHMM(activeDay.sunrise)}
+                                  </span>
                                 </span>
-                              </span>
-                              <span className={`text-xs font-semibold ${uvToneClass}`}>
-                                {uvMeta.label}
-                              </span>
+                                <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                                  <Sunset className="w-5 h-5 text-orange-500 shrink-0" />
+                                  <span className="font-mono tabular-nums font-semibold">
+                                    {formatClockHHMM(activeDay.sunset)}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-amber-500 dark:bg-amber-400"
+                                  style={{ width: `${Math.round(daylight.progress * 100)}%` }}
+                                />
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                                <span>Tageslänge</span>
+                                <span className="font-mono tabular-nums">{daylight.label}</span>
+                              </div>
                             </div>
 
-                            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
-                              {currentUv !== null && (
-                                <div className="text-xs text-slate-600 dark:text-slate-300">
-                                  Aktuell:{' '}
-                                  <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                                    {currentUv.toFixed(1)}
+                            {/* Moon Phase */}
+                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
+                              <MoonPhaseIcon
+                                phase={moon.phase}
+                                illumination={moon.illumination}
+                                className="w-10 h-10 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {moon.label}
+                                  </span>
+                                  <span className="font-mono tabular-nums text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                                    {moon.illumination}%
                                   </span>
                                 </div>
-                              )}
-                              <div className="text-xs text-slate-600 dark:text-slate-300">
-                                Max:{' '}
-                                <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                                  {maxUv.toFixed(1)}
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  Mondphase · {moon.nextMilestone}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* UV Index + Color Scale */}
+                            <div
+                              className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2"
+                              title={WEATHER_ABBR_HELP.UV}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-help">
+                                  <Sun className="w-5 h-5 text-amber-500" />
+                                  <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                                    UV-Index
+                                  </span>
+                                </span>
+                                <span className={`text-xs font-semibold ${uvToneClass}`}>
+                                  {uvMeta.label}
                                 </span>
                               </div>
-                            </div>
 
-                            {/* UV-Index Color Scale: Niedrig (0) -> Extrem (11+) */}
-                            <div
-                              className="space-y-1 cursor-help"
-                              title={`UV-Index: Aktuell ${currentUv !== null ? currentUv.toFixed(1) : '—'} · Tagesmaximum ${maxUv.toFixed(1)} (${uvMeta.label}) · Skala: 0–2 Niedrig · 3–5 Mäßig · 6–7 Hoch · 8–10 Sehr hoch · 11+ Extrem`}
-                            >
-                              <div className="relative h-4 flex items-center">
-                                <div
-                                  className="w-full h-2 rounded-full shadow-inner"
-                                  style={{
-                                    background:
-                                      'linear-gradient(90deg, #10B981 0%, #EAB308 27%, #F97316 55%, #DC2626 78%, #7C3AED 100%)',
-                                  }}
-                                />
-                                {showPeakTick && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-3.5 rounded-full bg-slate-900/70 dark:bg-white/80"
-                                    style={{ left: `${uvMaxPct}%` }}
-                                  />
+                              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
+                                {currentUv !== null && (
+                                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                                    Aktuell:{' '}
+                                    <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                      {currentUv.toFixed(1)}
+                                    </span>
+                                  </div>
                                 )}
-                                <span
-                                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
-                                  style={{
-                                    left: `${uvScalePct}%`,
-                                    backgroundColor: uvDotColor,
-                                  }}
-                                />
+                                <div className="text-xs text-slate-600 dark:text-slate-300">
+                                  Max:{' '}
+                                  <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                                    {maxUv.toFixed(1)}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                                <span>Niedrig</span>
-                                <span>Hoch</span>
-                                <span>Extrem</span>
-                              </div>
-                            </div>
 
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                              {uvMeta.advice}
-                            </p>
+                              <div
+                                className="space-y-1 cursor-help"
+                                title={`UV-Index: Aktuell ${currentUv !== null ? currentUv.toFixed(1) : '—'} · Tagesmaximum ${maxUv.toFixed(1)} (${uvMeta.label}) · Skala: 0–2 Niedrig · 3–5 Mäßig · 6–7 Hoch · 8–10 Sehr hoch · 11+ Extrem`}
+                              >
+                                <div className="relative h-4 flex items-center">
+                                  <div
+                                    className="w-full h-2 rounded-full shadow-inner"
+                                    style={{
+                                      background:
+                                        'linear-gradient(90deg, #10B981 0%, #EAB308 27%, #F97316 55%, #DC2626 78%, #7C3AED 100%)',
+                                    }}
+                                  />
+                                  {showPeakTick && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-0.5 h-3.5 rounded-full bg-slate-900/70 dark:bg-white/80"
+                                      style={{ left: `${uvMaxPct}%` }}
+                                    />
+                                  )}
+                                  <span
+                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
+                                    style={{
+                                      left: `${uvScalePct}%`,
+                                      backgroundColor: uvDotColor,
+                                    }}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                  <span>Niedrig</span>
+                                  <span>Hoch</span>
+                                  <span>Extrem</span>
+                                </div>
+                              </div>
+
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                {uvMeta.advice}
+                              </p>
+                            </div>
                           </div>
                         );
                       })()}
                     </div>
                   );
-                })()}
-              </section>
+                }
 
-              {/* Column 3: Air Quality & Pollen Card */}
-              <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Luftqualität & Pollenflug
-                </h3>
-
-                {snapshot.airQuality ? (() => {
-                  const aq = snapshot.airQuality;
-                  const eaqiMeta = getEaqiMeta(aq.europeanAqi);
-                  const eaqiColor =
-                    eaqiMeta.tone === 'rose'
-                      ? 'text-rose-700 dark:text-rose-400'
-                      : eaqiMeta.tone === 'orange'
-                      ? 'text-orange-700 dark:text-orange-400'
-                      : eaqiMeta.tone === 'amber'
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : eaqiMeta.tone === 'emerald'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-slate-500 dark:text-slate-400';
-
-                  const eaqiScalePct =
-                    aq.europeanAqi !== null
-                      ? Math.max(0, Math.min(100, (aq.europeanAqi / 100) * 100))
-                      : null;
-                  const eaqiDotColor =
-                    aq.europeanAqi === null
-                      ? '#94A3B8'
-                      : aq.europeanAqi <= 20
-                      ? '#10B981'
-                      : aq.europeanAqi <= 40
-                      ? '#84CC16'
-                      : aq.europeanAqi <= 60
-                      ? '#F59E0B'
-                      : aq.europeanAqi <= 80
-                      ? '#F97316'
-                      : '#DC2626';
-
+                if (widgetId === 'air_quality') {
                   return (
                     <div className="flex-1 flex flex-col justify-between gap-3">
-                      {/* European AQI + Color Scale */}
-                      <div className="space-y-2.5">
-                        <div
-                          className="flex items-baseline justify-between gap-2 cursor-help"
-                          title={WEATHER_ABBR_HELP.EAQI}
-                        >
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-                              {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
-                            </span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/70 underline-offset-2">
-                              EAQI
-                            </span>
-                          </div>
-                          <span className={`text-xs font-semibold ${eaqiColor}`}>
-                            {eaqiMeta.label}
-                          </span>
-                        </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 truncate">
+                          Luftqualität & Pollenflug
+                        </h3>
+                        {renderDragHandle('Luftqualität & Pollenflug')}
+                      </div>
 
-                        {/* Color Scale: Sehr gut -> Sehr schlecht */}
-                        <div
-                          className="space-y-1 cursor-help"
-                          title={`Aktueller Wert: ${aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'} EAQI (${eaqiMeta.label}) · Skala: 0–20 Sehr gut · 21–40 Gut · 41–60 Mäßig · 61–80 Schlecht · 81–100+ Sehr schlecht`}
-                        >
-                          <div className="relative h-4 flex items-center">
-                            <div
-                              className="w-full h-2 rounded-full shadow-inner"
-                              style={{
-                                background:
-                                  'linear-gradient(90deg, #10B981 0%, #84CC16 25%, #F59E0B 50%, #F97316 75%, #DC2626 100%)',
-                              }}
-                            />
-                            {eaqiScalePct !== null && (
-                              <span
-                                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
-                                style={{
-                                  left: `${eaqiScalePct}%`,
-                                  backgroundColor: eaqiDotColor,
-                                }}
-                              />
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                            <span>Sehr gut</span>
-                            <span>Mäßig</span>
-                            <span>Sehr schlecht</span>
-                          </div>
-                        </div>
+                      {snapshot.airQuality ? (() => {
+                        const aq = snapshot.airQuality;
+                        const eaqiMeta = getEaqiMeta(aq.europeanAqi);
+                        const eaqiColor =
+                          eaqiMeta.tone === 'rose'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : eaqiMeta.tone === 'orange'
+                            ? 'text-orange-700 dark:text-orange-400'
+                            : eaqiMeta.tone === 'amber'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : eaqiMeta.tone === 'emerald'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400';
 
-                        <div className="grid grid-cols-4 gap-1.5 text-center">
-                          {(
-                            [
-                              ['PM2.5', aq.pm25],
-                              ['PM10', aq.pm10],
-                              ['O₃', aq.ozone],
-                              ['NO₂', aq.nitrogenDioxide],
-                            ] as [string, number | null][]
-                          ).map(([label, val]) => (
-                            <div
-                              key={label}
-                              title={`${WEATHER_ABBR_HELP[label] || label}${typeof val === 'number' ? ` Aktuell: ${val.toFixed(1)} µg/m³.` : ''}`}
-                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-1.5 py-1.5 cursor-help hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
-                            >
-                              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/60 underline-offset-2">
-                                {label}
+                        const eaqiScalePct =
+                          aq.europeanAqi !== null
+                            ? Math.max(0, Math.min(100, (aq.europeanAqi / 100) * 100))
+                            : null;
+                        const eaqiDotColor =
+                          aq.europeanAqi === null
+                            ? '#94A3B8'
+                            : aq.europeanAqi <= 20
+                            ? '#10B981'
+                            : aq.europeanAqi <= 40
+                            ? '#84CC16'
+                            : aq.europeanAqi <= 60
+                            ? '#F59E0B'
+                            : aq.europeanAqi <= 80
+                            ? '#F97316'
+                            : '#DC2626';
+
+                        return (
+                          <div className="flex-1 flex flex-col justify-between gap-3">
+                            <div className="space-y-2.5">
+                              <div
+                                className="flex items-baseline justify-between gap-2 cursor-help"
+                                title={WEATHER_ABBR_HELP.EAQI}
+                              >
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                                    {aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/70 underline-offset-2">
+                                    EAQI
+                                  </span>
+                                </div>
+                                <span className={`text-xs font-semibold ${eaqiColor}`}>
+                                  {eaqiMeta.label}
+                                </span>
                               </div>
-                              <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                                {typeof val === 'number' ? val.toFixed(0) : '—'}
+
+                              <div
+                                className="space-y-1 cursor-help"
+                                title={`Aktueller Wert: ${aq.europeanAqi !== null ? Math.round(aq.europeanAqi) : '—'} EAQI (${eaqiMeta.label}) · Skala: 0–20 Sehr gut · 21–40 Gut · 41–60 Mäßig · 61–80 Schlecht · 81–100+ Sehr schlecht`}
+                              >
+                                <div className="relative h-4 flex items-center">
+                                  <div
+                                    className="w-full h-2 rounded-full shadow-inner"
+                                    style={{
+                                      background:
+                                        'linear-gradient(90deg, #10B981 0%, #84CC16 25%, #F59E0B 50%, #F97316 75%, #DC2626 100%)',
+                                    }}
+                                  />
+                                  {eaqiScalePct !== null && (
+                                    <span
+                                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#111821] shadow-md transition-all duration-300"
+                                      style={{
+                                        left: `${eaqiScalePct}%`,
+                                        backgroundColor: eaqiDotColor,
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                  <span>Sehr gut</span>
+                                  <span>Mäßig</span>
+                                  <span>Sehr schlecht</span>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-4 gap-1.5 text-center">
+                                {(
+                                  [
+                                    ['PM2.5', aq.pm25],
+                                    ['PM10', aq.pm10],
+                                    ['O₃', aq.ozone],
+                                    ['NO₂', aq.nitrogenDioxide],
+                                  ] as [string, number | null][]
+                                ).map(([label, val]) => (
+                                  <div
+                                    key={label}
+                                    title={`${WEATHER_ABBR_HELP[label] || label}${typeof val === 'number' ? ` Aktuell: ${val.toFixed(1)} µg/m³.` : ''}`}
+                                    className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D131B] px-1.5 py-1.5 cursor-help hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+                                  >
+                                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 underline decoration-dotted decoration-slate-400/60 underline-offset-2">
+                                      {label}
+                                    </div>
+                                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                      {typeof val === 'number' ? val.toFixed(0) : '—'}
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
                             </div>
-                          ))}
-                        </div>
-                      </div>
 
-                      {/* Pollen */}
-                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                        <div
-                          className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-help"
-                          title={WEATHER_ABBR_HELP.POLLEN}
-                        >
-                          <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                          <span>Pollenflug (Europa)</span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                          {aq.pollen.map((item) => {
-                            const pMeta = getPollenLevelMeta(item.value);
-                            const pTone =
-                              pMeta.tone === 'rose'
-                                ? 'text-rose-700 dark:text-rose-400'
-                                : pMeta.tone === 'amber'
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : pMeta.tone === 'emerald'
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : 'text-slate-400 dark:text-slate-500';
-                            return (
+                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                               <div
-                                key={item.key}
-                                title={`${item.label}: ${pMeta.label}${item.value !== null ? ` (${item.value.toFixed(1)} Körner/m³)` : ''} · ${WEATHER_ABBR_HELP.POLLEN}`}
-                                className="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-100 dark:border-slate-800/70 cursor-help"
+                                className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-help"
+                                title={WEATHER_ABBR_HELP.POLLEN}
                               >
-                                <span className="text-slate-700 dark:text-slate-300 truncate">
-                                  {item.label}
-                                </span>
-                                <span className={`font-medium shrink-0 ml-1 ${pTone}`}>{pMeta.label}</span>
+                                <Flower2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                                <span>Pollenflug (Europa)</span>
                               </div>
-                            );
-                          })}
+                              <div
+                                className={`grid gap-x-3 gap-y-1 ${
+                                  rowCols === 1 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'
+                                }`}
+                              >
+                                {aq.pollen.map((item) => {
+                                  const pMeta = getPollenLevelMeta(item.value);
+                                  const pTone =
+                                    pMeta.tone === 'rose'
+                                      ? 'text-rose-700 dark:text-rose-400'
+                                      : pMeta.tone === 'amber'
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : pMeta.tone === 'emerald'
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-slate-400 dark:text-slate-500';
+                                  return (
+                                    <div
+                                      key={item.key}
+                                      title={`${item.label}: ${pMeta.label}${item.value !== null ? ` (${item.value.toFixed(1)} Körner/m³)` : ''} · ${WEATHER_ABBR_HELP.POLLEN}`}
+                                      className="flex items-center justify-between text-[11px] py-0.5 border-b border-slate-100 dark:border-slate-800/70 cursor-help"
+                                    >
+                                      <span className="text-slate-700 dark:text-slate-300 truncate">
+                                        {item.label}
+                                      </span>
+                                      <span className={`font-medium shrink-0 ml-1 ${pTone}`}>{pMeta.label}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })() : (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Luftqualitäts- und Pollenflugdaten sind für diesen Standort derzeit nicht verfügbar.
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (widgetId === 'hourly') {
+                  return (
+                    <div className="flex-1 flex flex-col justify-between gap-3 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 truncate">
+                          {hourlyDisplay.title}
+                        </h3>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {hourlyDisplay.isFilteredDay && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDayDate(null);
+                                onClearFocusDate();
+                              }}
+                              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                            >
+                              Zurück zu den nächsten 24 Std.
+                            </button>
+                          )}
+                          {renderDragHandle('Stündliche Vorhersage')}
                         </div>
+                      </div>
+
+                      <div className="flex items-stretch gap-2 overflow-x-auto pb-5 [scrollbar-gutter:stable]">
+                        {hourlyDisplay.points.map((pt, idx) => {
+                          const meta = getWmoWeatherMeta(pt.weatherCode, pt.isDay);
+                          const hourLabel = formatClockHHMM(pt.time);
+                          const rainProb = Math.max(0, Math.min(100, Math.round(pt.precipitationProbability)));
+                          const isNow = !hourlyDisplay.isFilteredDay && idx === 0;
+                          return (
+                            <div
+                              key={pt.time}
+                              title={`${hourLabel} Uhr · ${meta.label} · Wind ${Math.round(pt.windSpeed)} km/h`}
+                              className={`w-[80px] shrink-0 rounded-lg border px-2 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center ${
+                                isNow
+                                  ? 'border-emerald-600/50 bg-emerald-50/50 dark:bg-emerald-950/30'
+                                  : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]'
+                              }`}
+                            >
+                              <span
+                                className={`text-[11px] font-mono tabular-nums ${
+                                  isNow
+                                    ? 'font-semibold text-emerald-800 dark:text-emerald-300'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {isNow ? 'Jetzt' : hourLabel}
+                              </span>
+
+                              <WeatherIcon iconKey={meta.iconKey} className="w-8 h-8" />
+
+                              <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {formatTemp(pt.temperature, unit, false)}
+                              </span>
+
+                              <div className="w-full space-y-1">
+                                <div className="h-1 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                  <div
+                                    className="h-full bg-sky-500 dark:bg-sky-400 rounded-full"
+                                    style={{ width: `${rainProb}%` }}
+                                  />
+                                </div>
+                                <div className="text-[10px] font-mono tabular-nums text-sky-700 dark:text-sky-400 leading-none">
+                                  {rainProb}%
+                                  {pt.precipitation >= 0.1 ? ` · ${pt.precipitation.toFixed(1)}` : ''}
+                                </div>
+                              </div>
+
+                              <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                                {Math.round(pt.windSpeed)} km/h
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   );
-                })() : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Luftqualitäts- und Pollenflugdaten sind für diesen Standort derzeit nicht verfügbar.
-                  </p>
-                )}
-              </section>
-            </div>
+                }
 
-            {/* 24h Hourly Forecast Strip */}
-            <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  {hourlyDisplay.title}
-                </h3>
-                {hourlyDisplay.isFilteredDay && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDayDate(null);
-                      onClearFocusDate();
-                    }}
-                    className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                  >
-                    Zurück zu den nächsten 24 Std.
-                  </button>
-                )}
-              </div>
+                // widgetId === 'daily'
+                const gridColsClass =
+                  rowCols === 1
+                    ? 'grid-cols-[minmax(120px,1.2fr)_42px_minmax(70px,0.8fr)_minmax(76px,0.8fr)_minmax(130px,1.4fr)]'
+                    : rowCols === 2
+                    ? 'grid-cols-[minmax(90px,1.1fr)_36px_minmax(46px,0.55fr)_minmax(100px,1.2fr)]'
+                    : 'grid-cols-[minmax(70px,1fr)_32px_minmax(64px,0.85fr)]';
 
-              <div className="flex items-stretch gap-2 overflow-x-auto pb-5 [scrollbar-gutter:stable]">
-                {hourlyDisplay.points.map((pt, idx) => {
-                  const meta = getWmoWeatherMeta(pt.weatherCode, pt.isDay);
-                  const hourLabel = formatClockHHMM(pt.time);
-                  const rainProb = Math.max(0, Math.min(100, Math.round(pt.precipitationProbability)));
-                  const isNow = !hourlyDisplay.isFilteredDay && idx === 0;
-                  return (
-                    <div
-                      key={pt.time}
-                      title={`${hourLabel} Uhr · ${meta.label} · Wind ${Math.round(pt.windSpeed)} km/h`}
-                      className={`w-[80px] shrink-0 rounded-lg border px-2 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center ${
-                        isNow
-                          ? 'border-emerald-600/50 bg-emerald-50/50 dark:bg-emerald-950/30'
-                          : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0D131B]'
-                      }`}
-                    >
-                      <span
-                        className={`text-[11px] font-mono tabular-nums ${
-                          isNow
-                            ? 'font-semibold text-emerald-800 dark:text-emerald-300'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {isNow ? 'Jetzt' : hourLabel}
-                      </span>
-
-                      <WeatherIcon iconKey={meta.iconKey} className="w-8 h-8" />
-
-                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {formatTemp(pt.temperature, unit, false)}
-                      </span>
-
-                      {/* Rain probability bar + mm */}
-                      <div className="w-full space-y-1">
-                        <div className="h-1 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className="h-full bg-sky-500 dark:bg-sky-400 rounded-full"
-                            style={{ width: `${rainProb}%` }}
-                          />
-                        </div>
-                        <div className="text-[10px] font-mono tabular-nums text-sky-700 dark:text-sky-400 leading-none">
-                          {rainProb}%
-                          {pt.precipitation >= 0.1 ? ` · ${pt.precipitation.toFixed(1)}` : ''}
-                        </div>
-                      </div>
-
-                      <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-                        {Math.round(pt.windSpeed)} km/h
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* 7-Day Forecast Table */}
-            <section className="rounded-xl bg-white dark:bg-[#111821] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  7-Tage-Vorhersage
-                </h3>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Tag anklicken für stündliche Details
-                </span>
-              </div>
-
-              <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                {snapshot.daily.map((day) => {
-                  const meta = getWmoWeatherMeta(day.weatherCode, true);
-                  const isToday = day.date === todayKey;
-                  const isSelected = selectedDayDate === day.date;
-                  const weekday = getFullGermanWeekday(day.date);
-                  const span = Math.max(1, weekBounds.max - weekBounds.min);
-                  const leftPct = ((day.tempMin - weekBounds.min) / span) * 100;
-                  const widthPct = Math.max(6, ((day.tempMax - day.tempMin) / span) * 100);
-
-                  return (
-                    <button
-                      key={day.date}
-                      type="button"
-                      onClick={() =>
-                        setSelectedDayDate((prev) => (prev === day.date ? null : day.date))
-                      }
-                      className={`w-full py-2.5 px-2.5 -mx-2.5 rounded-lg grid grid-cols-[minmax(120px,1.2fr)_42px_minmax(70px,0.8fr)_minmax(76px,0.8fr)_minmax(130px,1.4fr)] items-center gap-2 text-left transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-emerald-50/70 dark:bg-emerald-950/35'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {isToday ? `Heute (${weekday})` : weekday}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {formatShortDateGerman(day.date)} · {meta.label}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-center">
-                        <WeatherIcon iconKey={meta.iconKey} className="w-7 h-7" />
-                      </div>
-
-                      <div className="font-mono tabular-nums text-xs text-sky-700 dark:text-sky-400">
-                        {Math.round(day.precipitationProbabilityMax)}%
-                        {day.precipitationSum >= 0.1 && (
-                          <span className="text-slate-500 dark:text-slate-400">
-                            {' '}· {day.precipitationSum.toFixed(1)} mm
+                return (
+                  <div className="flex-1 flex flex-col justify-between gap-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 truncate">
+                        7-Tage-Vorhersage
+                      </h3>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {rowCols === 1 && (
+                          <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400">
+                            Tag anklicken für stündliche Details
                           </span>
                         )}
+                        {renderDragHandle('7-Tage-Vorhersage')}
                       </div>
+                    </div>
 
-                      <div className="hidden sm:flex items-center gap-1 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                        <Wind className="w-3 h-3 shrink-0" />
-                        <span>{Math.round(day.windGustsMax)} km/h</span>
-                      </div>
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                      {snapshot.daily.map((day) => {
+                        const meta = getWmoWeatherMeta(day.weatherCode, true);
+                        const isToday = day.date === todayKey;
+                        const isSelected = selectedDayDate === day.date;
+                        const weekday = getFullGermanWeekday(day.date);
+                        const span = Math.max(1, weekBounds.max - weekBounds.min);
+                        const leftPct = ((day.tempMin - weekBounds.min) / span) * 100;
+                        const widthPct = Math.max(6, ((day.tempMax - day.tempMin) / span) * 100);
 
-                      <div className="flex items-center gap-2 col-span-2 sm:col-span-1">
-                        <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 w-8 text-right shrink-0">
-                          {formatTemp(day.tempMin, unit, false)}
-                        </span>
-                        <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 relative overflow-hidden">
-                          <div
-                            className="absolute inset-y-0 rounded-full bg-emerald-600 dark:bg-emerald-500"
-                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          />
-                        </div>
-                        <span className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 w-8 shrink-0">
-                          {formatTemp(day.tempMax, unit, false)}
-                        </span>
+                        return (
+                          <button
+                            key={day.date}
+                            type="button"
+                            onClick={() =>
+                              setSelectedDayDate((prev) => (prev === day.date ? null : day.date))
+                            }
+                            className={`w-full py-2 px-2 -mx-2 rounded-lg grid ${gridColsClass} items-center gap-2 text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-50/70 dark:bg-emerald-950/35'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {isToday ? (rowCols >= 3 ? 'Heute' : `Heute (${weekday})`) : weekday}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {formatShortDateGerman(day.date)}
+                                {rowCols < 3 ? ` · ${meta.label}` : ''}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-center">
+                              <WeatherIcon iconKey={meta.iconKey} className="w-7 h-7" />
+                            </div>
+
+                            {rowCols <= 2 && (
+                              <div className="font-mono tabular-nums text-xs text-sky-700 dark:text-sky-400 truncate">
+                                {Math.round(day.precipitationProbabilityMax)}%
+                                {rowCols === 1 && day.precipitationSum >= 0.1 && (
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {' '}· {day.precipitationSum.toFixed(1)} mm
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {rowCols === 1 && (
+                              <div className="hidden sm:flex items-center gap-1 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                                <Wind className="w-3 h-3 shrink-0" />
+                                <span>{Math.round(day.windGustsMax)} km/h</span>
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 w-7 text-right shrink-0">
+                                {formatTemp(day.tempMin, unit, false)}
+                              </span>
+                              {rowCols <= 2 && (
+                                <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 relative overflow-hidden min-w-[28px]">
+                                  <div
+                                    className="absolute inset-y-0 rounded-full bg-emerald-600 dark:bg-emerald-500"
+                                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                  />
+                                </div>
+                              )}
+                              <span className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 w-7 shrink-0">
+                                {formatTemp(day.tempMax, unit, false)}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              };
+
+              const renderRowGap = (rowIndex: number, isEdge: boolean) => {
+                const target: WeatherDropTarget = { kind: 'row', rowIndex };
+                const active = isSameDropTarget(dropTarget, target);
+                const isDragging = draggingWidgetId !== null;
+                return (
+                  <div
+                    key={`row-gap-${rowIndex}`}
+                    onDragOver={(e) => {
+                      if (!draggingWidgetId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (!active) setDropTarget(target);
+                    }}
+                    onDrop={(e) => handleDropOnTarget(e, target)}
+                    className={`w-full flex items-center justify-center rounded-lg transition-all duration-150 ${
+                      active
+                        ? 'h-9 my-1 border-2 border-dashed border-emerald-500 bg-emerald-500/15 dark:bg-emerald-500/20'
+                        : isDragging
+                        ? 'h-6 my-0.5 border border-dashed border-emerald-500/35 bg-emerald-500/5'
+                        : isEdge
+                        ? 'h-1'
+                        : 'h-4'
+                    }`}
+                  >
+                    {active && (
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 pointer-events-none">
+                        Als eigene Zeile hier platzieren
+                      </span>
+                    )}
+                  </div>
+                );
+              };
+
+              const renderColGap = (rowIndex: number, colIndex: number, isEdge: boolean) => {
+                const target: WeatherDropTarget = { kind: 'col', rowIndex, colIndex };
+                const active = isSameDropTarget(dropTarget, target);
+                const isDragging = draggingWidgetId !== null;
+                return (
+                  <div
+                    key={`col-gap-${rowIndex}-${colIndex}`}
+                    onDragOver={(e) => {
+                      if (!draggingWidgetId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (!active) setDropTarget(target);
+                    }}
+                    onDrop={(e) => handleDropOnTarget(e, target)}
+                    className={`hidden lg:flex items-center justify-center shrink-0 rounded-lg transition-all duration-150 ${
+                      active
+                        ? 'w-7 mx-0.5 border-2 border-dashed border-emerald-500 bg-emerald-500/15 dark:bg-emerald-500/20'
+                        : isDragging
+                        ? isEdge
+                          ? 'w-4 border border-dashed border-emerald-500/35 bg-emerald-500/5'
+                          : 'w-5 border border-dashed border-emerald-500/35 bg-emerald-500/5'
+                        : isEdge
+                        ? 'w-0'
+                        : 'w-4'
+                    }`}
+                  >
+                    {active && (
+                      <span className="w-1 h-10 rounded-full bg-emerald-500 pointer-events-none" />
+                    )}
+                  </div>
+                );
+              };
+
+              return (
+                <div className="flex flex-col">
+                  {renderRowGap(0, true)}
+                  {widgetLayout.map((row, rowIndex) => (
+                    <React.Fragment key={`weather-row-${rowIndex}-${row.join('_')}`}>
+                      <div className="flex flex-col lg:flex-row items-stretch gap-y-4 lg:gap-y-0">
+                        {renderColGap(rowIndex, 0, true)}
+                        {row.map((widgetId, colIndex) => {
+                          const isBeingDragged = draggingWidgetId === widgetId;
+                          return (
+                            <React.Fragment key={widgetId}>
+                              <section
+                                draggable
+                                onDragStart={(e) => handleWidgetDragStart(e, widgetId)}
+                                onDragEnd={handleWidgetDragEnd}
+                                onDragOver={(e) => {
+                                  if (!draggingWidgetId || draggingWidgetId === widgetId) return;
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+                                  const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+                                  let nextTarget: WeatherDropTarget;
+                                  if (relY < 0.18) {
+                                    nextTarget = { kind: 'row', rowIndex };
+                                  } else if (relY > 0.82) {
+                                    nextTarget = { kind: 'row', rowIndex: rowIndex + 1 };
+                                  } else if (relX < 0.5) {
+                                    nextTarget = { kind: 'col', rowIndex, colIndex };
+                                  } else {
+                                    nextTarget = { kind: 'col', rowIndex, colIndex: colIndex + 1 };
+                                  }
+                                  if (!isSameDropTarget(dropTarget, nextTarget)) {
+                                    setDropTarget(nextTarget);
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  if (!draggingWidgetId || draggingWidgetId === widgetId) return;
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+                                  const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+                                  const finalTarget: WeatherDropTarget =
+                                    relY < 0.18
+                                      ? { kind: 'row', rowIndex }
+                                      : relY > 0.82
+                                      ? { kind: 'row', rowIndex: rowIndex + 1 }
+                                      : relX < 0.5
+                                      ? { kind: 'col', rowIndex, colIndex }
+                                      : { kind: 'col', rowIndex, colIndex: colIndex + 1 };
+                                  handleDropOnTarget(e, finalTarget);
+                                }}
+                                className={`flex-1 min-w-0 rounded-xl bg-white dark:bg-[#111821] border p-4 flex flex-col justify-between transition-all ${
+                                  isBeingDragged
+                                    ? 'opacity-45 border-emerald-500 ring-2 ring-emerald-500/30 scale-[0.99]'
+                                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                                }`}
+                              >
+                                {renderWidgetCard(widgetId, row.length)}
+                              </section>
+                              {renderColGap(rowIndex, colIndex + 1, colIndex === row.length - 1)}
+                            </React.Fragment>
+                          );
+                        })}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                      {renderRowGap(rowIndex + 1, rowIndex === widgetLayout.length - 1)}
+                    </React.Fragment>
+                  ))}
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

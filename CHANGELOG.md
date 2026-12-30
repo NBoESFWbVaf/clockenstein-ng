@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-30
+
+### Hinzugefügt & Verbessert
+- **Frei verschiebbare Spalten & Zeilen in der Wetteransicht (GTK3 & Web-Vorschau):** Alle fünf Wetterbereiche (Aktuelles Wetter, Sonne & UV-Index, Luftqualität & Pollenflug, Stündliche Vorhersage, 7-Tage-Vorhersage) lassen sich per Maus (Drag-and-Drop) beliebig neu anordnen.
+- **Explizite `column-gap`- und `row-gap`-Ablagezonen:** Beim Ziehen erscheinen hervorgehobene Ablagezonen zwischen/neben Spalten (`column-gap`) sowie oberhalb, zwischen und unterhalb von Zeilen (`row-gap`), sodass Karten sowohl nebeneinander in einer Zeile als auch als eigene Zeile platziert werden können.
+- **Automatische Breiten- und Höhenanpassung + Speicherung:** Spalten innerhalb einer Zeile teilen sich die verfügbare Breite und strecken sich auf eine einheitliche Zeilenhöhe; interne Raster (Kennzahlen, Pollenflug, 7-Tage-Vorhersage) passen sich automatisch an die Spaltenanzahl an. Die benutzerdefinierte Anordnung bleibt gespeichert und lässt sich in der Seitenleiste per Klick auf „Standard-Anordnung“ zurücksetzen.
+
 ## [1.21.0] - 2026-12-30
 
 ### Hinzugefügt & Verbessert

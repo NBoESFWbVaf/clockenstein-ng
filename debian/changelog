@@ -1,3 +1,13 @@
+clockenstein-ng (1.22.0-1) unstable; urgency=medium
+
+  * Wetteransicht (GTK3 & Web-Vorschau): Alle Spalten/Module lassen sich nun
+    per Maus (Drag-and-Drop) frei in Zeilen und Spalten neu anordnen.
+  * Explizite column-gap- und row-gap-Ablagezonen fuer praezises Platzieren
+    nebeneinander oder als eigene Zeile inklusive automatischer Breiten- und
+    Hoehenanpassung sowie "Standard-Anordnung"-Zuruecksetzen-Schaltflaeche.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Wed, 30 Dec 2026 10:50:00 +0100
+
 clockenstein-ng (1.21.0-1) unstable; urgency=medium
 
   * Wetteransicht (GTK3 & Web-Vorschau): Mini-Kalender in der Seitenleiste
