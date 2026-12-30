@@ -822,9 +822,9 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                                 className="inline-flex items-center gap-1 px-1 py-0.5 rounded text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer"
                               >
                                 {hasAlert && (
-                                  <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                                 )}
-                                <WeatherIcon iconKey={wMeta.iconKey} className="w-3.5 h-3.5 shrink-0" />
+                                <WeatherIcon iconKey={wMeta.iconKey} className="w-5 h-5 shrink-0" />
                                 <span className="font-medium text-slate-800 dark:text-slate-200">
                                   {formatTemp(wDay.tempMax, weatherUnit, false)}
                                 </span>
@@ -1159,11 +1159,11 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                         }}
                         className="inline-flex flex-col items-end gap-0.5 px-1.5 py-1 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer shrink-0"
                       >
-                        <span className="inline-flex items-center gap-1">
+                        <span className="inline-flex items-center gap-1.5">
                           {wAlerts.length > 0 && (
-                            <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                           )}
-                          <WeatherIcon iconKey={wMeta.iconKey} className="w-4 h-4 shrink-0" />
+                          <WeatherIcon iconKey={wMeta.iconKey} className="w-6 h-6 shrink-0" />
                           <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-800 dark:text-slate-200">
                             {formatTemp(wDay.tempMax, weatherUnit, false)}
                           </span>

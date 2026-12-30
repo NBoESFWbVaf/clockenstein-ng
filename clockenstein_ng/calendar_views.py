@@ -967,12 +967,13 @@ class CalendarViewsWidget(Gtk.Box):
         btn = Gtk.Button()
         btn.set_relief(Gtk.ReliefStyle.NONE)
         btn.set_valign(Gtk.Align.CENTER)
-        chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         if has_alert:
             al_lbl = Gtk.Label()
-            al_lbl.set_markup("<small><span foreground='#D97706'>⚠</span></small>")
+            al_lbl.set_markup("<span foreground='#D97706'>⚠</span>")
             chip_box.pack_start(al_lbl, False, False, 0)
-        chip_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=14), False, False, 0)
+        icon_size = 24 if compact else 28
+        chip_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=icon_size), False, False, 0)
         lbl = Gtk.Label()
         if compact:
             lbl.set_markup(f"<small><b>{t_max}</b></small>")
