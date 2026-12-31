@@ -504,9 +504,9 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
   };
 
   const mapHeightClass = useMemo(() => {
-    if (rowCols === 1) return 'h-[340px]';
-    if (rowCols === 2) return 'h-[300px]';
-    return 'h-[260px]';
+    if (rowCols === 1) return 'flex-1 min-h-[340px]';
+    if (rowCols === 2) return 'flex-1 min-h-[300px]';
+    return 'flex-1 min-h-[260px]';
   }, [rowCols]);
 
   const firstFrameLabel = frames[0] ? formatFrameTime(frames[0].time) : '−2 Std.';
@@ -515,7 +515,7 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
     : 'Aktuell';
 
   return (
-    <div className="flex-1 flex flex-col justify-between gap-3">
+    <div className="flex-1 min-h-0 flex flex-col justify-between gap-3">
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">

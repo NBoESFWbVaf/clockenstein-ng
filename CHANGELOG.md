@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-31
+
+### Hinzugefügt
+- **Vertikales Stapeln von Wetter-Modulen innerhalb einer Spalte (GTK3 & Web-Vorschau):**
+  - Das Wetter-Raster unterstützt nun echte verschachtelte Spaltenstapel (`Zeile → Spalte → vertikale Kacheln`), rückwärtskompatibel zu bestehenden Layouts.
+  - Zieht man eine Kachel auf die obere oder untere Mitte einer anderen Kachel, öffnet sich eine smaragdgrüne Platzhaltefläche („In dieser Spalte platzieren“), um 2–3 Module untereinander in derselben Spalte anzuordnen, während benachbarte Spalten derselben Zeile (z. B. ein allein stehendes Niederschlagsradar) sich automatisch auf die volle Zeilenhöhe strecken.
+  - Ziehen an den linken/rechten Rand legt weiterhin eine neue Spalte daneben an; Ziehen in den Zeilenabstand bzw. an den obersten/untersten Zeilenrand erzeugt eine eigene Zeile.
+
 ## [1.24.3] - 2026-12-31
 
 ### Behoben

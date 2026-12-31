@@ -66,9 +66,14 @@ const WEATHER_ABBR_HELP: Record<string, string> = {
 
 type WeatherWidgetId = 'current' | 'sun_uv' | 'air_quality' | 'hourly' | 'radar' | 'daily';
 
+type WeatherColumn = WeatherWidgetId[];
+type WeatherRow = WeatherColumn[];
+type WeatherLayout = WeatherRow[];
+
 type WeatherDropTarget =
   | { kind: 'row'; rowIndex: number }
-  | { kind: 'col'; rowIndex: number; colIndex: number };
+  | { kind: 'col'; rowIndex: number; colIndex: number }
+  | { kind: 'stack'; rowIndex: number; colIndex: number; itemIndex: number };
 
 const WEATHER_LAYOUT_STORAGE_KEY = 'clockenstein_ng_weather_layout_v1';
 
@@ -81,28 +86,48 @@ const ALL_WEATHER_WIDGET_IDS: WeatherWidgetId[] = [
   'daily',
 ];
 
-const DEFAULT_WEATHER_LAYOUT: WeatherWidgetId[][] = [
-  ['current', 'sun_uv', 'air_quality'],
-  ['hourly'],
-  ['radar'],
-  ['daily'],
+const DEFAULT_WEATHER_LAYOUT: WeatherLayout = [
+  [['current'], ['sun_uv'], ['air_quality']],
+  [['hourly']],
+  [['radar']],
+  [['daily']],
 ];
 
-function normalizeWeatherLayout(raw: unknown): WeatherWidgetId[][] {
+function cloneWeatherLayout(layout: WeatherLayout): WeatherLayout {
+  return layout.map((row) => row.map((col) => [...col]));
+}
+
+function normalizeWeatherLayout(raw: unknown): WeatherLayout {
   const validSet = new Set<string>(ALL_WEATHER_WIDGET_IDS);
   const seen = new Set<WeatherWidgetId>();
-  const rows: WeatherWidgetId[][] = [];
+  const rows: WeatherLayout = [];
 
   if (Array.isArray(raw)) {
     for (const row of raw) {
       if (!Array.isArray(row)) continue;
-      const cleanRow: WeatherWidgetId[] = [];
-      for (const item of row) {
-        if (typeof item === 'string' && validSet.has(item)) {
-          const id = item as WeatherWidgetId;
+      const cleanRow: WeatherRow = [];
+      for (const entry of row) {
+        if (typeof entry === 'string' && validSet.has(entry)) {
+          // Legacy 2D row format: ["current", "sun_uv"] -> each becomes a 1-item column
+          const id = entry as WeatherWidgetId;
           if (!seen.has(id)) {
             seen.add(id);
-            cleanRow.push(id);
+            cleanRow.push([id]);
+          }
+        } else if (Array.isArray(entry)) {
+          // 3D column stack format: [["current", "sun_uv"], ["radar"]]
+          const cleanCol: WeatherColumn = [];
+          for (const item of entry) {
+            if (typeof item === 'string' && validSet.has(item)) {
+              const id = item as WeatherWidgetId;
+              if (!seen.has(id)) {
+                seen.add(id);
+                cleanCol.push(id);
+              }
+            }
+          }
+          if (cleanCol.length > 0) {
+            cleanRow.push(cleanCol);
           }
         }
       }
@@ -114,108 +139,143 @@ function normalizeWeatherLayout(raw: unknown): WeatherWidgetId[][] {
 
   for (const id of ALL_WEATHER_WIDGET_IDS) {
     if (!seen.has(id)) {
-      rows.push([id]);
+      rows.push([[id]]);
     }
   }
 
-  return rows.length > 0 ? rows : DEFAULT_WEATHER_LAYOUT.map((r) => [...r]);
+  return rows.length > 0 ? rows : cloneWeatherLayout(DEFAULT_WEATHER_LAYOUT);
 }
 
-function isDefaultWeatherLayout(layout: WeatherWidgetId[][]): boolean {
+function isDefaultWeatherLayout(layout: WeatherLayout): boolean {
   if (layout.length !== DEFAULT_WEATHER_LAYOUT.length) return false;
   return layout.every(
     (row, rIdx) =>
       row.length === DEFAULT_WEATHER_LAYOUT[rIdx].length &&
-      row.every((id, cIdx) => id === DEFAULT_WEATHER_LAYOUT[rIdx][cIdx])
+      row.every(
+        (col, cIdx) =>
+          col.length === DEFAULT_WEATHER_LAYOUT[rIdx][cIdx].length &&
+          col.every((id, iIdx) => id === DEFAULT_WEATHER_LAYOUT[rIdx][cIdx][iIdx])
+      )
+  );
+}
+
+function findWeatherWidgetPos(
+  layout: WeatherLayout,
+  widgetId: WeatherWidgetId
+): { row: number; col: number; item: number } | null {
+  for (let r = 0; r < layout.length; r++) {
+    for (let c = 0; c < layout[r].length; c++) {
+      const i = layout[r][c].indexOf(widgetId);
+      if (i !== -1) {
+        return { row: r, col: c, item: i };
+      }
+    }
+  }
+  return null;
+}
+
+function isNoOpWeatherMove(
+  layout: WeatherLayout,
+  widgetId: WeatherWidgetId,
+  target: WeatherDropTarget
+): boolean {
+  const pos = findWeatherWidgetPos(layout, widgetId);
+  if (!pos) return true;
+  const rowLen = layout[pos.row].length;
+  const colLen = layout[pos.row][pos.col].length;
+
+  if (target.kind === 'row') {
+    return (
+      rowLen === 1 &&
+      colLen === 1 &&
+      (target.rowIndex === pos.row || target.rowIndex === pos.row + 1)
+    );
+  }
+  if (target.kind === 'col') {
+    return (
+      target.rowIndex === pos.row &&
+      colLen === 1 &&
+      (target.colIndex === pos.col || target.colIndex === pos.col + 1)
+    );
+  }
+  // target.kind === 'stack'
+  return (
+    target.rowIndex === pos.row &&
+    target.colIndex === pos.col &&
+    (target.itemIndex === pos.item || target.itemIndex === pos.item + 1)
   );
 }
 
 function moveWeatherWidget(
-  layout: WeatherWidgetId[][],
+  layout: WeatherLayout,
   widgetId: WeatherWidgetId,
   target: WeatherDropTarget
-): WeatherWidgetId[][] {
-  let fromRow = -1;
-  let fromCol = -1;
-  for (let r = 0; r < layout.length; r++) {
-    const c = layout[r].indexOf(widgetId);
-    if (c !== -1) {
-      fromRow = r;
-      fromCol = c;
-      break;
-    }
-  }
-  if (fromRow === -1) return layout;
+): WeatherLayout {
+  const pos = findWeatherWidgetPos(layout, widgetId);
+  if (!pos || isNoOpWeatherMove(layout, widgetId, target)) return layout;
 
-  const next = layout.map((r) => [...r]);
-  const removedSingleRow = next[fromRow].length === 1;
+  const next = cloneWeatherLayout(layout);
+  next[pos.row][pos.col].splice(pos.item, 1);
+
+  const colEmptied = next[pos.row][pos.col].length === 0;
+  if (colEmptied) {
+    next[pos.row].splice(pos.col, 1);
+  }
+  const rowEmptied = next[pos.row].length === 0;
+  if (rowEmptied) {
+    next.splice(pos.row, 1);
+  }
 
   if (target.kind === 'row') {
-    if (removedSingleRow && (target.rowIndex === fromRow || target.rowIndex === fromRow + 1)) {
-      return layout;
-    }
-    next[fromRow].splice(fromCol, 1);
-    let insertAt = target.rowIndex;
-    if (removedSingleRow) {
-      next.splice(fromRow, 1);
-      if (fromRow < insertAt) insertAt -= 1;
-    }
-    insertAt = Math.max(0, Math.min(next.length, insertAt));
-    next.splice(insertAt, 0, [widgetId]);
+    let insertRow = target.rowIndex;
+    if (rowEmptied && pos.row < insertRow) insertRow -= 1;
+    insertRow = Math.max(0, Math.min(next.length, insertRow));
+    next.splice(insertRow, 0, [[widgetId]]);
     return next;
   }
 
-  // target.kind === 'col'
+  if (target.kind === 'col') {
+    let targetRow = target.rowIndex;
+    if (rowEmptied && pos.row === targetRow) {
+      const insertRow = Math.max(0, Math.min(next.length, targetRow));
+      next.splice(insertRow, 0, [[widgetId]]);
+      return next;
+    }
+    if (rowEmptied && pos.row < targetRow) targetRow -= 1;
+    targetRow = Math.max(0, Math.min(next.length - 1, targetRow));
+
+    let targetCol = target.colIndex;
+    if (!rowEmptied && pos.row === target.rowIndex && colEmptied && pos.col < targetCol) {
+      targetCol -= 1;
+    }
+    targetCol = Math.max(0, Math.min(next[targetRow].length, targetCol));
+    next[targetRow].splice(targetCol, 0, [widgetId]);
+    return next;
+  }
+
+  // target.kind === 'stack'
   let targetRow = target.rowIndex;
-  let targetCol = target.colIndex;
-  if (fromRow === targetRow) {
-    if (targetCol === fromCol || targetCol === fromCol + 1) {
-      return layout;
-    }
-    next[fromRow].splice(fromCol, 1);
-    if (fromCol < targetCol) targetCol -= 1;
-    targetCol = Math.max(0, Math.min(next[fromRow].length, targetCol));
-    next[fromRow].splice(targetCol, 0, widgetId);
-    return next;
-  }
-
-  next[fromRow].splice(fromCol, 1);
-  if (removedSingleRow) {
-    next.splice(fromRow, 1);
-    if (fromRow < targetRow) targetRow -= 1;
-  }
+  if (rowEmptied && pos.row < targetRow) targetRow -= 1;
   targetRow = Math.max(0, Math.min(next.length - 1, targetRow));
-  targetCol = Math.max(0, Math.min(next[targetRow].length, targetCol));
-  next[targetRow].splice(targetCol, 0, widgetId);
-  return next;
-}
 
-function isNoOpWeatherMove(
-  layout: WeatherWidgetId[][],
-  widgetId: WeatherWidgetId,
-  target: WeatherDropTarget
-): boolean {
-  let fromRow = -1;
-  let fromCol = -1;
-  for (let r = 0; r < layout.length; r++) {
-    const c = layout[r].indexOf(widgetId);
-    if (c !== -1) {
-      fromRow = r;
-      fromCol = c;
-      break;
-    }
+  let targetCol = target.colIndex;
+  if (!rowEmptied && pos.row === target.rowIndex && colEmptied && pos.col < targetCol) {
+    targetCol -= 1;
   }
-  if (fromRow === -1) return true;
-  if (target.kind === 'row') {
-    return (
-      layout[fromRow].length === 1 &&
-      (target.rowIndex === fromRow || target.rowIndex === fromRow + 1)
-    );
+  targetCol = Math.max(0, Math.min(next[targetRow].length - 1, targetCol));
+
+  let targetItem = target.itemIndex;
+  if (
+    !colEmptied &&
+    pos.row === target.rowIndex &&
+    pos.col === target.colIndex &&
+    pos.item < targetItem
+  ) {
+    targetItem -= 1;
   }
-  return (
-    fromRow === target.rowIndex &&
-    (target.colIndex === fromCol || target.colIndex === fromCol + 1)
-  );
+  targetItem = Math.max(0, Math.min(next[targetRow][targetCol].length, targetItem));
+  next[targetRow][targetCol].splice(targetItem, 0, widgetId);
+  return next;
 }
 
 interface WeatherWorkspaceProps {
@@ -319,15 +379,15 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   const [selectedDayDate, setSelectedDayDate] = useState<string | null>(focusDate);
   const [expandedAlertIds, setExpandedAlertIds] = useState<Record<string, boolean>>({});
 
-  // Draggable row/column grid layout state (persisted locally)
-  const [widgetLayout, setWidgetLayout] = useState<WeatherWidgetId[][]>(() => {
+  // Draggable row/column/stack grid layout state (persisted locally)
+  const [widgetLayout, setWidgetLayout] = useState<WeatherLayout>(() => {
     try {
       const saved = window.localStorage.getItem(WEATHER_LAYOUT_STORAGE_KEY);
       if (saved) return normalizeWeatherLayout(JSON.parse(saved));
     } catch {
       // ignore storage errors
     }
-    return DEFAULT_WEATHER_LAYOUT.map((r) => [...r]);
+    return cloneWeatherLayout(DEFAULT_WEATHER_LAYOUT);
   });
   const [draggingWidgetId, setDraggingWidgetId] = useState<WeatherWidgetId | null>(null);
   const [dropTarget, setDropTarget] = useState<WeatherDropTarget | null>(null);
@@ -378,6 +438,13 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
     if (a.kind === 'row' && b.kind === 'row') return a.rowIndex === b.rowIndex;
     if (a.kind === 'col' && b.kind === 'col') {
       return a.rowIndex === b.rowIndex && a.colIndex === b.colIndex;
+    }
+    if (a.kind === 'stack' && b.kind === 'stack') {
+      return (
+        a.rowIndex === b.rowIndex &&
+        a.colIndex === b.colIndex &&
+        a.itemIndex === b.itemIndex
+      );
     }
     return false;
   };
@@ -659,7 +726,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
         {isCustomLayout && (
           <button
             type="button"
-            onClick={() => setWidgetLayout(DEFAULT_WEATHER_LAYOUT.map((r) => [...r]))}
+            onClick={() => setWidgetLayout(cloneWeatherLayout(DEFAULT_WEATHER_LAYOUT))}
             title="Spalten-Anordnung auf Standard zurücksetzen"
             className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
@@ -1709,11 +1776,79 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                 );
               };
 
+              const renderStackPlaceholder = (
+                rowIndex: number,
+                colIndex: number,
+                itemIndex: number
+              ) => {
+                const target: WeatherDropTarget = {
+                  kind: 'stack',
+                  rowIndex,
+                  colIndex,
+                  itemIndex,
+                };
+                const active =
+                  draggingWidgetId !== null &&
+                  isSameDropTarget(dropTarget, target) &&
+                  !isNoOpWeatherMove(widgetLayout, draggingWidgetId, target);
+                if (!active) return null;
+
+                return (
+                  <div
+                    key={`stack-placeholder-${rowIndex}-${colIndex}-${itemIndex}`}
+                    onDragOver={(e) => {
+                      if (!draggingWidgetId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      setValidDropTarget(target);
+                    }}
+                    onDrop={(e) => handleDropOnTarget(e, target)}
+                    className="w-full h-16 shrink-0 rounded-xl border-2 border-dashed border-emerald-600 dark:border-emerald-500 bg-emerald-600/12 dark:bg-emerald-500/15 flex items-center justify-center transition-all duration-150"
+                  >
+                    <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300 pointer-events-none">
+                      In dieser Spalte platzieren
+                    </span>
+                  </div>
+                );
+              };
+
+              const computeCardDropTarget = (
+                rect: DOMRect,
+                clientX: number,
+                clientY: number,
+                rowIndex: number,
+                colIndex: number,
+                itemIndex: number,
+                colLength: number
+              ): WeatherDropTarget => {
+                const relY = (clientY - rect.top) / Math.max(1, rect.height);
+                const relX = (clientX - rect.left) / Math.max(1, rect.width);
+                if (relX < 0.22) {
+                  return { kind: 'col', rowIndex, colIndex };
+                }
+                if (relX > 0.78) {
+                  return { kind: 'col', rowIndex, colIndex: colIndex + 1 };
+                }
+                if (itemIndex === 0 && relY < 0.14) {
+                  return { kind: 'row', rowIndex };
+                }
+                if (itemIndex === colLength - 1 && relY > 0.86) {
+                  return { kind: 'row', rowIndex: rowIndex + 1 };
+                }
+                if (relY < 0.5) {
+                  return { kind: 'stack', rowIndex, colIndex, itemIndex };
+                }
+                return { kind: 'stack', rowIndex, colIndex, itemIndex: itemIndex + 1 };
+              };
+
               return (
                 <div className="flex flex-col">
                   {renderRowGap(0, true)}
                   {widgetLayout.map((row, rowIndex) => (
-                    <React.Fragment key={`weather-row-${rowIndex}-${row.join('_')}`}>
+                    <React.Fragment
+                      key={`weather-row-${rowIndex}-${row.map((c) => c.join('-')).join('_')}`}
+                    >
                       <div
                         onDragOver={(e) => {
                           if (!draggingWidgetId) return;
@@ -1738,72 +1873,106 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         className="flex flex-col lg:flex-row items-stretch gap-4"
                       >
                         {renderColPlaceholder(rowIndex, 0)}
-                        {row.map((widgetId, colIndex) => {
-                          const isBeingDragged = draggingWidgetId === widgetId;
-                          return (
-                            <React.Fragment key={widgetId}>
-                              <section
-                                draggable
-                                onDragStart={(e) => handleWidgetDragStart(e, widgetId)}
-                                onDragEnd={handleWidgetDragEnd}
-                                onDragOver={(e) => {
-                                  if (!draggingWidgetId) return;
+                        {row.map((col, colIndex) => (
+                          <React.Fragment
+                            key={`weather-col-${rowIndex}-${colIndex}-${col.join('_')}`}
+                          >
+                            <div
+                              onDragOver={(e) => {
+                                if (!draggingWidgetId) return;
+                                if (e.target === e.currentTarget) {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   e.dataTransfer.dropEffect = 'move';
-                                  if (draggingWidgetId === widgetId) {
-                                    setValidDropTarget(null);
-                                    return;
-                                  }
                                   const rect = e.currentTarget.getBoundingClientRect();
-                                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-                                  const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-                                  let nextTarget: WeatherDropTarget;
-                                  if (relY < 0.2) {
-                                    nextTarget = { kind: 'row', rowIndex };
-                                  } else if (relY > 0.8) {
-                                    nextTarget = { kind: 'row', rowIndex: rowIndex + 1 };
-                                  } else if (relX < 0.5) {
-                                    nextTarget = { kind: 'col', rowIndex, colIndex };
-                                  } else {
-                                    nextTarget = { kind: 'col', rowIndex, colIndex: colIndex + 1 };
-                                  }
-                                  setValidDropTarget(nextTarget);
-                                }}
-                                onDrop={(e) => {
-                                  if (!draggingWidgetId) return;
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (dropTarget) {
-                                    handleDropOnTarget(e, dropTarget);
-                                    return;
-                                  }
-                                  if (draggingWidgetId === widgetId) return;
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-                                  const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-                                  const finalTarget: WeatherDropTarget =
-                                    relY < 0.2
-                                      ? { kind: 'row', rowIndex }
-                                      : relY > 0.8
-                                      ? { kind: 'row', rowIndex: rowIndex + 1 }
-                                      : relX < 0.5
-                                      ? { kind: 'col', rowIndex, colIndex }
-                                      : { kind: 'col', rowIndex, colIndex: colIndex + 1 };
-                                  handleDropOnTarget(e, finalTarget);
-                                }}
-                                className={`flex-1 min-w-0 rounded-xl bg-white dark:bg-[#111821] border p-4 flex flex-col justify-between transition-all ${
-                                  isBeingDragged
-                                    ? 'opacity-50 border-emerald-500 ring-2 ring-emerald-500/25'
-                                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                                }`}
-                              >
-                                {renderWidgetCard(widgetId, row.length)}
-                              </section>
-                              {renderColPlaceholder(rowIndex, colIndex + 1)}
-                            </React.Fragment>
-                          );
-                        })}
+                                  const relY = Math.max(
+                                    0,
+                                    Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height))
+                                  );
+                                  const approxItem = Math.round(relY * col.length);
+                                  setValidDropTarget({
+                                    kind: 'stack',
+                                    rowIndex,
+                                    colIndex,
+                                    itemIndex: approxItem,
+                                  });
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!draggingWidgetId) return;
+                                if (e.target === e.currentTarget && dropTarget) {
+                                  handleDropOnTarget(e, dropTarget);
+                                }
+                              }}
+                              className="flex-1 min-w-0 flex flex-col gap-4"
+                            >
+                              {renderStackPlaceholder(rowIndex, colIndex, 0)}
+                              {col.map((widgetId, itemIndex) => {
+                                const isBeingDragged = draggingWidgetId === widgetId;
+                                return (
+                                  <React.Fragment key={widgetId}>
+                                    <section
+                                      draggable
+                                      onDragStart={(e) => handleWidgetDragStart(e, widgetId)}
+                                      onDragEnd={handleWidgetDragEnd}
+                                      onDragOver={(e) => {
+                                        if (!draggingWidgetId) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        e.dataTransfer.dropEffect = 'move';
+                                        if (draggingWidgetId === widgetId) {
+                                          setValidDropTarget(null);
+                                          return;
+                                        }
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        const nextTarget = computeCardDropTarget(
+                                          rect,
+                                          e.clientX,
+                                          e.clientY,
+                                          rowIndex,
+                                          colIndex,
+                                          itemIndex,
+                                          col.length
+                                        );
+                                        setValidDropTarget(nextTarget);
+                                      }}
+                                      onDrop={(e) => {
+                                        if (!draggingWidgetId) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (dropTarget) {
+                                          handleDropOnTarget(e, dropTarget);
+                                          return;
+                                        }
+                                        if (draggingWidgetId === widgetId) return;
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        const finalTarget = computeCardDropTarget(
+                                          rect,
+                                          e.clientX,
+                                          e.clientY,
+                                          rowIndex,
+                                          colIndex,
+                                          itemIndex,
+                                          col.length
+                                        );
+                                        handleDropOnTarget(e, finalTarget);
+                                      }}
+                                      className={`flex-1 min-w-0 rounded-xl bg-white dark:bg-[#111821] border p-4 flex flex-col justify-between transition-all ${
+                                        isBeingDragged
+                                          ? 'opacity-50 border-emerald-500 ring-2 ring-emerald-500/25'
+                                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                                      }`}
+                                    >
+                                      {renderWidgetCard(widgetId, row.length)}
+                                    </section>
+                                    {renderStackPlaceholder(rowIndex, colIndex, itemIndex + 1)}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                            {renderColPlaceholder(rowIndex, colIndex + 1)}
+                          </React.Fragment>
+                        ))}
                       </div>
                       {renderRowGap(rowIndex + 1, rowIndex === widgetLayout.length - 1)}
                     </React.Fragment>

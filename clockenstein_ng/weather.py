@@ -42,11 +42,11 @@ ALL_WEATHER_WIDGET_IDS: tuple[str, ...] = (
     "daily",
 )
 
-DEFAULT_WEATHER_LAYOUT: list[list[str]] = [
-    ["current", "sun_uv", "air_quality"],
-    ["hourly"],
-    ["radar"],
-    ["daily"],
+DEFAULT_WEATHER_LAYOUT: list[list[list[str]]] = [
+    [["current"], ["sun_uv"], ["air_quality"]],
+    [["hourly"]],
+    [["radar"]],
+    [["daily"]],
 ]
 
 _DND_WEATHER_TARGETS: list[Gtk.TargetEntry] = [
@@ -54,116 +54,156 @@ _DND_WEATHER_TARGETS: list[Gtk.TargetEntry] = [
 ]
 
 
-def normalize_weather_layout(raw: Any) -> list[list[str]]:
-    """Bereinigt und validiert ein gespeichertes Zeilen-/Spalten-Layout der Wetteransicht."""
+def _clone_weather_layout(layout: list[list[list[str]]]) -> list[list[list[str]]]:
+    return [[list(col) for col in row] for row in layout]
+
+
+def normalize_weather_layout(raw: Any) -> list[list[list[str]]]:
+    """Bereinigt und validiert ein gespeichertes Zeilen-/Spalten-/Stapel-Layout (inkl. 2D-Migration)."""
     if not isinstance(raw, list):
-        return [list(row) for row in DEFAULT_WEATHER_LAYOUT]
+        return _clone_weather_layout(DEFAULT_WEATHER_LAYOUT)
     valid = set(ALL_WEATHER_WIDGET_IDS)
     seen: set[str] = set()
-    rows: list[list[str]] = []
+    rows: list[list[list[str]]] = []
     for row in raw:
         if not isinstance(row, list):
             continue
-        clean_row: list[str] = []
-        for item in row:
-            if isinstance(item, str) and item in valid and item not in seen:
-                seen.add(item)
-                clean_row.append(item)
+        clean_row: list[list[str]] = []
+        for entry in row:
+            if isinstance(entry, str) and entry in valid and entry not in seen:
+                # Rueckwaertskompatibilitaet fuer bisherige 2D-Layouts: ["current", "sun_uv"]
+                seen.add(entry)
+                clean_row.append([entry])
+            elif isinstance(entry, list):
+                clean_col: list[str] = []
+                for item in entry:
+                    if isinstance(item, str) and item in valid and item not in seen:
+                        seen.add(item)
+                        clean_col.append(item)
+                if clean_col:
+                    clean_row.append(clean_col)
         if clean_row:
             rows.append(clean_row)
     for wid in ALL_WEATHER_WIDGET_IDS:
         if wid not in seen:
-            rows.append([wid])
-    return rows if rows else [list(row) for row in DEFAULT_WEATHER_LAYOUT]
+            rows.append([[wid]])
+    return rows if rows else _clone_weather_layout(DEFAULT_WEATHER_LAYOUT)
 
 
-def is_default_weather_layout(layout: list[list[str]]) -> bool:
+def is_default_weather_layout(layout: list[list[list[str]]]) -> bool:
     return layout == DEFAULT_WEATHER_LAYOUT
 
 
-def move_weather_widget(
-    layout: list[list[str]],
-    widget_id: str,
-    kind: str,
-    row_idx: int,
-    col_idx: int = 0,
-) -> list[list[str]]:
-    """Verschiebt ein Wetter-Widget in eine neue Zeile (row-gap) oder Spalte (column-gap)."""
-    if widget_id not in ALL_WEATHER_WIDGET_IDS:
-        return layout
-    next_rows = [list(r) for r in layout]
-    source_row = -1
-    source_col = -1
-    for r_i, row in enumerate(next_rows):
-        if widget_id in row:
-            source_row = r_i
-            source_col = row.index(widget_id)
-            break
-    if source_row == -1:
-        return layout
-
-    if kind == "col" and source_row == row_idx and col_idx in (source_col, source_col + 1):
-        return layout
-
-    if kind == "row" and len(next_rows[source_row]) == 1 and row_idx in (source_row, source_row + 1):
-        return layout
-
-    next_rows[source_row].pop(source_col)
-    row_was_emptied = len(next_rows[source_row]) == 0
-    if row_was_emptied:
-        next_rows.pop(source_row)
-
-    target_row = row_idx
-    if row_was_emptied and target_row > source_row:
-        target_row -= 1
-
-    if kind == "row":
-        insert_r = max(0, min(target_row, len(next_rows)))
-        next_rows.insert(insert_r, [widget_id])
-        return normalize_weather_layout(next_rows)
-
-    # kind == "col"
-    if row_idx == source_row and row_was_emptied:
-        insert_r = max(0, min(target_row, len(next_rows)))
-        next_rows.insert(insert_r, [widget_id])
-        return normalize_weather_layout(next_rows)
-
-    if target_row < 0 or target_row >= len(next_rows):
-        next_rows.append([widget_id])
-        return normalize_weather_layout(next_rows)
-
-    insert_col = col_idx
-    if source_row == row_idx and source_col < col_idx:
-        insert_col -= 1
-    insert_col = max(0, min(insert_col, len(next_rows[target_row])))
-    next_rows[target_row].insert(insert_col, widget_id)
-    return normalize_weather_layout(next_rows)
+def _find_weather_widget_pos(
+    layout: list[list[list[str]]], widget_id: str
+) -> tuple[int, int, int] | None:
+    for r_i, row in enumerate(layout):
+        for c_i, col in enumerate(row):
+            if widget_id in col:
+                return (r_i, c_i, col.index(widget_id))
+    return None
 
 
 def is_noop_weather_move(
-    layout: list[list[str]],
+    layout: list[list[list[str]]],
     widget_id: str,
     kind: str,
     row_idx: int,
     col_idx: int = 0,
+    item_idx: int = 0,
 ) -> bool:
     """Prueft, ob ein Ziel-Slot ein No-Op fuer das aktuell gezogene Widget waere."""
     if widget_id not in ALL_WEATHER_WIDGET_IDS:
         return True
-    source_row = -1
-    source_col = -1
-    for r_i, row in enumerate(layout):
-        if widget_id in row:
-            source_row = r_i
-            source_col = row.index(widget_id)
-            break
-    if source_row == -1:
+    pos = _find_weather_widget_pos(layout, widget_id)
+    if pos is None:
         return True
-    if kind == "col" and source_row == row_idx and col_idx in (source_col, source_col + 1):
-        return True
-    if kind == "row" and len(layout[source_row]) == 1 and row_idx in (source_row, source_row + 1):
-        return True
-    return False
+    src_r, src_c, src_i = pos
+    row_len = len(layout[src_r])
+    col_len = len(layout[src_r][src_c])
+    if kind == "row":
+        return row_len == 1 and col_len == 1 and row_idx in (src_r, src_r + 1)
+    if kind == "col":
+        return row_idx == src_r and col_len == 1 and col_idx in (src_c, src_c + 1)
+    if kind == "stack":
+        return row_idx == src_r and col_idx == src_c and item_idx in (src_i, src_i + 1)
+    return True
+
+
+def move_weather_widget(
+    layout: list[list[list[str]]],
+    widget_id: str,
+    kind: str,
+    row_idx: int,
+    col_idx: int = 0,
+    item_idx: int = 0,
+) -> list[list[list[str]]]:
+    """Verschiebt ein Wetter-Widget in eine neue Zeile, Spalte oder vertikal in eine Spalte (stack)."""
+    if widget_id not in ALL_WEATHER_WIDGET_IDS:
+        return layout
+    if is_noop_weather_move(layout, widget_id, kind, row_idx, col_idx, item_idx):
+        return layout
+
+    pos = _find_weather_widget_pos(layout, widget_id)
+    if pos is None:
+        return layout
+    src_r, src_c, src_i = pos
+
+    next_rows = _clone_weather_layout(layout)
+    next_rows[src_r][src_c].pop(src_i)
+
+    col_emptied = len(next_rows[src_r][src_c]) == 0
+    if col_emptied:
+        next_rows[src_r].pop(src_c)
+    row_emptied = len(next_rows[src_r]) == 0
+    if row_emptied:
+        next_rows.pop(src_r)
+
+    if kind == "row":
+        insert_r = row_idx
+        if row_emptied and src_r < insert_r:
+            insert_r -= 1
+        insert_r = max(0, min(insert_r, len(next_rows)))
+        next_rows.insert(insert_r, [[widget_id]])
+        return normalize_weather_layout(next_rows)
+
+    if kind == "col":
+        target_r = row_idx
+        if row_emptied and src_r == target_r:
+            insert_r = max(0, min(target_r, len(next_rows)))
+            next_rows.insert(insert_r, [[widget_id]])
+            return normalize_weather_layout(next_rows)
+        if row_emptied and src_r < target_r:
+            target_r -= 1
+        if target_r < 0 or target_r >= len(next_rows):
+            next_rows.append([[widget_id]])
+            return normalize_weather_layout(next_rows)
+        target_c = col_idx
+        if (not row_emptied) and src_r == row_idx and col_emptied and src_c < target_c:
+            target_c -= 1
+        target_c = max(0, min(target_c, len(next_rows[target_r])))
+        next_rows[target_r].insert(target_c, [widget_id])
+        return normalize_weather_layout(next_rows)
+
+    # kind == "stack"
+    target_r = row_idx
+    if row_emptied and src_r < target_r:
+        target_r -= 1
+    if target_r < 0 or target_r >= len(next_rows):
+        next_rows.append([[widget_id]])
+        return normalize_weather_layout(next_rows)
+
+    target_c = col_idx
+    if (not row_emptied) and src_r == row_idx and col_emptied and src_c < target_c:
+        target_c -= 1
+    target_c = max(0, min(target_c, len(next_rows[target_r]) - 1))
+
+    target_i = item_idx
+    if (not col_emptied) and src_r == row_idx and src_c == col_idx and src_i < target_i:
+        target_i -= 1
+    target_i = max(0, min(target_i, len(next_rows[target_r][target_c])))
+    next_rows[target_r][target_c].insert(target_i, widget_id)
+    return normalize_weather_layout(next_rows)
 
 
 def get_weather_cache_path() -> Path:
@@ -2216,9 +2256,10 @@ class WeatherPage(Gtk.Box):
         self._dragging_widget_id: str | None = None
         self._row_placeholder_widgets: list[Gtk.EventBox] = []
         self._col_placeholder_widgets: dict[int, list[Gtk.EventBox]] = {}
-        self._active_drop_target: tuple[str, int, int] | None = None
+        self._stack_placeholder_widgets: dict[tuple[int, int], list[Gtk.EventBox]] = {}
+        self._active_drop_target: tuple[str, int, int, int] | None = None
         self._drop_clear_timer_id: int | None = None
-        self._current_layout: list[list[str]] = []
+        self._current_layout: list[list[list[str]]] = []
         self._row_size_groups: list[Gtk.SizeGroup] = []
 
         self.connect("destroy", self._on_destroy)
@@ -2552,22 +2593,22 @@ class WeatherPage(Gtk.Box):
         self._on_mutate()
         self.refresh()
 
-    def _get_weather_layout(self) -> list[list[str]]:
+    def _get_weather_layout(self) -> list[list[list[str]]]:
         settings = self._get_store().get("settings", {})
         return normalize_weather_layout(settings.get("weather_layout"))
 
     def _on_reset_weather_layout(self, *_args: Any) -> None:
         settings = self._get_store().setdefault("settings", {})
-        settings["weather_layout"] = [list(row) for row in DEFAULT_WEATHER_LAYOUT]
+        settings["weather_layout"] = _clone_weather_layout(DEFAULT_WEATHER_LAYOUT)
         self._on_mutate()
 
     def _commit_layout_move(
-        self, widget_id: str, kind: str, row_idx: int, col_idx: int
+        self, widget_id: str, kind: str, row_idx: int, col_idx: int, item_idx: int = 0
     ) -> bool:
         if not self._alive or widget_id not in ALL_WEATHER_WIDGET_IDS:
             return False
         current = self._get_weather_layout()
-        updated = move_weather_widget(current, widget_id, kind, row_idx, col_idx)
+        updated = move_weather_widget(current, widget_id, kind, row_idx, col_idx, item_idx)
         if updated != current:
             settings = self._get_store().setdefault("settings", {})
             settings["weather_layout"] = updated
@@ -2627,7 +2668,7 @@ class WeatherPage(Gtk.Box):
             self._set_active_drop_target(None)
         return False
 
-    def _set_active_drop_target(self, target: tuple[str, int, int] | None) -> None:
+    def _set_active_drop_target(self, target: tuple[str, int, int, int] | None) -> None:
         if not self._alive:
             return
         if target is not None and self._dragging_widget_id:
@@ -2637,22 +2678,26 @@ class WeatherPage(Gtk.Box):
                 target[0],
                 target[1],
                 target[2],
+                target[3],
             ):
                 target = None
         if target == self._active_drop_target:
             return
         self._active_drop_target = target
         for r_idx, ph in enumerate(self._row_placeholder_widgets):
-            ph.set_visible(target == ("row", r_idx, 0))
+            ph.set_visible(target == ("row", r_idx, 0, 0))
         for r_idx, ph_list in self._col_placeholder_widgets.items():
             for c_idx, ph in enumerate(ph_list):
-                ph.set_visible(target == ("col", r_idx, c_idx))
+                ph.set_visible(target == ("col", r_idx, c_idx, 0))
+        for (r_idx, c_idx), ph_list in self._stack_placeholder_widgets.items():
+            for i_idx, ph in enumerate(ph_list):
+                ph.set_visible(target == ("stack", r_idx, c_idx, i_idx))
 
     @staticmethod
     def _make_drag_handle() -> Gtk.Label:
         grip = Gtk.Label(label="⋮⋮")
         grip.get_style_context().add_class("cn-weather-drag-handle")
-        grip.set_tooltip_text("Mit der Maus ziehen, um diese Spalte neu zu platzieren")
+        grip.set_tooltip_text("Mit der Maus ziehen, um diese Kachel in Spalten oder Zeilen neu zu platzieren")
         return grip
 
     def _build_row_placeholder(self, row_idx: int) -> Gtk.EventBox:
@@ -2688,7 +2733,7 @@ class WeatherPage(Gtk.Box):
                 return False
             self._cancel_drop_clear()
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
-            self._set_active_drop_target(("row", row_idx, 0))
+            self._set_active_drop_target(("row", row_idx, 0, 0))
             return True
 
         def _on_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
@@ -2707,11 +2752,11 @@ class WeatherPage(Gtk.Box):
             self._set_active_drop_target(None)
             wid = (sel.get_text() or self._dragging_widget_id or "").strip()
             valid = wid in ALL_WEATHER_WIDGET_IDS and not is_noop_weather_move(
-                self._current_layout, wid, "row", row_idx, 0
+                self._current_layout, wid, "row", row_idx, 0, 0
             )
             Gtk.drag_finish(ctx, valid, False, time_)
             if valid:
-                GLib.idle_add(self._commit_layout_move, wid, "row", row_idx, 0)
+                GLib.idle_add(self._commit_layout_move, wid, "row", row_idx, 0, 0)
 
         ev.connect("drag-motion", _on_motion)
         ev.connect("drag-leave", _on_leave)
@@ -2743,7 +2788,7 @@ class WeatherPage(Gtk.Box):
                 return False
             self._cancel_drop_clear()
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
-            self._set_active_drop_target(("col", row_idx, col_idx))
+            self._set_active_drop_target(("col", row_idx, col_idx, 0))
             return True
 
         def _on_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
@@ -2762,11 +2807,11 @@ class WeatherPage(Gtk.Box):
             self._set_active_drop_target(None)
             wid = (sel.get_text() or self._dragging_widget_id or "").strip()
             valid = wid in ALL_WEATHER_WIDGET_IDS and not is_noop_weather_move(
-                self._current_layout, wid, "col", row_idx, col_idx
+                self._current_layout, wid, "col", row_idx, col_idx, 0
             )
             Gtk.drag_finish(ctx, valid, False, time_)
             if valid:
-                GLib.idle_add(self._commit_layout_move, wid, "col", row_idx, col_idx)
+                GLib.idle_add(self._commit_layout_move, wid, "col", row_idx, col_idx, 0)
 
         ev.connect("drag-motion", _on_motion)
         ev.connect("drag-leave", _on_leave)
@@ -2774,8 +2819,80 @@ class WeatherPage(Gtk.Box):
         self._col_placeholder_widgets.setdefault(row_idx, []).append(ev)
         return ev
 
+    def _build_stack_placeholder(
+        self, row_idx: int, col_idx: int, item_idx: int
+    ) -> Gtk.EventBox:
+        ev = Gtk.EventBox()
+        ev.set_hexpand(True)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        box.set_size_request(-1, 56)
+        box.set_hexpand(True)
+        box.get_style_context().add_class("cn-weather-drop-placeholder")
+
+        hint_lbl = Gtk.Label()
+        hint_lbl.set_markup(
+            f"<small><span foreground='{self._accent_hex('emerald')}'>"
+            "<b>In dieser Spalte platzieren</b></span></small>"
+        )
+        hint_lbl.set_halign(Gtk.Align.CENTER)
+        hint_lbl.set_valign(Gtk.Align.CENTER)
+        box.pack_start(hint_lbl, True, True, 0)
+        ev.add(box)
+        ev.show_all()
+        ev.set_no_show_all(True)
+        ev.set_visible(False)
+
+        ev.drag_dest_set(
+            Gtk.DestDefaults.MOTION | Gtk.DestDefaults.DROP,
+            _DND_WEATHER_TARGETS,
+            Gdk.DragAction.MOVE,
+        )
+
+        def _on_motion(_w: Gtk.Widget, ctx: Gdk.DragContext, _x: int, _y: int, time_: int) -> bool:
+            if not self._dragging_widget_id:
+                return False
+            self._cancel_drop_clear()
+            Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
+            self._set_active_drop_target(("stack", row_idx, col_idx, item_idx))
+            return True
+
+        def _on_leave(_w: Gtk.Widget, _ctx: Gdk.DragContext, _time: int) -> None:
+            self._schedule_drop_clear()
+
+        def _on_drop(
+            _w: Gtk.Widget,
+            ctx: Gdk.DragContext,
+            _x: int,
+            _y: int,
+            sel: Gtk.SelectionData,
+            _info: int,
+            time_: int,
+        ) -> None:
+            self._cancel_drop_clear()
+            self._set_active_drop_target(None)
+            wid = (sel.get_text() or self._dragging_widget_id or "").strip()
+            valid = wid in ALL_WEATHER_WIDGET_IDS and not is_noop_weather_move(
+                self._current_layout, wid, "stack", row_idx, col_idx, item_idx
+            )
+            Gtk.drag_finish(ctx, valid, False, time_)
+            if valid:
+                GLib.idle_add(self._commit_layout_move, wid, "stack", row_idx, col_idx, item_idx)
+
+        ev.connect("drag-motion", _on_motion)
+        ev.connect("drag-leave", _on_leave)
+        ev.connect("drag-data-received", _on_drop)
+        self._stack_placeholder_widgets.setdefault((row_idx, col_idx), []).append(ev)
+        return ev
+
     def _wrap_draggable_card(
-        self, widget_id: str, card_panel: Gtk.Box, row_idx: int, col_idx: int
+        self,
+        widget_id: str,
+        card_panel: Gtk.Box,
+        row_idx: int,
+        col_idx: int,
+        item_idx: int,
+        col_len: int,
     ) -> Gtk.EventBox:
         ev = Gtk.EventBox()
         ev.get_style_context().add_class("cn-weather-drag-card")
@@ -2794,19 +2911,25 @@ class WeatherPage(Gtk.Box):
             Gdk.DragAction.MOVE,
         )
 
-        def _compute_card_drop_target(w: Gtk.Widget, x: int, y: int) -> tuple[str, int, int]:
+        def _compute_card_drop_target(
+            w: Gtk.Widget, x: int, y: int
+        ) -> tuple[str, int, int, int]:
             alloc = w.get_allocation()
             w_px = max(1, alloc.width)
             h_px = max(1, alloc.height)
             rel_y = float(y) / float(h_px)
             rel_x = float(x) / float(w_px)
-            if rel_y < 0.22:
-                return ("row", row_idx, 0)
-            if rel_y > 0.78:
-                return ("row", row_idx + 1, 0)
-            if rel_x < 0.5:
-                return ("col", row_idx, col_idx)
-            return ("col", row_idx, col_idx + 1)
+            if rel_x < 0.22:
+                return ("col", row_idx, col_idx, 0)
+            if rel_x > 0.78:
+                return ("col", row_idx, col_idx + 1, 0)
+            if item_idx == 0 and rel_y < 0.14:
+                return ("row", row_idx, 0, 0)
+            if item_idx == col_len - 1 and rel_y > 0.86:
+                return ("row", row_idx + 1, 0, 0)
+            if rel_y < 0.5:
+                return ("stack", row_idx, col_idx, item_idx)
+            return ("stack", row_idx, col_idx, item_idx + 1)
 
         def _on_drag_begin(_w: Gtk.Widget, _ctx: Gdk.DragContext) -> None:
             self._cancel_drop_clear()
@@ -2832,11 +2955,14 @@ class WeatherPage(Gtk.Box):
             w: Gtk.Widget, ctx: Gdk.DragContext, x: int, y: int, time_: int
         ) -> bool:
             drag_id = self._dragging_widget_id
-            if not drag_id:
+            if not drag_id or drag_id == widget_id:
+                self._set_active_drop_target(None)
                 return False
             self._cancel_drop_clear()
             target = _compute_card_drop_target(w, x, y)
-            if is_noop_weather_move(self._current_layout, drag_id, target[0], target[1], target[2]):
+            if is_noop_weather_move(
+                self._current_layout, drag_id, target[0], target[1], target[2], target[3]
+            ):
                 self._set_active_drop_target(None)
                 return False
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
@@ -2863,11 +2989,15 @@ class WeatherPage(Gtk.Box):
                 Gtk.drag_finish(ctx, False, False, time_)
                 return
             target = active_target or _compute_card_drop_target(w, x, y)
-            if is_noop_weather_move(self._current_layout, wid, target[0], target[1], target[2]):
+            if is_noop_weather_move(
+                self._current_layout, wid, target[0], target[1], target[2], target[3]
+            ):
                 Gtk.drag_finish(ctx, False, False, time_)
                 return
             Gtk.drag_finish(ctx, True, False, time_)
-            GLib.idle_add(self._commit_layout_move, wid, target[0], target[1], target[2])
+            GLib.idle_add(
+                self._commit_layout_move, wid, target[0], target[1], target[2], target[3]
+            )
 
         ev.connect("drag-begin", _on_drag_begin)
         ev.connect("drag-end", _on_drag_end)
@@ -3645,6 +3775,7 @@ class WeatherPage(Gtk.Box):
         self._active_drop_target = None
         self._row_placeholder_widgets = []
         self._col_placeholder_widgets = {}
+        self._stack_placeholder_widgets = {}
         self._current_layout = layout
         self._row_size_groups = []
 
@@ -3855,19 +3986,34 @@ class WeatherPage(Gtk.Box):
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         grid_box.pack_start(self._build_row_placeholder(0), False, False, 0)
 
-        for r_idx, row_ids in enumerate(layout):
-            row_cols = len(row_ids)
+        for r_idx, row_cols_list in enumerate(layout):
+            row_cols = len(row_cols_list)
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row_box.set_homogeneous(False)
             row_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
             self._row_size_groups.append(row_size_group)
 
             row_box.pack_start(self._build_col_placeholder(r_idx, 0), False, False, 0)
-            for c_idx, wid in enumerate(row_ids):
-                panel = _build_card_for_id(wid, row_cols)
-                wrapped = self._wrap_draggable_card(wid, panel, r_idx, c_idx)
-                row_size_group.add_widget(wrapped)
-                row_box.pack_start(wrapped, True, True, 0)
+            for c_idx, col_items in enumerate(row_cols_list):
+                col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                col_box.set_hexpand(True)
+                col_box.set_vexpand(True)
+                col_box.pack_start(self._build_stack_placeholder(r_idx, c_idx, 0), False, False, 0)
+
+                col_len = len(col_items)
+                for i_idx, wid in enumerate(col_items):
+                    panel = _build_card_for_id(wid, row_cols)
+                    wrapped = self._wrap_draggable_card(wid, panel, r_idx, c_idx, i_idx, col_len)
+                    col_box.pack_start(wrapped, True, True, 0)
+                    col_box.pack_start(
+                        self._build_stack_placeholder(r_idx, c_idx, i_idx + 1),
+                        False,
+                        False,
+                        0,
+                    )
+
+                row_size_group.add_widget(col_box)
+                row_box.pack_start(col_box, True, True, 0)
                 row_box.pack_start(
                     self._build_col_placeholder(r_idx, c_idx + 1),
                     False,

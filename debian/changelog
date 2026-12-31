@@ -1,3 +1,12 @@
+clockenstein-ng (1.25.0-1) unstable; urgency=medium
+
+  * Wetteransicht (GTK3 & Web-Vorschau): Mehrere Wetter-Kacheln lassen sich
+    nun innerhalb derselben Spalte uebereinander stapeln (3D-Raster Zeile ->
+    Spalte -> Stapel mit Kanban-Platzhalteflaeche "In dieser Spalte platzieren"
+    und automatischer Hoehenanpassung benachbarter Spalten wie dem Radar).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Thu, 31 Dec 2026 09:58:00 +0100
+
 clockenstein-ng (1.24.3-1) unstable; urgency=medium
 
   * Wetteransicht (GTK3): "+ Ort hinzufuegen" in der Seitenleiste oeffnet das
