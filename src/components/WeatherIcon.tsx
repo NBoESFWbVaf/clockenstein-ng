@@ -52,12 +52,14 @@ export const WeatherIcon: React.FC<WeatherIconProps> = ({ iconKey, className = '
 interface MoonPhaseIconProps {
   phase: number;
   illumination: number;
+  southernHemisphere?: boolean;
   className?: string;
 }
 
 export const MoonPhaseIcon: React.FC<MoonPhaseIconProps> = ({
   phase,
   illumination,
+  southernHemisphere = false,
   className = 'w-9 h-9',
 }) => {
   const r = 14;
@@ -68,10 +70,11 @@ export const MoonPhaseIcon: React.FC<MoonPhaseIconProps> = ({
   const rx = Math.max(0.01, Math.abs(Math.cos(2 * Math.PI * phase)) * r);
   const isWaxing = phase < 0.5;
   const isGibbous = phase >= 0.25 && phase < 0.75;
+  const litOnRight = southernHemisphere ? !isWaxing : isWaxing;
 
   let litPath: string | null = null;
   if (illumination > 1 && illumination < 99) {
-    if (isWaxing) {
+    if (litOnRight) {
       const termSweep = isGibbous ? 1 : 0;
       litPath = `M ${cx} ${topY} A ${r} ${r} 0 0 1 ${cx} ${botY} A ${rx.toFixed(2)} ${r} 0 0 ${termSweep} ${cx} ${topY} Z`;
     } else {

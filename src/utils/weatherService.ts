@@ -251,19 +251,27 @@ export interface MoonPhaseInfo {
   illumination: number; // 0..100
   label: string;
   nextMilestone: string;
+  southernHemisphere: boolean;
+  hemisphereLabel: 'Nordhalbkugel' | 'Südhalbkugel';
 }
 
 const SYNODIC_MONTH_DAYS = 29.530588853;
 const NEW_MOON_EPOCH_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
 
-export function getMoonPhaseInfo(dateIso?: string): MoonPhaseInfo {
+export function getMoonPhaseInfo(
+  dateIso?: string,
+  options?: { latitude?: number; utcOffsetSeconds?: number; isToday?: boolean }
+): MoonPhaseInfo {
+  const isToday = options?.isToday ?? true;
+  const utcOffsetSec = options?.utcOffsetSeconds ?? 0;
   let targetMs: number;
-  if (dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+  if (isToday) {
+    targetMs = Date.now();
+  } else if (dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
     const [y, m, d] = dateIso.split('-').map(Number);
-    targetMs = Date.UTC(y, m - 1, d, 12, 0, 0);
+    targetMs = Date.UTC(y, m - 1, d, 12, 0, 0) - utcOffsetSec * 1000;
   } else {
-    const now = new Date();
-    targetMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+    targetMs = Date.now();
   }
 
   const daysSinceNew = (targetMs - NEW_MOON_EPOCH_MS) / 86_400_000;
@@ -311,7 +319,19 @@ export function getMoonPhaseInfo(dateIso?: string): MoonPhaseInfo {
     nextMilestone = `Neumond in ${daysToNew} ${daysToNew === 1 ? 'Tag' : 'Tagen'}`;
   }
 
-  return { phase, ageDays, illumination, label, nextMilestone };
+  const southernHemisphere =
+    typeof options?.latitude === 'number' && options.latitude < 0;
+  const hemisphereLabel = southernHemisphere ? 'Südhalbkugel' : 'Nordhalbkugel';
+
+  return {
+    phase,
+    ageDays,
+    illumination,
+    label,
+    nextMilestone,
+    southernHemisphere,
+    hemisphereLabel,
+  };
 }
 
 function normalizeBrightSkySeverity(raw: string | undefined): WeatherAlertSeverity {
@@ -447,23 +467,16 @@ async function fetchForecastPayload(
     `&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,uv_index,is_day` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max`;
 
-  // Prefer DWD ICON seamless; fall back seamlessly to Open-Meteo best_match if unsupported
-  const dwdUrl = `https://api.open-meteo.com/v1/forecast?${baseParams}&models=icon_seamless`;
-  const resp = await fetch(dwdUrl, { signal });
-  if (resp.ok) {
-    const json = (await resp.json()) as Record<string, unknown>;
-    if (json && json.current && json.daily) {
-      return { data: json, modelLabel: 'Open-Meteo (DWD ICON)' };
-    }
-  }
-  const fallbackResp = await fetch(`https://api.open-meteo.com/v1/forecast?${baseParams}`, {
+  // Open-Meteo best_match automatically selects DWD ICON in Germany/Europe while providing
+  // complete global uv_index and uv_index_max values (icon_seamless omits UV fields).
+  const resp = await fetch(`https://api.open-meteo.com/v1/forecast?${baseParams}`, {
     signal,
   });
-  if (!fallbackResp.ok) {
-    throw new Error(`Wetterabruf fehlgeschlagen (HTTP ${fallbackResp.status})`);
+  if (!resp.ok) {
+    throw new Error(`Wetterabruf fehlgeschlagen (HTTP ${resp.status})`);
   }
-  const fallbackJson = (await fallbackResp.json()) as Record<string, unknown>;
-  return { data: fallbackJson, modelLabel: 'Open-Meteo' };
+  const json = (await resp.json()) as Record<string, unknown>;
+  return { data: json, modelLabel: 'Open-Meteo (best_match)' };
 }
 
 async function fetchAirQualityPayload(
@@ -617,9 +630,12 @@ export async function fetchWeatherSnapshot(
   }
 
   return {
+    schemaVersion: 2,
     locationId: location.id,
     fetchedAt: new Date().toISOString(),
     timeZone: String(data.timezone ?? location.timeZone ?? 'Europe/Berlin'),
+    utcOffsetSeconds:
+      typeof data.utc_offset_seconds === 'number' ? data.utc_offset_seconds : undefined,
     modelLabel,
     current,
     hourly,

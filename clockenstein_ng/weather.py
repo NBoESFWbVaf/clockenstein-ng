@@ -414,22 +414,26 @@ _SYNODIC_MONTH_DAYS = 29.530588853
 _NEW_MOON_EPOCH_TS = datetime(2000, 1, 6, 18, 14, 0, tzinfo=timezone.utc).timestamp()
 
 
-def get_moon_phase_info(date_iso: str | None = None) -> dict[str, Any]:
-    """Astronomische Mondphase, Beleuchtung (%) und naechster Voll-/Neumond."""
+def get_moon_phase_info(
+    date_iso: str | None = None,
+    latitude: float | None = None,
+    utc_offset_seconds: int = 0,
+    is_today: bool = True,
+) -> dict[str, Any]:
+    """Astronomische Mondphase, Beleuchtung (%), Hemisphaere und naechster Voll-/Neumond."""
     try:
-        if date_iso and len(date_iso) >= 10:
+        if is_today:
+            target_ts = datetime.now(timezone.utc).timestamp()
+        elif date_iso and len(date_iso) >= 10:
             y, m, d = [int(p) for p in date_iso[:10].split("-")]
-            target_ts = datetime(y, m, d, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+            target_ts = (
+                datetime(y, m, d, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+                - float(utc_offset_seconds)
+            )
         else:
-            today_d = date.today()
-            target_ts = datetime(
-                today_d.year, today_d.month, today_d.day, 12, 0, 0, tzinfo=timezone.utc
-            ).timestamp()
+            target_ts = datetime.now(timezone.utc).timestamp()
     except (ValueError, TypeError):
-        today_d = date.today()
-        target_ts = datetime(
-            today_d.year, today_d.month, today_d.day, 12, 0, 0, tzinfo=timezone.utc
-        ).timestamp()
+        target_ts = datetime.now(timezone.utc).timestamp()
 
     days_since_new = (target_ts - _NEW_MOON_EPOCH_TS) / 86400.0
     age_days = days_since_new % _SYNODIC_MONTH_DAYS
@@ -465,12 +469,17 @@ def get_moon_phase_info(date_iso: str | None = None) -> dict[str, Any]:
     else:
         next_milestone = f"Neumond in {days_to_new} {'Tag' if days_to_new == 1 else 'Tagen'}"
 
+    southern = bool(latitude is not None and float(latitude) < 0.0)
+    hemisphere_label = "Südhalbkugel" if southern else "Nordhalbkugel"
+
     return {
         "phase": phase,
         "age_days": age_days,
         "illumination": illumination,
         "label": label,
         "next_milestone": next_milestone,
+        "southern_hemisphere": southern,
+        "hemisphere_label": hemisphere_label,
     }
 
 
@@ -635,12 +644,19 @@ class WeatherIconWidget(Gtk.DrawingArea):
 
 
 class MoonPhaseWidget(Gtk.DrawingArea):
-    """Praezise Cairo-Vektorzeichnung der aktuellen Mondphase (Nordhalbkugel)."""
+    """Praezise Cairo-Vektorzeichnung der aktuellen Mondphase (Nord- & Suedhalbkugel)."""
 
-    def __init__(self, phase: float, illumination: int, size: int = 38) -> None:
+    def __init__(
+        self,
+        phase: float,
+        illumination: int,
+        size: int = 38,
+        southern_hemisphere: bool = False,
+    ) -> None:
         super().__init__()
         self._phase = float(phase) % 1.0
         self._illumination = int(illumination)
+        self._southern_hemisphere = bool(southern_hemisphere)
         self.set_size_request(size, size)
         self.set_valign(Gtk.Align.CENTER)
         self.set_halign(Gtk.Align.CENTER)
@@ -673,9 +689,11 @@ class MoonPhaseWidget(Gtk.DrawingArea):
             cr.fill()
         elif self._illumination > 1:
             k = math.cos(2.0 * math.pi * self._phase)
-            # Beleuchtete Haelfte (zunehmend rechts, abnehmend links)
+            # Nordhalbkugel: zunehmend rechts, abnehmend links;
+            # Suedhalbkugel (z. B. Rio de Janeiro): spiegelverkehrt (zunehmend links, abnehmend rechts)
+            lit_on_right = (self._phase < 0.5) ^ self._southern_hemisphere
             cr.set_source_rgb(*lit_col)
-            if self._phase < 0.5:
+            if lit_on_right:
                 cr.rectangle(cx, cy - r, r + 1.0, 2.0 * r)
             else:
                 cr.rectangle(cx - r - 1.0, cy - r, r + 1.0, 2.0 * r)
@@ -1990,20 +2008,13 @@ def fetch_weather_snapshot(location: dict[str, Any]) -> dict[str, Any]:
         ),
     }
 
-    # Bevorzugt DWD ICON Seamless, automatischer Fallback auf Open-Meteo best_match
-    model_used = "DWD ICON (Open-Meteo)"
-    forecast_data: dict[str, Any]
-    try:
-        icon_params = dict(base_params)
-        icon_params["models"] = "icon_seamless"
-        url_icon = f"https://api.open-meteo.com/v1/forecast?{urllib.parse.urlencode(icon_params)}"
-        forecast_data = _http_get_json(url_icon, timeout=10.0)
-        if not forecast_data.get("current") or not forecast_data.get("daily"):
-            raise ValueError("Incomplete ICON payload")
-    except Exception:
-        model_used = "Open-Meteo"
-        url_best = f"https://api.open-meteo.com/v1/forecast?{urllib.parse.urlencode(base_params)}"
-        forecast_data = _http_get_json(url_best, timeout=10.0)
+    # Open-Meteo best_match nutzt in DE/EU automatisch DWD ICON und liefert weltweit
+    # vollstaendige UV-Index-Werte (icon_seamless enthaelt kein uv_index / uv_index_max).
+    model_used = "Open-Meteo (best_match)"
+    url_best = f"https://api.open-meteo.com/v1/forecast?{urllib.parse.urlencode(base_params)}"
+    forecast_data = _http_get_json(url_best, timeout=10.0)
+    if not forecast_data.get("current") or not forecast_data.get("daily"):
+        raise ValueError("Unvollständige Wetterdaten von Open-Meteo")
 
     # Luftqualitaet & Pollenflug (optional, blockiert nicht bei Ausfall)
     aq_data: dict[str, Any] = {}
@@ -2108,10 +2119,11 @@ def fetch_weather_snapshot(location: dict[str, Any]) -> dict[str, Any]:
         },
     }
 
-    # Aktuelle UV-Schaetzung aus Air-Quality oder stündlicher Vorhersage
+    # Aktuelle UV-Schaetzung aus Air-Quality oder stuendlicher Vorhersage in Ortszeit
+    cur_time_str = str(cur.get("time") or "")
     cur_uv = aq_cur.get("uv_index")
     if cur_uv is None and hourly:
-        now_prefix = datetime.now().strftime("%Y-%m-%dT%H")
+        now_prefix = cur_time_str[:13] if len(cur_time_str) >= 13 else datetime.now().strftime("%Y-%m-%dT%H")
         match_h = next((h for h in hourly if h["time"].startswith(now_prefix)), hourly[0])
         cur_uv = match_h.get("uv_index", 0.0)
 
@@ -2121,10 +2133,14 @@ def fetch_weather_snapshot(location: dict[str, Any]) -> dict[str, Any]:
         alerts = _synthesize_wmo_alerts(location, daily)
 
     return {
+        "schema_version": 2,
         "location_id": location["id"],
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        "time_zone": str(forecast_data.get("timezone") or tz),
+        "utc_offset_seconds": int(forecast_data.get("utc_offset_seconds") or 0),
         "model": model_used,
         "current": {
+            "time": cur_time_str,
             "temperature": float(cur.get("temperature_2m", 0.0) or 0.0),
             "apparent_temperature": float(
                 cur.get("apparent_temperature", cur.get("temperature_2m", 0.0)) or 0.0
@@ -2297,7 +2313,9 @@ class WeatherPage(Gtk.Box):
         self._search_panel.pack_start(self._search_results_box, False, False, 0)
         sb_inner.pack_start(self._search_panel, False, False, 0)
 
+        sb_inner.set_focus_vadjustment(sb_scroll.get_vadjustment())
         sb_scroll.add(sb_inner)
+        self._sb_scroll = sb_scroll
         sidebar_box.pack_start(sb_scroll, True, True, 0)
 
         if not self._external_sidebar:
@@ -2367,9 +2385,12 @@ class WeatherPage(Gtk.Box):
         if loc_id in self._loading_ids:
             return
         now_ts = time.time()
+        cached_snap = self._snapshots.get(loc_id)
+        schema_ok = bool(cached_snap and int(cached_snap.get("schema_version") or 0) >= 2)
         if (
             not force
-            and loc_id in self._snapshots
+            and cached_snap is not None
+            and schema_ok
             and (now_ts - self._last_fetch_ts.get(loc_id, 0.0)) < 600
         ):
             return
@@ -2418,11 +2439,15 @@ class WeatherPage(Gtk.Box):
 
     def _on_toggle_search(self, *_args: Any) -> None:
         self._search_visible = not self._search_visible
-        self._search_panel.set_visible(self._search_visible)
         if self._search_visible:
+            # In GTK3 bricht show_all() sofort ab, solange no_show_all=True gesetzt ist;
+            # daher voruebergehend deaktivieren, Kinder sichtbar machen und wieder schuetzen.
+            self._search_panel.set_no_show_all(False)
             self._search_panel.show_all()
+            self._search_panel.set_no_show_all(True)
             self._search_entry.grab_focus()
         else:
+            self._search_panel.hide()
             self._search_status_lbl.set_text("")
             for ch in self._search_results_box.get_children():
                 self._search_results_box.remove(ch)
@@ -2492,8 +2517,11 @@ class WeatherPage(Gtk.Box):
             locs.append(new_loc)
         self._active_location_id = loc["id"]
         self._search_visible = False
-        self._search_panel.set_visible(False)
+        self._search_panel.hide()
         self._search_entry.set_text("")
+        self._search_status_lbl.set_text("")
+        for ch in self._search_results_box.get_children():
+            self._search_results_box.remove(ch)
         self._on_mutate()
         self.fetch_location_async(loc, force=True)
 
@@ -2996,7 +3024,11 @@ class WeatherPage(Gtk.Box):
         return hero_panel
 
     def _build_sun_uv_card(
-        self, cur: dict[str, Any], focused_daily: dict[str, Any]
+        self,
+        active_loc: dict[str, Any],
+        snap: dict[str, Any],
+        cur: dict[str, Any],
+        focused_daily: dict[str, Any],
     ) -> Gtk.Box:
         sun_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sun_panel.get_style_context().add_class("cn-panel")
@@ -3034,13 +3066,31 @@ class WeatherPage(Gtk.Box):
         sun_row.pack_end(ss_box, False, False, 0)
         sun_times_block.pack_start(sun_row, False, False, 0)
 
+        cur_time_raw = str(cur.get("time") or "")
+        location_today_iso = (
+            cur_time_raw[:10]
+            if len(cur_time_raw) >= 10
+            else (
+                str((snap.get("daily") or [{}])[0].get("date", ""))
+                or date.today().isoformat()
+            )
+        )
+        is_future_day = bool(self._focus_date_iso and self._focus_date_iso != location_today_iso)
+
         frac = 0.0
         daylight_val = "—"
         try:
             sr_dt = datetime.fromisoformat(sunrise_raw)
             ss_dt = datetime.fromisoformat(sunset_raw)
             total_s = max(1.0, (ss_dt - sr_dt).total_seconds())
-            elapsed_s = (datetime.now() - sr_dt).total_seconds()
+            if cur_time_raw:
+                try:
+                    loc_now_dt = datetime.fromisoformat(cur_time_raw)
+                except ValueError:
+                    loc_now_dt = datetime.now()
+            else:
+                loc_now_dt = datetime.now()
+            elapsed_s = (loc_now_dt - sr_dt).total_seconds()
             frac = max(0.0, min(1.0, elapsed_s / total_s))
             hrs, rem = divmod(int(total_s // 60), 60)
             daylight_val = f"{hrs} Std. {rem:02d} Min."
@@ -3061,13 +3111,28 @@ class WeatherPage(Gtk.Box):
         sun_times_block.pack_start(dl_row, False, False, 0)
         sun_inner.pack_start(sun_times_block, False, False, 0)
 
-        # Mondphase
+        # Mondphase (inkl. Hemisphaeren-Ausrichtung fuer Nord-/Suedhalbkugel)
         sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 1)
         moon_date_iso = str(focused_daily.get("date", "")) if focused_daily else None
-        moon = get_moon_phase_info(moon_date_iso)
+        lat_val = float(active_loc.get("latitude", 0.0))
+        utc_off = int(snap.get("utc_offset_seconds") or 0)
+        moon = get_moon_phase_info(
+            moon_date_iso,
+            latitude=lat_val,
+            utc_offset_seconds=utc_off,
+            is_today=not is_future_day,
+        )
         moon_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         moon_row.pack_start(
-            MoonPhaseWidget(moon["phase"], moon["illumination"], size=38), False, False, 0
+            MoonPhaseWidget(
+                moon["phase"],
+                moon["illumination"],
+                size=38,
+                southern_hemisphere=moon["southern_hemisphere"],
+            ),
+            False,
+            False,
+            0,
         )
         moon_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         moon_info.set_valign(Gtk.Align.CENTER)
@@ -3083,7 +3148,8 @@ class WeatherPage(Gtk.Box):
         moon_top.pack_end(moon_illum, False, False, 0)
         moon_sub = Gtk.Label()
         moon_sub.set_markup(
-            f"<small>Mondphase · {GLib.markup_escape_text(moon['next_milestone'])}</small>"
+            f"<small>{GLib.markup_escape_text(moon['hemisphere_label'])} · "
+            f"{GLib.markup_escape_text(moon['next_milestone'])}</small>"
         )
         moon_sub.set_xalign(0.0)
         moon_sub.set_ellipsize(Pango.EllipsizeMode.END)
@@ -3091,12 +3157,19 @@ class WeatherPage(Gtk.Box):
         moon_info.pack_start(moon_top, False, False, 0)
         moon_info.pack_start(moon_sub, False, False, 0)
         moon_row.pack_start(moon_info, True, True, 0)
-        sun_inner.pack_start(moon_row, False, False, 0)
+        moon_tip = (
+            f"{moon['label']} ({moon['illumination']}% beleuchtet · Mondalter {moon['age_days']:.1f} Tage)\n"
+            + (
+                "Ansicht Südhalbkugel: Die beleuchtete Seite erscheint gegenüber Europa gespiegelt."
+                if moon["southern_hemisphere"]
+                else "Ansicht Nordhalbkugel (zunehmend rechts, abnehmend links beleuchtet)."
+            )
+        )
+        sun_inner.pack_start(_with_tooltip(moon_row, moon_tip), False, False, 0)
 
         sun_inner.pack_start(Gtk.Box(), True, True, 0)
         sun_inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 1)
 
-        is_future_day = bool(self._focus_date_iso and self._focus_date_iso != date.today().isoformat())
         uv_now = float(cur.get("uv_index", 0.0))
         raw_uv_max = float(focused_daily.get("uv_index_max", uv_now)) if focused_daily else uv_now
         uv_max = raw_uv_max if is_future_day else max(raw_uv_max, uv_now)
@@ -3305,7 +3378,12 @@ class WeatherPage(Gtk.Box):
             hourly_slice = [h for h in hourly_all if h["time"].startswith(self._focus_date_iso)]
             h_heading = f"STÜNDLICH · {_format_german_day_header(self._focus_date_iso).upper()}"
         else:
-            now_key = datetime.now().strftime("%Y-%m-%dT%H:00")
+            cur_time_raw = str((snap.get("current") or {}).get("time") or "")
+            now_key = (
+                f"{cur_time_raw[:13]}:00"
+                if len(cur_time_raw) >= 13
+                else datetime.now().strftime("%Y-%m-%dT%H:00")
+            )
             start_i = next((i for i, h in enumerate(hourly_all) if h["time"] >= now_key), 0)
             hourly_slice = hourly_all[start_i : start_i + 24]
             h_heading = "NÄCHSTE 24 STUNDEN"
@@ -3557,7 +3635,12 @@ class WeatherPage(Gtk.Box):
         layout = self._get_weather_layout()
 
         self._cancel_drop_clear()
-        self._reset_layout_btn.set_visible(not is_default_weather_layout(layout))
+        if not is_default_weather_layout(layout):
+            self._reset_layout_btn.set_no_show_all(False)
+            self._reset_layout_btn.show_all()
+            self._reset_layout_btn.set_no_show_all(True)
+        else:
+            self._reset_layout_btn.hide()
         self._dragging_widget_id = None
         self._active_drop_target = None
         self._row_placeholder_widgets = []
@@ -3569,9 +3652,11 @@ class WeatherPage(Gtk.Box):
         for ch in self._loc_buttons_box.get_children():
             self._loc_buttons_box.remove(ch)
 
+        star_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         for loc in locs:
             lid = loc["id"]
             is_act = active_loc is not None and active_loc["id"] == lid
+            is_def = bool(loc.get("is_default"))
             loc_snap = self._snapshots.get(lid)
             has_alerts = bool(loc_snap and loc_snap.get("alerts"))
 
@@ -3584,12 +3669,11 @@ class WeatherPage(Gtk.Box):
             main_btn.set_relief(Gtk.ReliefStyle.NONE)
             main_btn.get_style_context().add_class("cn-weather-chip-btn")
             main_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            star_markup = "<span foreground='#F59E0B'>★</span> " if loc.get("is_default") else ""
             name_lbl = Gtk.Label()
             name_lbl.set_markup(
-                f"{star_markup}<b>{GLib.markup_escape_text(loc['name'])}</b>"
+                f"<b>{GLib.markup_escape_text(loc['name'])}</b>"
                 if is_act
-                else f"{star_markup}{GLib.markup_escape_text(loc['name'])}"
+                else GLib.markup_escape_text(loc["name"])
             )
             name_lbl.set_xalign(0.0)
             name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -3611,13 +3695,21 @@ class WeatherPage(Gtk.Box):
             main_btn.connect("clicked", self._on_select_location, lid)
             chip.pack_start(main_btn, True, True, 0)
 
-            if not loc.get("is_default"):
-                star_btn = Gtk.Button.new_with_label("☆")
-                star_btn.set_relief(Gtk.ReliefStyle.NONE)
-                star_btn.get_style_context().add_class("cn-weather-chip-btn")
+            # Einheitliche Stern-Spalte rechts fuer Standardort (farbig) und alle weiteren Orte
+            star_btn = Gtk.Button()
+            star_btn.set_relief(Gtk.ReliefStyle.NONE)
+            star_btn.get_style_context().add_class("cn-weather-chip-btn")
+            star_lbl = Gtk.Label()
+            if is_def:
+                star_lbl.set_markup("<span foreground='#F59E0B'>★</span>")
+                star_btn.set_tooltip_text(f"{loc['name']} ist dein Standard-Standort")
+            else:
+                star_lbl.set_text("☆")
                 star_btn.set_tooltip_text(f"{loc['name']} als Standard-Standort festlegen")
                 star_btn.connect("clicked", self._on_set_default_location, lid)
-                chip.pack_start(star_btn, False, False, 0)
+            star_btn.add(star_lbl)
+            star_size_group.add_widget(star_btn)
+            chip.pack_start(star_btn, False, False, 0)
 
             if len(locs) > 1:
                 rm_btn = Gtk.Button.new_with_label("×")
@@ -3744,7 +3836,7 @@ class WeatherPage(Gtk.Box):
             if wid == "current":
                 return self._build_current_card(active_loc, snap, cur, today_daily, wmo, unit, row_cols)
             if wid == "sun_uv":
-                return self._build_sun_uv_card(cur, focused_daily)
+                return self._build_sun_uv_card(active_loc, snap, cur, focused_daily)
             if wid == "air_quality":
                 return self._build_air_quality_card(snap, row_cols)
             if wid == "hourly":

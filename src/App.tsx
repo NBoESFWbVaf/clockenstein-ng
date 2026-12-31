@@ -304,7 +304,12 @@ export default function App() {
     if (!settings.modules.weather || !defaultWeatherLocation) return;
     const cached = weatherSnapshots[defaultWeatherLocation.id];
     const ageMs = cached ? Date.now() - Date.parse(cached.fetchedAt) : Infinity;
-    if (!cached || Number.isNaN(ageMs) || ageMs > 15 * 60 * 1000) {
+    if (
+      !cached ||
+      (cached.schemaVersion ?? 0) < 2 ||
+      Number.isNaN(ageMs) ||
+      ageMs > 15 * 60 * 1000
+    ) {
       void refreshWeatherForLocation(defaultWeatherLocation);
     }
     const intervalId = window.setInterval(() => {

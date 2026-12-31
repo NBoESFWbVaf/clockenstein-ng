@@ -1,3 +1,17 @@
+clockenstein-ng (1.24.3-1) unstable; urgency=medium
+
+  * Wetteransicht (GTK3): "+ Ort hinzufuegen" in der Seitenleiste oeffnet das
+    Suchpanel wieder zuverlaessig (no_show_all-Blockade behoben).
+  * Wetteransicht (GTK3 & Web-Vorschau): Open-Meteo best_match liefert nun
+    weltweit echte UV-Index-Werte (z. B. Rio de Janeiro); Tageslicht,
+    Stundenleiste und Mondphase nutzen Ortszeit und Hemisphaeren-Ausrichtung
+    (Nord-/Suedhalbkugel).
+  * Wetter-Seitenleiste (GTK3 & Web-Vorschau): Farbiger Stern fuer den
+    Standardort einheitlich rechts an derselben Stelle wie bei den uebrigen
+    Orten platziert.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Thu, 31 Dec 2026 09:40:00 +0100
+
 clockenstein-ng (1.24.2-1) unstable; urgency=medium
 
   * Nextcloud Deck (GTK3): AttributeError im Plugin due_date_notifier bei

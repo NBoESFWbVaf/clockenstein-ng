@@ -313,9 +313,11 @@ export interface WeatherAlert {
 }
 
 export interface WeatherSnapshot {
+  schemaVersion?: number;
   locationId: string;
   fetchedAt: string;
   timeZone: string;
+  utcOffsetSeconds?: number;
   modelLabel: string;
   current: WeatherCurrent;
   hourly: WeatherHourlyPoint[];

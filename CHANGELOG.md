@@ -7,6 +7,15 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.24.3] - 2026-12-31
+
+### Behoben
+- **„+ Ort hinzufügen“ in der GTK3-Wetter-Seitenleiste:** Durch `set_no_show_all(True)` auf dem Suchpanel blieben dessen Eingabefeld und Buttons beim Aufruf von `show_all()` unsichtbar; `_on_toggle_search` hebt `no_show_all` nun beim Öffnen gezielt auf, sodass sich die Ortssuche sofort öffnet und fokussiert wird.
+- **UV-Index & Mondphase für weltweite Standorte (z. B. Rio de Janeiro, GTK3 & Web-Vorschau):**
+  - Open-Meteo `models=icon_seamless` liefert weltweit keine UV-Werte (`null` → `0.0`); die Abfrage nutzt nun `best_match` (automatisch DWD ICON in Europa + vollständiger globaler UV-Index und Tagesmaximum) sowie Ortszeit statt lokaler Rechnerzeit für UV, Tageslicht-Fortschritt und 24-Stunden-Streifen.
+  - Die Mondphase berücksichtigt nun Nord- und Südhalbkugel: Für Orte südlich des Äquators (wie Rio de Janeiro) wird die beleuchtete Mondscheibe korrekt spiegelverkehrt dargestellt und mit „Südhalbkugel“ ausgewiesen.
+- **Einheitliche Stern-Ausrichtung in der Ortsliste (GTK3 & Web-Vorschau):** Der farbige Stern (`★`) des Standardorts sitzt nun an exakt derselben rechten Position vor dem Entfernen-Button wie die Sterne (`☆`) aller übrigen Orte.
+
 ## [1.24.2] - 2026-12-31
 
 ### Behoben

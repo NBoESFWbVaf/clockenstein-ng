@@ -256,7 +256,11 @@ function getFullGermanWeekday(dateKey: string): string {
   return GERMAN_WEEKDAYS_FULL[(d.getDay() + 6) % 7];
 }
 
-function formatDaylightDuration(sunriseIso: string, sunsetIso: string): {
+function formatDaylightDuration(
+  sunriseIso: string,
+  sunsetIso: string,
+  currentLocationIso?: string
+): {
   label: string;
   progress: number;
 } {
@@ -268,7 +272,8 @@ function formatDaylightDuration(sunriseIso: string, sunsetIso: string): {
   const diffMin = Math.round((ss - sr) / 60000);
   const h = Math.floor(diffMin / 60);
   const m = diffMin % 60;
-  const now = Date.now();
+  const parsedNow = currentLocationIso ? Date.parse(currentLocationIso) : Number.NaN;
+  const now = Number.isNaN(parsedNow) ? Date.now() : parsedNow;
   const progress = Math.max(0, Math.min(1, (now - sr) / (ss - sr)));
   return { label: `${h} Std. ${pad2(m)} Min.`, progress };
 }
@@ -407,10 +412,12 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
     [locations, activeLocationId, defaultLocation]
   );
 
-  // Fetch active location on switch if missing
+  // Fetch active location on switch if missing or pre-v2 cached snapshot (without global UV)
   useEffect(() => {
     if (!activeLocation) return;
-    if (!snapshots[activeLocation.id] && !loadingIds[activeLocation.id]) {
+    const snap = snapshots[activeLocation.id];
+    const needsRefresh = !snap || (snap.schemaVersion ?? 0) < 2;
+    if (needsRefresh && !loadingIds[activeLocation.id]) {
       onRefreshLocation(activeLocation);
     }
   }, [activeLocation, snapshots, loadingIds, onRefreshLocation]);
@@ -448,7 +455,10 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
 
   useEffect(() => {
     if (searchOpen) {
-      window.setTimeout(() => searchInputRef.current?.focus(), 30);
+      window.setTimeout(() => {
+        searchInputRef.current?.scrollIntoView({ block: 'nearest' });
+        searchInputRef.current?.focus();
+      }, 30);
     }
   }, [searchOpen]);
 
@@ -456,7 +466,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   const isLoading = activeLocation ? Boolean(loadingIds[activeLocation.id]) : false;
   const errorMessage = activeLocation ? errors[activeLocation.id] : null;
 
-  const todayKey = toDateKey(new Date());
+  const todayKey = snapshot?.current.time?.slice(0, 10) || toDateKey(new Date());
 
   // Determine which 24 hourly points to display
   const hourlyDisplay = useMemo(() => {
@@ -581,9 +591,6 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                   className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-left cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
-                    {loc.isDefault && (
-                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
-                    )}
                     <span className="font-medium truncate">{loc.name}</span>
                   </span>
                   <span className="flex items-center gap-1 shrink-0">
@@ -598,17 +605,31 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                   </span>
                 </button>
 
-                {!loc.isDefault && (
-                  <button
-                    type="button"
-                    title="Als Standard-Standort festlegen"
-                    aria-label={`${loc.name} als Standard-Standort festlegen`}
-                    onClick={() => onSetDefaultLocation(loc.id)}
-                    className="p-1 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Star className="w-3 h-3" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  title={
+                    loc.isDefault
+                      ? `${loc.name} ist dein Standard-Standort`
+                      : 'Als Standard-Standort festlegen'
+                  }
+                  aria-label={
+                    loc.isDefault
+                      ? `${loc.name} ist Standard-Standort`
+                      : `${loc.name} als Standard-Standort festlegen`
+                  }
+                  onClick={() => {
+                    if (!loc.isDefault) onSetDefaultLocation(loc.id);
+                  }}
+                  className={`p-1 transition-colors shrink-0 ${
+                    loc.isDefault
+                      ? 'text-amber-500 cursor-default'
+                      : 'text-slate-400 hover:text-amber-500 cursor-pointer'
+                  } ${locations.length <= 1 ? 'pr-2' : ''}`}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${loc.isDefault ? 'fill-amber-500 text-amber-500' : ''}`}
+                  />
+                </button>
 
                 {locations.length > 1 && (
                   <button
@@ -1067,9 +1088,14 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                             : null) || todayForecast;
                         const daylight = formatDaylightDuration(
                           activeDay.sunrise,
-                          activeDay.sunset
+                          activeDay.sunset,
+                          snapshot.current.time
                         );
-                        const currentUv = snapshot.airQuality?.uvIndex ?? null;
+                        const nowHourPrefix = snapshot.current.time.slice(0, 13);
+                        const hourlyUvNow =
+                          snapshot.hourly.find((h) => h.time.slice(0, 13) === nowHourPrefix)
+                            ?.uvIndex ?? null;
+                        const currentUv = snapshot.airQuality?.uvIndex ?? hourlyUvNow;
                         const isFutureDay = Boolean(selectedDayDate && selectedDayDate !== todayKey);
                         const rawMaxUv = activeDay.uvIndexMax;
                         const maxUv =
@@ -1077,7 +1103,11 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                             ? Math.max(rawMaxUv, currentUv)
                             : rawMaxUv;
                         const uvMeta = getUvRiskMeta(currentUv !== null ? Math.max(currentUv, maxUv) : maxUv);
-                        const moon = getMoonPhaseInfo(activeDay.date);
+                        const moon = getMoonPhaseInfo(activeDay.date, {
+                          latitude: activeLocation.latitude,
+                          utcOffsetSeconds: snapshot.utcOffsetSeconds,
+                          isToday: !isFutureDay,
+                        });
                         const uvToneClass =
                           uvMeta.tone === 'rose'
                             ? 'text-rose-700 dark:text-rose-400'
@@ -1137,10 +1167,18 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                             </div>
 
                             {/* Moon Phase */}
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
+                            <div
+                              className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3 cursor-help"
+                              title={`${moon.label} (${moon.illumination}% beleuchtet · Mondalter ${moon.ageDays.toFixed(1)} Tage) — ${
+                                moon.southernHemisphere
+                                  ? 'Ansicht Südhalbkugel: Die beleuchtete Seite erscheint gegenüber Europa gespiegelt.'
+                                  : 'Ansicht Nordhalbkugel (zunehmend rechts, abnehmend links beleuchtet).'
+                              }`}
+                            >
                               <MoonPhaseIcon
                                 phase={moon.phase}
                                 illumination={moon.illumination}
+                                southernHemisphere={moon.southernHemisphere}
                                 className="w-10 h-10 shrink-0"
                               />
                               <div className="min-w-0 flex-1 space-y-0.5">
@@ -1153,7 +1191,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                                   </span>
                                 </div>
                                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                  Mondphase · {moon.nextMilestone}
+                                  {moon.hemisphereLabel} · {moon.nextMilestone}
                                 </div>
                               </div>
                             </div>
