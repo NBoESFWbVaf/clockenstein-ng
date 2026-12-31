@@ -7,6 +7,16 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.24.2] - 2026-12-31
+
+### Behoben
+- **Nextcloud Deck Fälligkeits-Benachrichtigungen (`due_date_notifier`):** `DeckKanbanPage` leitet nun `send_notification` und `withdraw_notification` thread-sicher über `GLib.idle_add` an die `Gtk.Application`/`Gio.Application` weiter, sodass `on_sync_complete` keinen `AttributeError` (`'DeckKanbanPage' object has no attribute 'send_notification'`) mehr auslöst. Zudem überspringt das Plugin bereits erledigte oder archivierte Karten und nutzt bei Bedarf `Gio.Application.get_default()` als Fallback.
+
+## [1.24.1] - 2026-12-31
+
+### Behoben
+- **Wetterradar-Kartenkacheln ohne API-Schlüssel (GTK3 & Web-Vorschau):** CARTO-Basiskarten lieferten ein „API-KEY-Required“-Wasserzeichen und wurden durch schlüsselfreie Kartenkacheln ersetzt: **OpenStreetMap DE** im Light-Theme sowie **Esri World Dark Gray Base + Reference** (mit kontrastreichen Ortsbeschriftungen über dem Niederschlags-Overlay) im Dark-Theme.
+
 ## [1.24.0] - 2026-12-31
 
 ### Hinzugefügt

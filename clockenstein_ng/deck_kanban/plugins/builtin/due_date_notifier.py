@@ -8,7 +8,8 @@ from typing import Any
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib
 
 from clockenstein_ng.deck_kanban.plugins.base import DeckPlugin, PluginMetadata
 
@@ -19,7 +20,7 @@ class DueDateNotifierPlugin(DeckPlugin):
     metadata = PluginMetadata(
         plugin_id="due_date_notifier",
         name="Due Date Notifier",
-        version="1.0.0",
+        version="1.0.1",
         author="Deck Kanban Core",
         hooks=("on_sync_complete",),
     )
@@ -33,6 +34,8 @@ class DueDateNotifierPlugin(DeckPlugin):
         now = datetime.now(timezone.utc)
         for stack in stacks:
             for card in stack.get("cards", []):
+                if card.get("archived") or card.get("done"):
+                    continue
                 due_raw = card.get("duedate")
                 card_id = int(card.get("id", 0))
                 if not due_raw or card_id in self._notified_card_ids:
@@ -48,7 +51,20 @@ class DueDateNotifierPlugin(DeckPlugin):
         notif = Gio.Notification.new("Nextcloud Deck")
         notif.set_body(f"{title} ({due_text})")
         notif.set_priority(Gio.NotificationPriority.NORMAL)
-        self.app.send_notification(f"deck-due-{card_id}", notif)
+        notif_id = f"deck-due-{card_id}"
+
+        target = self.app if hasattr(self.app, "send_notification") else Gio.Application.get_default()
+        if target is None:
+            return
+
+        def _send() -> bool:
+            try:
+                target.send_notification(notif_id, notif)
+            except Exception:  # noqa: BLE001
+                pass
+            return False
+
+        GLib.idle_add(_send)
 
     @staticmethod
     def _parse_iso(value: str) -> datetime | None:

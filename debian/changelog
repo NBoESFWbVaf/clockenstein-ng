@@ -1,3 +1,21 @@
+clockenstein-ng (1.24.2-1) unstable; urgency=medium
+
+  * Nextcloud Deck (GTK3): AttributeError im Plugin due_date_notifier bei
+    on_sync_complete behoben — DeckKanbanPage stellt nun send_notification
+    und withdraw_notification thread-sicher ueber GLib.idle_add an die
+    Gio.Application bereit; erledigte und archivierte Karten werden
+    uebersprungen.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Thu, 31 Dec 2026 09:25:00 +0100
+
+clockenstein-ng (1.24.1-1) unstable; urgency=medium
+
+  * Wetterradar (GTK3 & Web-Vorschau): CARTO-Basiskarten ("API-KEY-Required")
+    durch schluesselfreie Kartenkacheln ersetzt (OpenStreetMap DE im
+    Light-Theme, Esri World Dark Gray Base + Reference im Dark-Theme).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Thu, 31 Dec 2026 09:20:00 +0100
+
 clockenstein-ng (1.24.0-1) unstable; urgency=medium
 
   * Wetteransicht (GTK3 & Web-Vorschau): Neues interaktives Niederschlagsradar

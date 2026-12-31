@@ -17,10 +17,11 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gdk", "3.0")
+gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from clockenstein_ng.deck_kanban import APP_VERSION as DECK_VERSION
 from clockenstein_ng.deck_kanban.core.cache import LocalCache
@@ -183,6 +184,38 @@ class DeckKanbanPage(Gtk.Box):
         self._sync.subscribe_ui(self._on_sync_event)
         self._goa.subscribe(self._on_goa_account_changed)
         self.start()
+
+    def _get_host_application(self) -> Gio.Application | None:
+        app = self._parent_window.get_application() if self._parent_window is not None else None
+        if app is not None:
+            return app
+        return Gio.Application.get_default()
+
+    def send_notification(self, notification_id: str | None, notification: Gio.Notification) -> None:
+        """Leitet Plugin-Benachrichtigungen thread-sicher an die GTK-Hauptanwendung weiter."""
+        def _dispatch() -> bool:
+            app = self._get_host_application()
+            if app is not None:
+                try:
+                    app.send_notification(notification_id, notification)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.debug("send_notification skipped: %s", exc)
+            return False
+
+        GLib.idle_add(_dispatch)
+
+    def withdraw_notification(self, notification_id: str) -> None:
+        """Zieht eine zuvor gesendete Plugin-Benachrichtigung thread-sicher zurueck."""
+        def _withdraw() -> bool:
+            app = self._get_host_application()
+            if app is not None:
+                try:
+                    app.withdraw_notification(notification_id)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.debug("withdraw_notification skipped: %s", exc)
+            return False
+
+        GLib.idle_add(_withdraw)
 
     def _install_css(self) -> None:
         screen = Gdk.Screen.get_default()

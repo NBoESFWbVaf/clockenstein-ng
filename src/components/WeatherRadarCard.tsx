@@ -81,11 +81,14 @@ function formatRelativeAge(unixSec: number, isNowcast?: boolean): string {
 }
 
 function getBasemapUrl(z: number, x: number, y: number, isDark: boolean): string {
-  const sub = ['a', 'b', 'c'][Math.abs(x + y) % 3];
   if (isDark) {
-    return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+    return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
   }
-  return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  return `https://tile.openstreetmap.de/${z}/${x}/${y}.png`;
+}
+
+function getDarkReferenceUrl(z: number, x: number, y: number): string {
+  return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
 }
 
 function getRadarTileUrl(host: string, path: string, z: number, x: number, y: number): string {
@@ -379,6 +382,21 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
       }
     }
 
+    // 2b. Dark-mode reference city/border labels above radar for crisp readability
+    if (isDark) {
+      for (let ty = minTileY; ty <= maxTileY; ty++) {
+        for (let tx = minTileX; tx <= maxTileX; tx++) {
+          const wrappedX = ((tx % numTiles) + numTiles) % numTiles;
+          const dx = Math.floor(tx * TILE_SIZE - originX);
+          const dy = Math.floor(ty * TILE_SIZE - originY);
+          const refImg = requestTile(getDarkReferenceUrl(zoom, wrappedX, ty));
+          if (refImg) {
+            ctx.drawImage(refImg, dx, dy, TILE_SIZE + 0.5, TILE_SIZE + 0.5);
+          }
+        }
+      }
+    }
+
     // 3. Active weather location pin
     const locWorld = latLonToWorldPx(latitude, longitude, zoom);
     const pinX = locWorld.x - originX;
@@ -606,7 +624,7 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
 
         {/* Attribution */}
         <div className="pointer-events-none absolute bottom-1.5 right-2 rounded px-1.5 py-0.5 text-[10px] bg-white/80 dark:bg-slate-950/75 text-slate-600 dark:text-slate-400">
-          © OpenStreetMap · CARTO · RainViewer
+          {isDark ? '© Esri · RainViewer' : '© OpenStreetMap · RainViewer'}
         </div>
       </div>
 

@@ -1044,10 +1044,19 @@ def _radar_world_px_to_latlon(wx: float, wy: float, zoom: int) -> tuple[float, f
 
 
 def _radar_basemap_url(z: int, x: int, y: int, is_dark: bool) -> str:
-    sub = ("a", "b", "c")[abs(x + y) % 3]
     if is_dark:
-        return f"https://{sub}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
-    return f"https://{sub}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"
+        return (
+            "https://services.arcgisonline.com/ArcGIS/rest/services/"
+            f"Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        )
+    return f"https://tile.openstreetmap.de/{z}/{x}/{y}.png"
+
+
+def _radar_dark_ref_url(z: int, x: int, y: int) -> str:
+    return (
+        "https://services.arcgisonline.com/ArcGIS/rest/services/"
+        f"Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+    )
 
 
 def _radar_overlay_url(host: str, path: str, z: int, x: int, y: int) -> str:
@@ -1443,6 +1452,20 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
                                 _radar_overlay_url(self._host, nxt["path"], radar_z, rx % r_num, ry)
                             )
 
+        # 2b. Dark-Theme Orts- und Grenzbeschriftungen ueber dem Radar-Overlay
+        if is_dark:
+            for ty in range(min_ty, max_ty + 1):
+                for tx in range(min_tx, max_tx + 1):
+                    wrapped_x = tx % num_tiles
+                    dx = math.floor(tx * _RADAR_TILE_SIZE - origin_x)
+                    dy = math.floor(ty * _RADAR_TILE_SIZE - origin_y)
+                    ref_pb = self._get_or_request_tile(_radar_dark_ref_url(self._zoom, wrapped_x, ty))
+                    if ref_pb is not None:
+                        cr.save()
+                        Gdk.cairo_set_source_pixbuf(cr, ref_pb, float(dx), float(dy))
+                        cr.paint()
+                        cr.restore()
+
         # 3. Standort-Markierung (Smaragd-Pin + Ortsname)
         lwx, lwy = _radar_latlon_to_world_px(self._loc_lat, self._loc_lon, self._zoom)
         px = lwx - origin_x
@@ -1635,7 +1658,7 @@ class WeatherRadarCardWidget(Gtk.Box):
         footer_row.pack_start(legend_box, False, False, 0)
 
         attr_lbl = Gtk.Label()
-        attr_lbl.set_markup("<span size='x-small'>© OpenStreetMap · CARTO · RainViewer</span>")
+        attr_lbl.set_markup("<span size='x-small'>© OpenStreetMap · Esri · RainViewer</span>")
         attr_lbl.set_xalign(1.0)
         attr_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         attr_lbl.get_style_context().add_class("dim-label")
