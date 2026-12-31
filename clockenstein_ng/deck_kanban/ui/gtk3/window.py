@@ -209,7 +209,7 @@ button.deck-search-result-btn.deck-search-result-active {
 .deck-parked-stack {
     border-radius: 5px;
     border: 1px solid alpha(@borders, 0.82);
-    background-color: alpha(@theme_fg_color, 0.04);
+    background-color: @theme_base_color;
     margin-bottom: 6px;
 }
 .deck-parked-stack-header {
@@ -229,7 +229,7 @@ button.deck-search-result-btn.deck-search-result-active {
 .deck-column {
     border-radius: 6px;
     padding: 0px;
-    background-color: alpha(@theme_fg_color, 0.04);
+    background-color: @theme_base_color;
     border: 1px solid alpha(@borders, 0.72);
 }
 .deck-column-header {

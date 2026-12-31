@@ -1788,7 +1788,7 @@ export function BoardWorkspace({
                       } ${
                         isDropTarget
                           ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-600 dark:border-emerald-500'
-                          : 'bg-slate-100/80 dark:bg-[#141C26] border-slate-200 dark:border-slate-800'
+                          : 'bg-white dark:bg-[#111821] border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       {/* Two-row Column Header */}
@@ -2080,7 +2080,7 @@ export function BoardWorkspace({
                                   } ${
                                     isExpanded
                                       ? 'border-emerald-600 dark:border-emerald-500'
-                                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-600 dark:hover:border-emerald-500'
+                                      : 'border-slate-200 dark:border-slate-700/80 hover:border-emerald-600 dark:hover:border-emerald-500'
                                   }`}
                                 >
                                   {/* Always-visible Card Header */}

@@ -7,6 +7,11 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.25.1] - 2026-12-31
+
+### Geändert
+- **Kanban-Spaltenhintergrund an linke Seitenleiste angeglichen (GTK3 & Web-Vorschau):** Die Spalten im Kanban-Board (inklusive geparkter Spalten) verwenden nun exakt dieselbe Hintergrundfarbe wie die linke Seitenleiste (`@theme_base_color` in GTK3 bzw. `bg-white dark:bg-[#111821]` in der Web-Vorschau) bei klar abgegrenzten Kartenrändern im Hell- und Dunkelmodus.
+
 ## [1.25.0] - 2026-12-31
 
 ### Hinzugefügt

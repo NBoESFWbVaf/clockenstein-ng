@@ -62,7 +62,7 @@ CLOCKENSTEIN_DECK_CSS = b"""
 }
 .deck-column {
     border-radius: 8px;
-    background-color: alpha(@theme_bg_color, 0.85);
+    background-color: @theme_base_color;
     border: 1px solid @borders;
 }
 .deck-column-header {
