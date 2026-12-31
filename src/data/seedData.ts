@@ -586,6 +586,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preferGtk3Theme: true,
   weekStartsOnMonday: true,
   showWeekNumbers: true,
+  showMoonPhasesInMonth: false,
   soundEnabled: true,
   workdayStartHour: 8,
   workdayEndHour: 18,

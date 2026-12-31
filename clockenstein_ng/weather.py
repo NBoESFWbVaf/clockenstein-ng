@@ -711,7 +711,7 @@ class MoonPhaseWidget(Gtk.DrawingArea):
         cy = alloc.height / 2.0
         r = max(4.0, s * 0.42)
 
-        dark_col = (0.200, 0.255, 0.333)  # #334155 Slate-700
+        dark_col = (0.145, 0.192, 0.255)  # #253141 Deep Moon Shadow
         lit_col = (0.992, 0.902, 0.541)   # #FDE68A Warm Moon Gold
 
         # 1. Dunkle Grundscheibe
@@ -756,7 +756,7 @@ class MoonPhaseWidget(Gtk.DrawingArea):
         # 3. Dezenter Aussenrand
         cr.arc(cx, cy, r, 0, 2.0 * math.pi)
         cr.set_source_rgba(0.580, 0.639, 0.722, 0.65)
-        cr.set_line_width(1.1)
+        cr.set_line_width(1.1 if s >= 26.0 else 0.85)
         cr.stroke()
         return False
 

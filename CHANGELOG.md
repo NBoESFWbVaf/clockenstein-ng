@@ -7,6 +7,13 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-31
+
+### Hinzugefügt
+- **Optionale Mondphasen im Monatskalender (GTK3 & Web-Vorschau):**
+  - Neuer Schalter **„Mondphasen im Monatskalender anzeigen“** in den Einstellungen (*Erscheinungsbild → Kernarbeitszeit & Kalender-Optionen*), standardmäßig **deaktiviert** (`false`).
+  - Bei Aktivierung wird in der oberen rechten Ecke jeder Tageszelle im Monatskalender ein präzises Mondphasen-Symbol mit Beleuchtungsanteil, Hemisphären-Ausrichtung (Nord-/Südhalbkugel nach Standard-Wetterort) und Tooltip (Phase & Beleuchtung in %) angezeigt.
+
 ## [1.25.1] - 2026-12-31
 
 ### Geändert

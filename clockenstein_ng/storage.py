@@ -446,6 +446,7 @@ def default_store() -> dict[str, Any]:
             "show_description_agenda": True,
             "sidebar_calendar_count": 3,
             "sidebar_width": 272,
+            "show_moon_phases_in_month": False,
             "weather_show_in_calendar": True,
             "weather_alerts_enabled": True,
             "weather_alert_min_severity": "moderate",

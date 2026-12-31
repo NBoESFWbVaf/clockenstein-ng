@@ -794,6 +794,12 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                         checked: Boolean(settings.showWeekNumbers),
                       },
                       {
+                        key: 'showMoonPhasesInMonth' as const,
+                        title: 'Mondphasen im Monatskalender anzeigen',
+                        sub: 'Tägliche Mondphase als Symbol in jeder Tageszelle der Monatsansicht einblenden',
+                        checked: Boolean(settings.showMoonPhasesInMonth),
+                      },
+                      {
                         key: 'soundEnabled' as const,
                         title: 'Hinweistöne aktivieren',
                         sub: 'Akustische Signale für Erinnerungen, Wecker, Timer und Warnungen abspielen',

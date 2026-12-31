@@ -1,3 +1,11 @@
+clockenstein-ng (1.26.0-1) unstable; urgency=medium
+
+  * Monatskalender (GTK3 & Web-Vorschau): Optionale Mondphasen-Symbole in der
+    oberen rechten Ecke jeder Tageszelle mit Tooltip und Hemisphaeren-Erkennung;
+    ueber neuen Schalter in den Einstellungen aktivierbar (standardmaessig aus).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Thu, 31 Dec 2026 19:10:00 +0100
+
 clockenstein-ng (1.25.1-1) unstable; urgency=medium
 
   * Kanban-Modul (GTK3 & Web-Vorschau): Hintergrundfarbe der Board-Spalten

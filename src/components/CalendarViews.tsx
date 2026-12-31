@@ -22,8 +22,8 @@ import {
   WeatherDailyForecast,
   WeatherUnit,
 } from '../types/clockenstein';
-import { formatTemp, getWmoWeatherMeta } from '../utils/weatherService';
-import { WeatherIcon } from './WeatherIcon';
+import { formatTemp, getMoonPhaseInfo, getWmoWeatherMeta } from '../utils/weatherService';
+import { MoonPhaseIcon, WeatherIcon } from './WeatherIcon';
 import {
   addDays,
   endOfDay,
@@ -55,6 +55,8 @@ interface CalendarViewsProps {
   events: CalendarEvent[];
   sources: CalendarSource[];
   showWeekNumbers: boolean;
+  showMoonPhasesInMonth?: boolean;
+  moonLatitude?: number;
   workdayStartHour: number;
   workdayEndHour: number;
   collapseOffHours: boolean;
@@ -96,6 +98,8 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   events,
   sources,
   showWeekNumbers,
+  showMoonPhasesInMonth = false,
+  moonLatitude,
   workdayStartHour,
   workdayEndHour,
   collapseOffHours,
@@ -848,6 +852,30 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
+
+                          {showMoonPhasesInMonth && (() => {
+                            const moon = getMoonPhaseInfo(dayKey, {
+                              latitude: moonLatitude,
+                              utcOffsetSeconds: -day.getTimezoneOffset() * 60,
+                              isToday: false,
+                            });
+                            return (
+                              <span
+                                title={`${moon.label} (${moon.illumination}%) · ${moon.hemisphereLabel}`}
+                                aria-label={`${moon.label} (${moon.illumination}%)`}
+                                className={`inline-flex items-center justify-center shrink-0 ${
+                                  inMonth ? 'opacity-100' : 'opacity-50'
+                                }`}
+                              >
+                                <MoonPhaseIcon
+                                  phase={moon.phase}
+                                  illumination={moon.illumination}
+                                  southernHemisphere={moon.southernHemisphere}
+                                  className="w-[18px] h-[18px]"
+                                />
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
 

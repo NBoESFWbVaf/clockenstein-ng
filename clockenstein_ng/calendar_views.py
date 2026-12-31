@@ -28,7 +28,13 @@ from .storage import (
     parse_dt,
     start_of_week,
 )
-from .weather import WeatherIconWidget, format_temp, get_wmo_meta
+from .weather import (
+    MoonPhaseWidget,
+    WeatherIconWidget,
+    format_temp,
+    get_moon_phase_info,
+    get_wmo_meta,
+)
 from .theme import hex_to_rgba_tuple
 
 HOUR_HEIGHT = 40
@@ -1311,6 +1317,24 @@ class CalendarViewsWidget(Gtk.Box):
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         today = date.today()
         kw_col_w = 48
+        show_moon_phases = bool(
+            self.store.get("settings", {}).get("show_moon_phases_in_month", False)
+        )
+        moon_lat: float | None = None
+        local_utc_offset = 0
+        if show_moon_phases:
+            w_locs = self.store.get("weather_locations") or []
+            def_loc = next((loc for loc in w_locs if loc.get("is_default")), None)
+            if def_loc is None and w_locs:
+                def_loc = w_locs[0]
+            if isinstance(def_loc, dict) and def_loc.get("latitude") is not None:
+                try:
+                    moon_lat = float(def_loc["latitude"])
+                except (TypeError, ValueError):
+                    moon_lat = None
+            offset_td = datetime.now().astimezone().utcoffset()
+            if offset_td is not None:
+                local_utc_offset = int(offset_td.total_seconds())
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
@@ -1409,6 +1433,26 @@ class CalendarViewsWidget(Gtk.Box):
                 w_chip = self._build_weather_chip(day, compact=True)
                 if w_chip is not None:
                     top_row.pack_start(w_chip, False, False, 0)
+
+                if show_moon_phases:
+                    moon = get_moon_phase_info(
+                        date_iso=day.isoformat(),
+                        latitude=moon_lat,
+                        utc_offset_seconds=local_utc_offset,
+                        is_today=False,
+                    )
+                    moon_widget = MoonPhaseWidget(
+                        phase=float(moon["phase"]),
+                        illumination=int(moon["illumination"]),
+                        size=18,
+                        southern_hemisphere=bool(moon["southern_hemisphere"]),
+                    )
+                    moon_widget.set_tooltip_text(
+                        f"{moon['label']} ({moon['illumination']} %) · {moon['hemisphere_label']}"
+                    )
+                    if not in_month:
+                        moon_widget.set_opacity(0.55)
+                    top_row.pack_end(moon_widget, False, False, 0)
 
                 add_btn = Gtk.Button.new_with_label("+")
                 add_btn.set_relief(Gtk.ReliefStyle.NONE)

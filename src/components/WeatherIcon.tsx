@@ -94,7 +94,7 @@ export const MoonPhaseIcon: React.FC<MoonPhaseIconProps> = ({
         cx={cx}
         cy={cy}
         r={r}
-        className="fill-slate-700 dark:fill-slate-800 stroke-slate-400/70 dark:stroke-slate-600"
+        className="fill-slate-800 dark:fill-slate-900 stroke-slate-400/70 dark:stroke-slate-600"
         strokeWidth="1.25"
       />
       {/* Illuminated portion */}

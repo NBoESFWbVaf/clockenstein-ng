@@ -1950,11 +1950,15 @@ class SettingsPage(Gtk.Box):
             "Kalenderwochen (KW) anzeigen",
             "Kalenderwochen in Monats-, Jahres- und 3-Monats-Ansicht anzeigen",
         )
+        moon_row, self._show_moon_month_switch = _make_switch_row(
+            "Mondphasen im Monatskalender anzeigen",
+            "Tägliche Mondphase als Symbol in jeder Tageszelle der Monatsansicht einblenden",
+        )
         snd_row, self._sound_switch = _make_switch_row(
             "Hinweistöne aktivieren",
             "Hinweistöne für Erinnerungen, Wecker und Timer abspielen",
         )
-        for opt_row in (wk_row, off_row, kw_row, snd_row):
+        for opt_row in (wk_row, off_row, kw_row, moon_row, snd_row):
             opts_list.add(opt_row)
         opts_panel.pack_start(opts_list, False, False, 0)
         theme_page.pack_start(opts_panel, False, False, 0)
@@ -2087,6 +2091,12 @@ class SettingsPage(Gtk.Box):
             self._get_store()["settings"]["show_week_numbers"] = sw.get_active()
             self._on_settings_changed()
 
+        def on_show_moon_month_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["show_moon_phases_in_month"] = sw.get_active()
+            self._on_settings_changed()
+
         def on_sound_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
@@ -2103,6 +2113,7 @@ class SettingsPage(Gtk.Box):
         self._collapse_weekend_switch.connect("notify::active", on_collapse_weekend_switched)
         self._collapse_off_switch.connect("notify::active", on_collapse_off_switched)
         self._show_kw_switch.connect("notify::active", on_show_kw_switched)
+        self._show_moon_month_switch.connect("notify::active", on_show_moon_month_switched)
         self._sound_switch.connect("notify::active", on_sound_switched)
 
         self._stack.add_named(self._wrap_scrollable_page(theme_page), "appearance")
@@ -3009,6 +3020,9 @@ class SettingsPage(Gtk.Box):
             self._collapse_weekend_switch.set_active(bool(settings.get("collapse_weekend", False)))
             self._collapse_off_switch.set_active(bool(settings.get("collapse_off_hours", False)))
             self._show_kw_switch.set_active(bool(settings.get("show_week_numbers", True)))
+            self._show_moon_month_switch.set_active(
+                bool(settings.get("show_moon_phases_in_month", False))
+            )
             self._sound_switch.set_active(bool(settings.get("sound_enabled", True)))
             for s_key, default_val, _title, _sub in self._desc_defs:
                 self._desc_switches[s_key].set_active(bool(settings.get(s_key, default_val)))

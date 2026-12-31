@@ -339,6 +339,7 @@ export interface AppSettings {
   preferGtk3Theme: boolean;
   weekStartsOnMonday: boolean;
   showWeekNumbers: boolean;
+  showMoonPhasesInMonth: boolean;
   soundEnabled: boolean;
   workdayStartHour: number;
   workdayEndHour: number;
