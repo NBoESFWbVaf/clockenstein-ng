@@ -428,6 +428,17 @@ _GTK3_APP_CSS = b"""
     border: 2px dashed #1E8E5A;
     background-color: alpha(#1E8E5A, 0.14);
 }
+
+.cn-weather-radar-frame {
+    border-radius: 6px;
+    border: 1px solid alpha(@borders, 0.75);
+}
+
+.cn-weather-radar-btn {
+    padding: 2px 7px;
+    min-height: 24px;
+    min-width: 26px;
+}
 """
 
 

@@ -41,6 +41,7 @@ import {
   type WeatherGeocodingResult,
 } from '../utils/weatherService';
 import { MoonPhaseIcon, WeatherIcon } from './WeatherIcon';
+import { WeatherRadarCard } from './WeatherRadarCard';
 
 const WEATHER_ABBR_HELP: Record<string, string> = {
   EAQI: 'EAQI (Europäischer Luftqualitätsindex): Einheitliche EU-Skala von 0 (Sehr gut) bis 100+ (Sehr schlecht), berechnet aus Feinstaub, Ozon und Stickstoffdioxid.',
@@ -63,7 +64,7 @@ const WEATHER_ABBR_HELP: Record<string, string> = {
     'Pollenkonzentration in der Luft (Pollenkörner pro Kubikmeter): Keine (< 1), Gering (1–14), Mäßig (15–59), Hoch (≥ 60).',
 };
 
-type WeatherWidgetId = 'current' | 'sun_uv' | 'air_quality' | 'hourly' | 'daily';
+type WeatherWidgetId = 'current' | 'sun_uv' | 'air_quality' | 'hourly' | 'radar' | 'daily';
 
 type WeatherDropTarget =
   | { kind: 'row'; rowIndex: number }
@@ -76,12 +77,14 @@ const ALL_WEATHER_WIDGET_IDS: WeatherWidgetId[] = [
   'sun_uv',
   'air_quality',
   'hourly',
+  'radar',
   'daily',
 ];
 
 const DEFAULT_WEATHER_LAYOUT: WeatherWidgetId[][] = [
   ['current', 'sun_uv', 'air_quality'],
   ['hourly'],
+  ['radar'],
   ['daily'],
 ];
 
@@ -338,6 +341,11 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
     e: React.DragEvent<HTMLElement>,
     widgetId: WeatherWidgetId
   ) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('[data-no-widget-drag="true"]')) {
+      e.preventDefault();
+      return;
+    }
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', widgetId);
     setDraggingWidgetId(widgetId);
@@ -1470,6 +1478,18 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
                         })}
                       </div>
                     </div>
+                  );
+                }
+
+                if (widgetId === 'radar') {
+                  return (
+                    <WeatherRadarCard
+                      latitude={activeLocation.latitude}
+                      longitude={activeLocation.longitude}
+                      locationName={activeLocation.name}
+                      rowCols={rowCols}
+                      dragHandle={renderDragHandle('Niederschlagsradar')}
+                    />
                   );
                 }
 

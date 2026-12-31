@@ -17,9 +17,10 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 from .storage import GERMAN_MONTHS, GERMAN_WEEKDAYS_FULL
 
@@ -37,12 +38,14 @@ ALL_WEATHER_WIDGET_IDS: tuple[str, ...] = (
     "sun_uv",
     "air_quality",
     "hourly",
+    "radar",
     "daily",
 )
 
 DEFAULT_WEATHER_LAYOUT: list[list[str]] = [
     ["current", "sun_uv", "air_quality"],
     ["hourly"],
+    ["radar"],
     ["daily"],
 ]
 
@@ -994,6 +997,769 @@ class UvIndexScaleWidget(Gtk.DrawingArea):
         cr.set_source_rgb(*self._color_for_uv(self._value))
         cr.fill()
         return False
+
+
+# ------------------------------------------------------------------
+# WETTERRADAR (RainViewer Live-Niederschlagsradar + CARTO Basemap)
+# ------------------------------------------------------------------
+_RADAR_MIN_ZOOM = 4
+_RADAR_MAX_ZOOM = 10
+_RADAR_DEFAULT_ZOOM = 7
+_RADAR_MAX_TILE_ZOOM = 7
+_RADAR_TILE_SIZE = 256
+_RADAR_META_TTL_SEC = 300.0
+_RADAR_MAX_CACHED_TILES = 240
+
+_RADAR_META_LOCK = threading.Lock()
+_RADAR_META_CACHE: dict[str, Any] | None = None
+_RADAR_TILE_LOCK = threading.Lock()
+_RADAR_TILE_CACHE: dict[str, GdkPixbuf.Pixbuf | None] = {}
+_RADAR_TILE_INFLIGHT: set[str] = set()
+_RADAR_FETCH_SEM = threading.Semaphore(4)
+
+
+def _radar_clamp_lat(lat: float) -> float:
+    return max(-85.0511, min(85.0511, float(lat)))
+
+
+def _radar_wrap_lon(lon: float) -> float:
+    return ((float(lon) + 180.0) % 360.0) - 180.0
+
+
+def _radar_latlon_to_world_px(lat: float, lon: float, zoom: int) -> tuple[float, float]:
+    clamped = _radar_clamp_lat(lat)
+    sin_lat = math.sin(math.radians(clamped))
+    world_size = float(_RADAR_TILE_SIZE * (1 << zoom))
+    x = ((lon + 180.0) / 360.0) * world_size
+    y = (0.5 - math.log((1.0 + sin_lat) / (1.0 - sin_lat)) / (4.0 * math.pi)) * world_size
+    return (x, y)
+
+
+def _radar_world_px_to_latlon(wx: float, wy: float, zoom: int) -> tuple[float, float]:
+    world_size = float(_RADAR_TILE_SIZE * (1 << zoom))
+    lon = _radar_wrap_lon((wx / world_size) * 360.0 - 180.0)
+    n = math.pi - (2.0 * math.pi * wy) / world_size
+    lat = _radar_clamp_lat(math.degrees(math.atan(0.5 * (math.exp(n) - math.exp(-n)))))
+    return (lat, lon)
+
+
+def _radar_basemap_url(z: int, x: int, y: int, is_dark: bool) -> str:
+    sub = ("a", "b", "c")[abs(x + y) % 3]
+    if is_dark:
+        return f"https://{sub}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+    return f"https://{sub}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"
+
+
+def _radar_overlay_url(host: str, path: str, z: int, x: int, y: int) -> str:
+    return f"{host}{path}/{_RADAR_TILE_SIZE}/{z}/{x}/{y}/2/1_1.png"
+
+
+def _format_radar_frame_hhmm(unix_ts: int) -> str:
+    try:
+        dt = datetime.fromtimestamp(int(unix_ts))
+        return dt.strftime("%H:%M Uhr")
+    except Exception:
+        return "—"
+
+
+def _format_radar_relative_age(unix_ts: int, is_nowcast: bool = False) -> str:
+    diff_min = round((float(unix_ts) - time.time()) / 60.0)
+    if is_nowcast and diff_min > 2:
+        return f"+{diff_min} Min."
+    if abs(diff_min) <= 12:
+        return "Aktuell"
+    if diff_min < 0:
+        return f"{diff_min} Min."
+    return f"+{diff_min} Min."
+
+
+def fetch_rainviewer_meta(force: bool = False) -> dict[str, Any]:
+    global _RADAR_META_CACHE
+    with _RADAR_META_LOCK:
+        if (
+            not force
+            and _RADAR_META_CACHE is not None
+            and (time.time() - float(_RADAR_META_CACHE.get("fetched_at", 0.0))) < _RADAR_META_TTL_SEC
+        ):
+            return _RADAR_META_CACHE
+
+    data = _http_get_json("https://api.rainviewer.com/public/weather-maps.json", timeout=8.0)
+    host = str(data.get("host") or "https://tilecache.rainviewer.com")
+    radar_block = data.get("radar") or {}
+    frames: list[dict[str, Any]] = []
+    for item in radar_block.get("past") or []:
+        if isinstance(item, dict) and item.get("path"):
+            frames.append(
+                {
+                    "time": int(item.get("time", 0)),
+                    "path": str(item["path"]),
+                    "is_nowcast": False,
+                }
+            )
+    for item in radar_block.get("nowcast") or []:
+        if isinstance(item, dict) and item.get("path"):
+            frames.append(
+                {
+                    "time": int(item.get("time", 0)),
+                    "path": str(item["path"]),
+                    "is_nowcast": True,
+                }
+            )
+    meta = {
+        "host": host,
+        "fetched_at": time.time(),
+        "frames": frames,
+    }
+    with _RADAR_META_LOCK:
+        _RADAR_META_CACHE = meta
+    return meta
+
+
+def _http_get_bytes(url: str, timeout: float = 8.0) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "image/png,image/*,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _bytes_to_pixbuf(raw: bytes) -> GdkPixbuf.Pixbuf | None:
+    if not raw:
+        return None
+    loader = GdkPixbuf.PixbufLoader()
+    try:
+        loader.write(raw)
+        loader.close()
+        return loader.get_pixbuf()
+    except Exception:
+        try:
+            loader.close()
+        except Exception:
+            pass
+        return None
+
+
+def _trim_radar_tile_cache_locked() -> None:
+    while len(_RADAR_TILE_CACHE) > _RADAR_MAX_CACHED_TILES:
+        oldest_key = next(iter(_RADAR_TILE_CACHE))
+        _RADAR_TILE_CACHE.pop(oldest_key, None)
+
+
+class RadarLegendBarWidget(Gtk.DrawingArea):
+    """Kompakte Farblegende fuer die Niederschlagsintensitaet (RainViewer Universal Blue)."""
+
+    _STOPS: tuple[tuple[float, float, float, float], ...] = (
+        (0.00, 0.490, 0.827, 0.988),  # #7DD3FC Leicht
+        (0.25, 0.055, 0.647, 0.914),  # #0EA5E9
+        (0.48, 0.145, 0.388, 0.922),  # #2563EB Maessig
+        (0.68, 0.980, 0.800, 0.082),  # #FACC15
+        (0.84, 0.976, 0.451, 0.086),  # #F97316 Stark
+        (0.94, 0.863, 0.149, 0.149),  # #DC2626
+        (1.00, 0.576, 0.200, 0.918),  # #9333EA Hagel
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.set_size_request(118, 8)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self._on_draw)
+
+    @classmethod
+    def _sample(cls, t: float) -> tuple[float, float, float]:
+        t = max(0.0, min(1.0, t))
+        stops = cls._STOPS
+        for idx in range(len(stops) - 1):
+            p0, r0, g0, b0 = stops[idx]
+            p1, r1, g1, b1 = stops[idx + 1]
+            if t <= p1:
+                local = 0.0 if p1 <= p0 else (t - p0) / (p1 - p0)
+                return (
+                    r0 + (r1 - r0) * local,
+                    g0 + (g1 - g0) * local,
+                    b0 + (b1 - b0) * local,
+                )
+        _, r_e, g_e, b_e = stops[-1]
+        return (r_e, g_e, b_e)
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
+        w = float(alloc.width)
+        h = float(alloc.height)
+        cr.save()
+        _rounded_bar(cr, 0.0, 0.0, w, h, h / 2.0)
+        cr.clip()
+        steps = 48
+        step_w = w / float(steps)
+        for i in range(steps):
+            r, g, b = self._sample((i + 0.5) / float(steps))
+            cr.set_source_rgb(r, g, b)
+            cr.rectangle(i * step_w, 0.0, step_w + 0.75, h)
+            cr.fill()
+        cr.restore()
+        return False
+
+
+class WeatherRadarMapArea(Gtk.DrawingArea):
+    """Interaktive GTK3-Kachelkarte (CARTO + RainViewer Radar-Overlay mit Overzoom & Panning)."""
+
+    def __init__(
+        self,
+        latitude: float,
+        longitude: float,
+        location_name: str,
+        height_px: int = 320,
+        on_zoom_changed: Callable[[int], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self._loc_lat = float(latitude)
+        self._loc_lon = float(longitude)
+        self._loc_name = str(location_name)
+        self._center_lat = self._loc_lat
+        self._center_lon = self._loc_lon
+        self._zoom = _RADAR_DEFAULT_ZOOM
+        self._host = "https://tilecache.rainviewer.com"
+        self._frames: list[dict[str, Any]] = []
+        self._frame_idx = 0
+        self._alive = True
+        self._panning = False
+        self._pan_start_x = 0.0
+        self._pan_start_y = 0.0
+        self._pan_start_wx = 0.0
+        self._pan_start_wy = 0.0
+        self._on_zoom_changed = on_zoom_changed
+
+        self.set_size_request(180, height_px)
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
+        self.connect("draw", self._on_draw)
+        self.connect("button-press-event", self._on_button_press)
+        self.connect("motion-notify-event", self._on_motion)
+        self.connect("button-release-event", self._on_button_release)
+        self.connect("destroy", self._on_destroy)
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._alive = False
+
+    def set_radar_data(self, host: str, frames: list[dict[str, Any]], frame_idx: int) -> None:
+        self._host = host
+        self._frames = frames
+        self._frame_idx = max(0, min(frame_idx, max(0, len(frames) - 1)))
+        self.queue_draw()
+
+    def set_frame_index(self, idx: int) -> None:
+        if not self._frames:
+            return
+        self._frame_idx = max(0, min(idx, len(self._frames) - 1))
+        self.queue_draw()
+
+    def get_zoom(self) -> int:
+        return self._zoom
+
+    def set_zoom(self, next_zoom: int) -> None:
+        clamped = max(_RADAR_MIN_ZOOM, min(_RADAR_MAX_ZOOM, int(next_zoom)))
+        if clamped != self._zoom:
+            self._zoom = clamped
+            if self._on_zoom_changed:
+                self._on_zoom_changed(self._zoom)
+            self.queue_draw()
+
+    def recenter(self) -> None:
+        self._center_lat = self._loc_lat
+        self._center_lon = self._loc_lon
+        self.set_zoom(_RADAR_DEFAULT_ZOOM)
+        self.queue_draw()
+
+    def _set_cursor(self, name: str) -> None:
+        win = self.get_window()
+        if win is None:
+            return
+        try:
+            cursor = Gdk.Cursor.new_from_name(win.get_display(), name)
+            win.set_cursor(cursor)
+        except Exception:
+            pass
+
+    def _on_button_press(self, _widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
+        if event.button != 1:
+            return False
+        if event.type == Gdk.EventType._2BUTTON_PRESS:
+            self.set_zoom(self._zoom + 1)
+            return True
+        wx, wy = _radar_latlon_to_world_px(self._center_lat, self._center_lon, self._zoom)
+        self._panning = True
+        self._pan_start_x = float(event.x)
+        self._pan_start_y = float(event.y)
+        self._pan_start_wx = wx
+        self._pan_start_wy = wy
+        self._set_cursor("grabbing")
+        return True
+
+    def _on_motion(self, _widget: Gtk.Widget, event: Gdk.EventMotion) -> bool:
+        if not self._panning:
+            return False
+        dx = float(event.x) - self._pan_start_x
+        dy = float(event.y) - self._pan_start_y
+        lat, lon = _radar_world_px_to_latlon(
+            self._pan_start_wx - dx,
+            self._pan_start_wy - dy,
+            self._zoom,
+        )
+        self._center_lat = lat
+        self._center_lon = lon
+        self.queue_draw()
+        return True
+
+    def _on_button_release(self, _widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
+        if event.button == 1 and self._panning:
+            self._panning = False
+            self._set_cursor("grab")
+            return True
+        return False
+
+    def _get_or_request_tile(self, url: str) -> GdkPixbuf.Pixbuf | None:
+        with _RADAR_TILE_LOCK:
+            if url in _RADAR_TILE_CACHE:
+                return _RADAR_TILE_CACHE[url]
+            if url in _RADAR_TILE_INFLIGHT:
+                return None
+            _RADAR_TILE_INFLIGHT.add(url)
+
+        def _worker() -> None:
+            raw: bytes | None = None
+            with _RADAR_FETCH_SEM:
+                try:
+                    raw = _http_get_bytes(url, timeout=8.0)
+                except Exception:
+                    raw = None
+
+            def _apply_on_main() -> bool:
+                pb = _bytes_to_pixbuf(raw) if raw else None
+                with _RADAR_TILE_LOCK:
+                    _RADAR_TILE_INFLIGHT.discard(url)
+                    _RADAR_TILE_CACHE[url] = pb
+                    _trim_radar_tile_cache_locked()
+                if self._alive and pb is not None:
+                    self.queue_draw()
+                return False
+
+            GLib.idle_add(_apply_on_main)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-radar-tile").start()
+        return None
+
+    def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
+        alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return False
+        w = float(alloc.width)
+        h = float(alloc.height)
+
+        ctx = widget.get_style_context()
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        is_dark = (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue) > 0.5
+
+        cr.save()
+        _rounded_bar(cr, 0.0, 0.0, w, h, 6.0)
+        cr.clip()
+
+        # Hintergrund passend zum Theme
+        if is_dark:
+            cr.set_source_rgb(0.055, 0.078, 0.106)
+        else:
+            cr.set_source_rgb(0.910, 0.937, 0.961)
+        cr.rectangle(0.0, 0.0, w, h)
+        cr.fill()
+
+        cwx, cwy = _radar_latlon_to_world_px(self._center_lat, self._center_lon, self._zoom)
+        origin_x = cwx - w / 2.0
+        origin_y = cwy - h / 2.0
+
+        num_tiles = 1 << self._zoom
+        min_tx = math.floor(origin_x / _RADAR_TILE_SIZE)
+        max_tx = math.floor((origin_x + w) / _RADAR_TILE_SIZE)
+        min_ty = max(0, math.floor(origin_y / _RADAR_TILE_SIZE))
+        max_ty = min(num_tiles - 1, math.floor((origin_y + h) / _RADAR_TILE_SIZE))
+
+        # 1. Basemap-Kacheln (CARTO Dark Matter / Voyager)
+        for ty in range(min_ty, max_ty + 1):
+            for tx in range(min_tx, max_tx + 1):
+                wrapped_x = tx % num_tiles
+                dx = math.floor(tx * _RADAR_TILE_SIZE - origin_x)
+                dy = math.floor(ty * _RADAR_TILE_SIZE - origin_y)
+                pb = self._get_or_request_tile(_radar_basemap_url(self._zoom, wrapped_x, ty, is_dark))
+                if pb is not None:
+                    cr.save()
+                    Gdk.cairo_set_source_pixbuf(cr, pb, float(dx), float(dy))
+                    cr.paint()
+                    cr.restore()
+
+        # 2. RainViewer-Niederschlags-Overlay (nahtloses Overzoom oberhalb z=7)
+        if self._frames:
+            frame = self._frames[min(self._frame_idx, len(self._frames) - 1)]
+            radar_z = min(self._zoom, _RADAR_MAX_TILE_ZOOM)
+            scale_factor = float(1 << (self._zoom - radar_z))
+            span_px = float(_RADAR_TILE_SIZE) * scale_factor
+            r_num = 1 << radar_z
+
+            min_rx = math.floor(origin_x / span_px)
+            max_rx = math.floor((origin_x + w) / span_px)
+            min_ry = max(0, math.floor(origin_y / span_px))
+            max_ry = min(r_num - 1, math.floor((origin_y + h) / span_px))
+
+            for ry in range(min_ry, max_ry + 1):
+                for rx in range(min_rx, max_rx + 1):
+                    wrapped_rx = rx % r_num
+                    dx = rx * span_px - origin_x
+                    dy = ry * span_px - origin_y
+                    r_url = _radar_overlay_url(self._host, frame["path"], radar_z, wrapped_rx, ry)
+                    r_pb = self._get_or_request_tile(r_url)
+                    if r_pb is not None:
+                        cr.save()
+                        cr.translate(dx, dy)
+                        if scale_factor != 1.0:
+                            cr.scale(scale_factor, scale_factor)
+                        Gdk.cairo_set_source_pixbuf(cr, r_pb, 0.0, 0.0)
+                        cr.paint_with_alpha(0.72)
+                        cr.restore()
+
+            # Naechsten Frame leise vorladen fuer fluessige Animation
+            if len(self._frames) > 1:
+                nxt = self._frames[(self._frame_idx + 1) % len(self._frames)]
+                if nxt["path"] != frame["path"]:
+                    for ry in range(min_ry, max_ry + 1):
+                        for rx in range(min_rx, max_rx + 1):
+                            self._get_or_request_tile(
+                                _radar_overlay_url(self._host, nxt["path"], radar_z, rx % r_num, ry)
+                            )
+
+        # 3. Standort-Markierung (Smaragd-Pin + Ortsname)
+        lwx, lwy = _radar_latlon_to_world_px(self._loc_lat, self._loc_lon, self._zoom)
+        px = lwx - origin_x
+        py = lwy - origin_y
+        if -40.0 <= px <= w + 40.0 and -40.0 <= py <= h + 40.0:
+            cr.arc(px, py, 13.0, 0.0, 2.0 * math.pi)
+            cr.set_source_rgba(0.063, 0.725, 0.506, 0.24)
+            cr.fill()
+
+            cr.arc(px, py, 6.5, 0.0, 2.0 * math.pi)
+            if is_dark:
+                cr.set_source_rgb(0.06, 0.09, 0.16)
+            else:
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill()
+
+            cr.arc(px, py, 4.5, 0.0, 2.0 * math.pi)
+            if is_dark:
+                cr.set_source_rgb(0.204, 0.827, 0.600)  # #34D399
+            else:
+                cr.set_source_rgb(0.118, 0.557, 0.353)  # #1E8E5A
+            cr.fill()
+
+            if self._loc_name:
+                try:
+                    cr.select_font_face("Sans", 0, 1)
+                    cr.set_font_size(11.0)
+                    ext = cr.text_extents(self._loc_name)
+                    pad_x = 7.0
+                    box_w = float(ext.width) + pad_x * 2.0
+                    box_h = 20.0
+                    box_x = min(w - box_w - 8.0, max(8.0, px + 12.0))
+                    box_y = min(h - box_h - 8.0, max(8.0, py - box_h / 2.0))
+
+                    _rounded_bar(cr, box_x, box_y, box_w, box_h, 6.0)
+                    if is_dark:
+                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.86)
+                    else:
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+                    cr.fill_preserve()
+                    if is_dark:
+                        cr.set_source_rgba(0.58, 0.64, 0.72, 0.30)
+                    else:
+                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.16)
+                    cr.set_line_width(1.0)
+                    cr.stroke()
+
+                    if is_dark:
+                        cr.set_source_rgb(0.95, 0.96, 0.98)
+                    else:
+                        cr.set_source_rgb(0.06, 0.09, 0.16)
+                    cr.move_to(box_x + pad_x, box_y + box_h / 2.0 + float(ext.height) / 2.0 - 1.0)
+                    cr.show_text(self._loc_name)
+                except Exception:
+                    pass
+
+        cr.restore()
+        return False
+
+
+class WeatherRadarCardWidget(Gtk.Box):
+    """Komplettes GTK3-Niederschlagsradar-Modul mit Zoom, Zeitstrahl, Animation & Legende."""
+
+    def __init__(
+        self,
+        latitude: float,
+        longitude: float,
+        location_name: str,
+        row_cols: int,
+        emerald_hex: str,
+        drag_handle: Gtk.Widget,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.get_style_context().add_class("cn-panel")
+        self._emerald_hex = emerald_hex
+        self._alive = True
+        self._frames: list[dict[str, Any]] = []
+        self._host = "https://tilecache.rainviewer.com"
+        self._frame_idx = 0
+        self._playing = False
+        self._play_timer_id: int | None = None
+        self._updating_scale = False
+
+        self.connect("destroy", self._on_destroy)
+
+        # 1. Kopfzeile
+        hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hdr_lbl = Gtk.Label()
+        hdr_lbl.set_markup("<small><b>NIEDERSCHLAGSRADAR</b></small>")
+        hdr_lbl.set_xalign(0.0)
+        hdr_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        hdr_lbl.get_style_context().add_class("dim-label")
+        title_box.pack_start(hdr_lbl, False, False, 0)
+
+        self._time_badge = Gtk.Label()
+        self._time_badge.set_xalign(0.0)
+        self._time_badge.set_ellipsize(Pango.EllipsizeMode.END)
+        title_box.pack_start(self._time_badge, False, False, 0)
+        hdr_row.pack_start(title_box, True, True, 0)
+
+        ctrl_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._zoom_out_btn = Gtk.Button.new_with_label("−")
+        self._zoom_out_btn.get_style_context().add_class("cn-weather-radar-btn")
+        self._zoom_out_btn.set_tooltip_text("Herauszoomen")
+        self._zoom_out_btn.connect("clicked", lambda *_: self._map.set_zoom(self._map.get_zoom() - 1))
+
+        self._zoom_in_btn = Gtk.Button.new_with_label("+")
+        self._zoom_in_btn.get_style_context().add_class("cn-weather-radar-btn")
+        self._zoom_in_btn.set_tooltip_text("Hineinzoomen")
+        self._zoom_in_btn.connect("clicked", lambda *_: self._map.set_zoom(self._map.get_zoom() + 1))
+
+        center_btn = Gtk.Button.new_with_label("⌖")
+        center_btn.get_style_context().add_class("cn-weather-radar-btn")
+        center_btn.set_tooltip_text(f"Auf {location_name} zentrieren")
+        center_btn.connect("clicked", lambda *_: self._map.recenter())
+
+        self._reload_btn = Gtk.Button.new_with_label("↻")
+        self._reload_btn.get_style_context().add_class("cn-weather-radar-btn")
+        self._reload_btn.set_tooltip_text("Radardaten aktualisieren")
+        self._reload_btn.connect("clicked", lambda *_: self._load_meta_async(force=True))
+
+        ctrl_box.pack_start(self._zoom_out_btn, False, False, 0)
+        ctrl_box.pack_start(self._zoom_in_btn, False, False, 0)
+        ctrl_box.pack_start(center_btn, False, False, 0)
+        ctrl_box.pack_start(self._reload_btn, False, False, 0)
+        ctrl_box.pack_start(drag_handle, False, False, 2)
+        hdr_row.pack_end(ctrl_box, False, False, 0)
+        self.pack_start(hdr_row, False, False, 0)
+
+        # 2. Interaktive Kartenflaeche
+        height_px = 340 if row_cols == 1 else (300 if row_cols == 2 else 260)
+        map_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        map_frame.get_style_context().add_class("cn-weather-radar-frame")
+        self._map = WeatherRadarMapArea(
+            latitude=latitude,
+            longitude=longitude,
+            location_name=location_name,
+            height_px=height_px,
+            on_zoom_changed=self._sync_zoom_buttons,
+        )
+        map_frame.pack_start(self._map, True, True, 0)
+        self.pack_start(map_frame, True, True, 0)
+
+        # 3. Zeitstrahl & Wiedergabe
+        play_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self._play_btn = Gtk.Button.new_with_label("▶ Abspielen")
+        self._play_btn.get_style_context().add_class("cn-primary-btn")
+        self._play_btn.set_sensitive(False)
+        self._play_btn.connect("clicked", self._on_toggle_play)
+        play_row.pack_start(self._play_btn, False, False, 0)
+
+        slider_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._scale_adj = Gtk.Adjustment(value=0, lower=0, upper=1, step_increment=1, page_increment=1)
+        self._scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self._scale_adj)
+        self._scale.set_draw_value(False)
+        self._scale.set_digits(0)
+        self._scale.set_hexpand(True)
+        self._scale.set_sensitive(False)
+        self._scale.connect("value-changed", self._on_scale_changed)
+        slider_col.pack_start(self._scale, False, False, 0)
+
+        time_bounds = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._start_lbl = Gtk.Label()
+        self._start_lbl.set_markup("<span size='x-small'><tt>−2 Std.</tt></span>")
+        self._start_lbl.set_xalign(0.0)
+        self._start_lbl.get_style_context().add_class("dim-label")
+        self._end_lbl = Gtk.Label()
+        self._end_lbl.set_markup("<span size='x-small'><tt>Aktuell</tt></span>")
+        self._end_lbl.set_xalign(1.0)
+        self._end_lbl.get_style_context().add_class("dim-label")
+        time_bounds.pack_start(self._start_lbl, True, True, 0)
+        time_bounds.pack_end(self._end_lbl, False, False, 0)
+        slider_col.pack_start(time_bounds, False, False, 0)
+        play_row.pack_start(slider_col, True, True, 0)
+        self.pack_start(play_row, False, False, 0)
+
+        # 4. Intensitaetslegende & Quellenangabe
+        footer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        legend_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        l_prefix = Gtk.Label()
+        l_prefix.set_markup("<span size='x-small'><b>Niederschlag:</b> Leicht</span>")
+        l_prefix.get_style_context().add_class("dim-label")
+        l_suffix = Gtk.Label()
+        l_suffix.set_markup("<span size='x-small'>Stark / Hagel</span>")
+        l_suffix.get_style_context().add_class("dim-label")
+        legend_box.pack_start(l_prefix, False, False, 0)
+        legend_box.pack_start(RadarLegendBarWidget(), False, False, 0)
+        legend_box.pack_start(l_suffix, False, False, 0)
+        footer_row.pack_start(legend_box, False, False, 0)
+
+        attr_lbl = Gtk.Label()
+        attr_lbl.set_markup("<span size='x-small'>© OpenStreetMap · CARTO · RainViewer</span>")
+        attr_lbl.set_xalign(1.0)
+        attr_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        attr_lbl.get_style_context().add_class("dim-label")
+        footer_row.pack_end(attr_lbl, True, True, 0)
+        self.pack_start(footer_row, False, False, 0)
+
+        self._sync_zoom_buttons(self._map.get_zoom())
+        self._load_meta_async(force=False)
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._alive = False
+        self._stop_playback()
+
+    def _sync_zoom_buttons(self, zoom: int) -> None:
+        self._zoom_out_btn.set_sensitive(zoom > _RADAR_MIN_ZOOM)
+        self._zoom_in_btn.set_sensitive(zoom < _RADAR_MAX_ZOOM)
+
+    def _stop_playback(self) -> None:
+        self._playing = False
+        if self._play_timer_id is not None:
+            try:
+                GLib.source_remove(self._play_timer_id)
+            except Exception:
+                pass
+            self._play_timer_id = None
+        if self._alive:
+            self._play_btn.set_label("▶ Abspielen")
+
+    def _schedule_next_step(self) -> None:
+        if not self._alive or not self._playing or len(self._frames) <= 1:
+            return
+        at_end = self._frame_idx >= len(self._frames) - 1
+        delay_ms = 1300 if at_end else 650
+        self._play_timer_id = GLib.timeout_add(delay_ms, self._on_play_tick)
+
+    def _on_play_tick(self) -> bool:
+        self._play_timer_id = None
+        if not self._alive or not self._playing or len(self._frames) <= 1:
+            return False
+        self._set_frame_index((self._frame_idx + 1) % len(self._frames))
+        self._schedule_next_step()
+        return False
+
+    def _on_toggle_play(self, *_args: Any) -> None:
+        if len(self._frames) <= 1:
+            return
+        if self._playing:
+            self._stop_playback()
+        else:
+            self._playing = True
+            self._play_btn.set_label("⏸ Pause")
+            self._schedule_next_step()
+
+    def _on_scale_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating_scale or not self._frames:
+            return
+        idx = int(round(scale.get_value()))
+        if idx != self._frame_idx:
+            self._stop_playback()
+            self._set_frame_index(idx)
+
+    def _set_frame_index(self, idx: int) -> None:
+        if not self._frames:
+            return
+        self._frame_idx = max(0, min(idx, len(self._frames) - 1))
+        self._updating_scale = True
+        self._scale_adj.set_value(float(self._frame_idx))
+        self._updating_scale = False
+        self._map.set_frame_index(self._frame_idx)
+        frame = self._frames[self._frame_idx]
+        hhmm = _format_radar_frame_hhmm(frame["time"])
+        rel = _format_radar_relative_age(frame["time"], bool(frame.get("is_nowcast")))
+        self._time_badge.set_markup(
+            f"<small><span foreground='{self._emerald_hex}'>"
+            f"<b><tt>{GLib.markup_escape_text(hhmm)}</tt> · {GLib.markup_escape_text(rel)}</b>"
+            "</span></small>"
+        )
+
+    def _load_meta_async(self, force: bool = False) -> None:
+        self._reload_btn.set_sensitive(False)
+        if not self._frames:
+            self._time_badge.set_markup("<small><span alpha='70%'>Lade Radar…</span></small>")
+
+        def _worker() -> None:
+            try:
+                meta = fetch_rainviewer_meta(force=force)
+                err = ""
+            except Exception as exc:
+                meta = None
+                err = str(exc)
+
+            def _apply() -> bool:
+                if not self._alive:
+                    return False
+                self._reload_btn.set_sensitive(True)
+                if meta and meta.get("frames"):
+                    self._host = str(meta.get("host") or "https://tilecache.rainviewer.com")
+                    self._frames = list(meta["frames"])
+                    last_past_idx = len(self._frames) - 1
+                    for i, fr in enumerate(self._frames):
+                        if not fr.get("is_nowcast"):
+                            last_past_idx = i
+                    self._updating_scale = True
+                    self._scale_adj.set_upper(float(max(1, len(self._frames) - 1)))
+                    self._updating_scale = False
+                    self._scale.set_sensitive(len(self._frames) > 1)
+                    self._play_btn.set_sensitive(len(self._frames) > 1)
+                    self._start_lbl.set_markup(
+                        f"<span size='x-small'><tt>{GLib.markup_escape_text(_format_radar_frame_hhmm(self._frames[0]['time']))}</tt></span>"
+                    )
+                    self._end_lbl.set_markup(
+                        f"<span size='x-small'><tt>{GLib.markup_escape_text(_format_radar_frame_hhmm(self._frames[-1]['time']))}</tt></span>"
+                    )
+                    self._map.set_radar_data(self._host, self._frames, last_past_idx)
+                    self._set_frame_index(last_past_idx)
+                elif err:
+                    self._time_badge.set_markup(
+                        "<small><span alpha='70%'>Radardaten derzeit nicht erreichbar</span></small>"
+                    )
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=_worker, daemon=True, name="clockenstein-radar-meta").start()
 
 
 def search_weather_locations(query: str) -> list[dict[str, Any]]:
@@ -2960,6 +3726,15 @@ class WeatherPage(Gtk.Box):
                 return self._build_air_quality_card(snap, row_cols)
             if wid == "hourly":
                 return self._build_hourly_card(snap, unit)
+            if wid == "radar":
+                return WeatherRadarCardWidget(
+                    latitude=float(active_loc["latitude"]),
+                    longitude=float(active_loc["longitude"]),
+                    location_name=str(active_loc["name"]),
+                    row_cols=row_cols,
+                    emerald_hex=self._accent_hex("emerald"),
+                    drag_handle=self._make_drag_handle(),
+                )
             return self._build_daily_card(daily, unit, row_cols)
 
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)

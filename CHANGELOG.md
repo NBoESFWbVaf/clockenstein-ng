@@ -7,6 +7,14 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-31
+
+### Hinzugefügt
+- **Interaktives Niederschlagsradar in der Wetteransicht (GTK3 & Web-Vorschau):**
+  - Neues frei verschiebbares Wettermodul „Niederschlagsradar“ mit Live-Radardaten über RainViewer (letzte 2 Stunden in 10-Minuten-Schritten) auf einer theme-angepassten Karte (CARTO Dark Matter im Dark-Theme, CARTO Voyager im Light-Theme).
+  - Interaktive Kartensteuerung mit Verschieben per Maus, Doppelklick-Zoom, `+`/`−`-Zoomstufen (mit nahtlosem Radar-Overzoom), Standort-Pin inklusive Ortsname und Zentrieren-Button.
+  - Animierte Zeitleiste mit „Abspielen / Pause“, Zeitstrahl-Regler, Live-Zeitstempel und Niederschlagsintensitäts-Legende (Leicht bis Stark / Hagel).
+
 ## [1.23.0] - 2026-12-30
 
 ### Hinzugefügt & Verbessert
