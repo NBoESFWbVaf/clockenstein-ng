@@ -399,6 +399,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             get_store=lambda: self.store,
             on_mutate=self.persist_and_refresh,
             on_open_settings=self._open_settings_tab,
+            on_persist_quiet=self.persist_quiet,
         )
         self.clocks_page = ClocksPage(
             get_store=lambda: self.store,
@@ -1428,6 +1429,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._timer_ids.clear()
         if hasattr(self, "deck_page"):
             self.deck_page.shutdown()
+        if hasattr(self, "notes_page"):
+            self.notes_page.shutdown()
+        if hasattr(self, "contacts_page"):
+            self.contacts_page.shutdown()
 
     def _on_minute_tick(self) -> bool:
         if not self._alive:
@@ -1444,6 +1449,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             self.world_clock_page.refresh()
         return True
 
+    def persist_quiet(self) -> None:
+        """Speichert Änderungen und aktualisiert Sidebar-Zähler ohne kompletten Seiten-Neuaufbau."""
+        save_store(self.store)
+        if self._alive:
+            self._refresh_sidebar_badges()
+
     def persist_and_refresh(self) -> None:
         save_store(self.store)
         self.refresh_all()
@@ -1459,8 +1470,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.calendar_views.set_weather_snapshot(self.weather_page.get_default_snapshot())
         self.calendar_views.render(self.store, self.view_mode, self.selected_date)
         self.tasks_page.refresh()
-        self.contacts_page.refresh()
-        self.notes_page.refresh()
+        if self.active_section == "contacts":
+            self.contacts_page.refresh()
+        if self.active_section == "notes":
+            self.notes_page.refresh()
         self.clocks_page.refresh()
         self.world_clock_page.refresh()
         self.weather_page.refresh()

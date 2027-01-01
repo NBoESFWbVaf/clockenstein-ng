@@ -59,12 +59,14 @@ class NotesPage(Gtk.Box):
         get_store: Callable[[], dict[str, Any]],
         on_mutate: Callable[[], None],
         on_open_settings: Callable[[str], None] | None = None,
+        on_persist_quiet: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.set_border_width(18)
         self.get_store = get_store
         self.on_mutate = on_mutate
         self.on_open_settings = on_open_settings
+        self.on_persist_quiet = on_persist_quiet
 
         self.view_tab: str = "notes"  # "notes" | "journal"
         self.editor_mode: str = "split"  # "write" | "split" | "preview"
@@ -73,11 +75,43 @@ class NotesPage(Gtk.Box):
         self.selected_category: str = ""
         self.selected_tag: str = ""
         self._syncing: bool = False
+        self._alive: bool = True
         self._loading_note: bool = False
         self._updating_filters: bool = False
+        self._rebuilding_list: bool = False
+        self._switching_toggle: bool = False
         self._save_timeout_id: int | None = None
+        self._preview_timeout_id: int | None = None
+
+        # Snapshots gegen unnoetiges Neuzeichnen / Flackern
+        self._last_cat_items: list[tuple[str, str]] = []
+        self._last_tag_items: list[tuple[str, str]] = []
+        self._last_source_items: list[tuple[str, str]] = []
+        self._last_list_sig: tuple[Any, ...] | None = None
+        self._last_preview_text: str | None = None
+        self._loaded_note_id: str | None = None
 
         self._build_ui()
+
+    def shutdown(self) -> None:
+        """Beendet offene Timer sauber und schreibt ausstehende Notizänderungen auf Platte."""
+        self._alive = False
+        if self._preview_timeout_id is not None:
+            try:
+                GLib.source_remove(self._preview_timeout_id)
+            except Exception:
+                pass
+            self._preview_timeout_id = None
+        if self._save_timeout_id is not None:
+            try:
+                GLib.source_remove(self._save_timeout_id)
+            except Exception:
+                pass
+            self._save_timeout_id = None
+            if self.on_persist_quiet is not None:
+                self.on_persist_quiet()
+            else:
+                self.on_mutate()
 
     def _build_ui(self) -> None:
         # Kopfzeile
@@ -161,14 +195,14 @@ class NotesPage(Gtk.Box):
         filter_row.pack_start(self.tag_combo, True, True, 0)
         left.pack_start(filter_row, False, False, 0)
 
-        list_scroll = Gtk.ScrolledWindow()
-        list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.list_scroll = Gtk.ScrolledWindow()
+        self.list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.note_listbox = Gtk.ListBox()
         self.note_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.note_listbox.get_style_context().add_class("cn-cn-listbox")
         self.note_listbox.connect("row-selected", self._on_row_selected)
-        list_scroll.add(self.note_listbox)
-        left.pack_start(list_scroll, True, True, 0)
+        self.list_scroll.add(self.note_listbox)
+        left.pack_start(self.list_scroll, True, True, 0)
 
         # Rechte Spalte: Editor + Live-Vorschau
         self.right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -322,6 +356,57 @@ class NotesPage(Gtk.Box):
             items.sort(key=lambda x: (1 if x.get("pinned") else 0, str(x.get("updated_at") or "")), reverse=True)
         return items
 
+    @staticmethod
+    def _sync_combo_items(
+        combo: Gtk.ComboBoxText,
+        items: list[tuple[str, str]],
+        last_items: list[tuple[str, str]],
+        active_id: str | None,
+    ) -> list[tuple[str, str]]:
+        if items != last_items:
+            combo.remove_all()
+            for item_id, label in items:
+                combo.append(item_id, label)
+            last_items = list(items)
+        if active_id is not None and combo.get_active_id() != active_id:
+            combo.set_active_id(active_id)
+        return last_items
+
+    def _sync_filter_combos(self, all_notes: list[dict[str, Any]], sources: list[dict[str, Any]]) -> None:
+        prev_loading = self._loading_note
+        self._updating_filters = True
+        self._loading_note = True
+        try:
+            cats = sorted({str(n.get("category") or "Allgemein").strip() for n in all_notes if str(n.get("category") or "").strip()})
+            cat_items = [("", "Alle Kategorien")] + [(c, c) for c in cats]
+            target_cat = self.selected_category if self.selected_category in cats else ""
+            self.selected_category = target_cat
+            self._last_cat_items = self._sync_combo_items(
+                self.cat_combo, cat_items, self._last_cat_items, target_cat
+            )
+
+            tags = sorted({str(t).strip() for n in all_notes for t in (n.get("tags") or []) if str(t).strip()})
+            tag_items = [("", "Alle Tags")] + [(t, f"#{t}") for t in tags]
+            target_tag = self.selected_tag if self.selected_tag in tags else ""
+            self.selected_tag = target_tag
+            self._last_tag_items = self._sync_combo_items(
+                self.tag_combo, tag_items, self._last_tag_items, target_tag
+            )
+
+            source_items = [(str(src["id"]), str(src.get("name") or "Notizen")) for src in sources]
+            sel_note = self._find_selected_note()
+            target_src = str(sel_note.get("source_id") or "nsrc_local") if sel_note is not None else (source_items[0][0] if source_items else None)
+            self._last_source_items = self._sync_combo_items(
+                self.note_source_combo, source_items, self._last_source_items, target_src
+            )
+            if len(sources) > 1:
+                self.note_source_combo.show()
+            else:
+                self.note_source_combo.hide()
+        finally:
+            self._updating_filters = False
+            self._loading_note = prev_loading
+
     def refresh(self) -> None:
         all_notes = self._get_notes()
         sources = self._get_sources()
@@ -330,82 +415,25 @@ class NotesPage(Gtk.Box):
         self.sync_btn.set_label("Synchronisiere…" if self._syncing else ("Nextcloud Sync" if nc_count else "Nextcloud einrichten"))
         self.sync_btn.set_sensitive(not self._syncing)
 
-        self._updating_filters = True
-        try:
-            cats = sorted({str(n.get("category") or "Allgemein").strip() for n in all_notes if str(n.get("category") or "").strip()})
-            self.cat_combo.remove_all()
-            self.cat_combo.append("", "Alle Kategorien")
-            for c in cats:
-                self.cat_combo.append(c, c)
-            self.cat_combo.set_active_id(self.selected_category if self.selected_category in cats else "")
-
-            tags = sorted({str(t).strip() for n in all_notes for t in (n.get("tags") or []) if str(t).strip()})
-            self.tag_combo.remove_all()
-            self.tag_combo.append("", "Alle Tags")
-            for t in tags:
-                self.tag_combo.append(t, f"#{t}")
-            self.tag_combo.set_active_id(self.selected_tag if self.selected_tag in tags else "")
-
-            self.note_source_combo.remove_all()
-            for src in sources:
-                self.note_source_combo.append(str(src["id"]), str(src.get("name") or "Notizen"))
-            if len(sources) > 1:
-                self.note_source_combo.show()
-            else:
-                self.note_source_combo.hide()
-        finally:
-            self._updating_filters = False
-
+        self._sync_filter_combos(all_notes, sources)
         self._rebuild_list()
-        self._load_selected_into_editor()
+        self._load_selected_into_editor(force=False)
         self._apply_editor_mode_visibility()
 
-    def _rebuild_list(self) -> None:
-        for child in self.note_listbox.get_children():
-            self.note_listbox.remove(child)
-
+    def _rebuild_list(self, *, force: bool = False) -> None:
         filtered = self._filtered_notes()
-        if not filtered:
-            row = Gtk.ListBoxRow()
-            row.set_selectable(False)
-            row.set_activatable(False)
-            lbl = Gtk.Label(
-                label="Keine Tagesnotizen gefunden. Klicken Sie oben auf „Heutige Tagesnotiz“."
-                if self.view_tab == "journal"
-                else "Noch keine passenden Notizen vorhanden."
-            )
-            lbl.set_margin_top(24)
-            lbl.set_margin_bottom(24)
-            lbl.set_line_wrap(True)
-            lbl.get_style_context().add_class("dim-label")
-            row.add(lbl)
-            self.note_listbox.add(row)
-            self.note_listbox.show_all()
-            return
+        if filtered:
+            if not self.selected_note_id or not any(n.get("id") == self.selected_note_id for n in filtered):
+                self.selected_note_id = str(filtered[0]["id"])
+        else:
+            if self.selected_note_id is not None and self._find_selected_note() is None:
+                self.selected_note_id = None
 
-        if not self.selected_note_id or not any(n.get("id") == self.selected_note_id for n in filtered):
-            self.selected_note_id = str(filtered[0]["id"])
-
-        row_to_select: Gtk.ListBoxRow | None = None
+        row_entries: list[tuple[dict[str, Any], str, str, str]] = []
+        sig_rows: list[tuple[Any, ...]] = []
         for note in filtered:
-            row = Gtk.ListBoxRow()
-            row.note_id = note.get("id")  # type: ignore[attr-defined]
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            box.set_border_width(8)
-
-            top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             prefix = "📌 " if note.get("pinned") else ""
-            title_lbl = Gtk.Label(label=f"{prefix}{note.get('title') or 'Ohne Titel'}")
-            title_lbl.set_xalign(0.0)
-            title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            title_lbl.get_style_context().add_class("cn-cn-item-title")
-            top_row.pack_start(title_lbl, True, True, 0)
-            if note.get("favorite"):
-                star = Gtk.Label(label="★")
-                star.get_style_context().add_class("cn-cn-star")
-                top_row.pack_end(star, False, False, 0)
-            box.pack_start(top_row, False, False, 0)
-
+            title_text = f"{prefix}{note.get('title') or 'Ohne Titel'}"
             meta_parts: list[str] = []
             if note.get("journal_date"):
                 meta_parts.append(_format_journal_label(str(note["journal_date"])))
@@ -414,31 +442,106 @@ class NotesPage(Gtk.Box):
             done, total = count_markdown_checklist(str(note.get("content") or ""))
             if total > 0:
                 meta_parts.append(f"{done}/{total} erledigt")
-            meta_lbl = Gtk.Label(label=" · ".join(meta_parts))
-            meta_lbl.set_xalign(0.0)
-            meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            meta_lbl.get_style_context().add_class("dim-label")
-            box.pack_start(meta_lbl, False, False, 0)
-
+            meta_text = " · ".join(meta_parts)
             snippet_line = next(
                 (ln.strip().lstrip("#>-* ") for ln in str(note.get("content") or "").splitlines() if ln.strip()),
                 "",
             )
-            if snippet_line:
-                snip = Gtk.Label(label=snippet_line)
-                snip.set_xalign(0.0)
-                snip.set_ellipsize(Pango.EllipsizeMode.END)
-                snip.get_style_context().add_class("dim-label")
-                box.pack_start(snip, False, False, 0)
+            row_entries.append((note, title_text, meta_text, snippet_line))
+            sig_rows.append((note.get("id"), title_text, meta_text, snippet_line, bool(note.get("favorite"))))
 
-            row.add(box)
-            self.note_listbox.add(row)
-            if note.get("id") == self.selected_note_id:
-                row_to_select = row
+        list_sig = (self.view_tab, tuple(sig_rows))
+        if not force and list_sig == self._last_list_sig:
+            self._select_row_by_id(self.selected_note_id)
+            return
+        self._last_list_sig = list_sig
 
-        self.note_listbox.show_all()
-        if row_to_select is not None:
-            self.note_listbox.select_row(row_to_select)
+        vadj = self.list_scroll.get_vadjustment()
+        scroll_val = vadj.get_value() if vadj is not None else 0.0
+
+        self._rebuilding_list = True
+        try:
+            for child in self.note_listbox.get_children():
+                self.note_listbox.remove(child)
+
+            if not row_entries:
+                row = Gtk.ListBoxRow()
+                row.set_selectable(False)
+                row.set_activatable(False)
+                lbl = Gtk.Label(
+                    label="Keine Tagesnotizen gefunden. Klicken Sie oben auf „Heutige Tagesnotiz“."
+                    if self.view_tab == "journal"
+                    else "Noch keine passenden Notizen vorhanden."
+                )
+                lbl.set_margin_top(24)
+                lbl.set_margin_bottom(24)
+                lbl.set_line_wrap(True)
+                lbl.get_style_context().add_class("dim-label")
+                row.add(lbl)
+                self.note_listbox.add(row)
+                self.note_listbox.show_all()
+                return
+
+            row_to_select: Gtk.ListBoxRow | None = None
+            for note, title_text, meta_text, snippet_line in row_entries:
+                row = Gtk.ListBoxRow()
+                row.note_id = note.get("id")  # type: ignore[attr-defined]
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                box.set_border_width(8)
+
+                top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                title_lbl = Gtk.Label(label=title_text)
+                title_lbl.set_xalign(0.0)
+                title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                title_lbl.get_style_context().add_class("cn-cn-item-title")
+                top_row.pack_start(title_lbl, True, True, 0)
+                if note.get("favorite"):
+                    star = Gtk.Label(label="★")
+                    star.get_style_context().add_class("cn-cn-star")
+                    top_row.pack_end(star, False, False, 0)
+                box.pack_start(top_row, False, False, 0)
+
+                meta_lbl = Gtk.Label(label=meta_text)
+                meta_lbl.set_xalign(0.0)
+                meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                meta_lbl.get_style_context().add_class("dim-label")
+                box.pack_start(meta_lbl, False, False, 0)
+
+                if snippet_line:
+                    snip = Gtk.Label(label=snippet_line)
+                    snip.set_xalign(0.0)
+                    snip.set_ellipsize(Pango.EllipsizeMode.END)
+                    snip.get_style_context().add_class("dim-label")
+                    box.pack_start(snip, False, False, 0)
+
+                row.add(box)
+                self.note_listbox.add(row)
+                if note.get("id") == self.selected_note_id:
+                    row_to_select = row
+
+            self.note_listbox.show_all()
+            if row_to_select is not None:
+                self.note_listbox.select_row(row_to_select)
+            if vadj is not None and scroll_val > 0:
+                vadj.set_value(min(scroll_val, max(0.0, vadj.get_upper() - vadj.get_page_size())))
+        finally:
+            self._rebuilding_list = False
+
+    def _select_row_by_id(self, target_id: str | None) -> None:
+        cur = self.note_listbox.get_selected_row()
+        if cur is not None and getattr(cur, "note_id", None) == target_id:
+            return
+        self._rebuilding_list = True
+        try:
+            if target_id is None:
+                self.note_listbox.unselect_all()
+                return
+            for row in self.note_listbox.get_children():
+                if getattr(row, "note_id", None) == target_id:
+                    self.note_listbox.select_row(row)
+                    return
+        finally:
+            self._rebuilding_list = False
 
     def _find_selected_note(self) -> dict[str, Any] | None:
         if not self.selected_note_id:
@@ -448,8 +551,12 @@ class NotesPage(Gtk.Box):
                 return n
         return None
 
-    def _load_selected_into_editor(self) -> None:
+    def _load_selected_into_editor(self, *, force: bool = True) -> None:
         note = self._find_selected_note()
+        note_id = str(note["id"]) if note is not None else None
+        same_note = (not force) and (note_id == self._loaded_note_id)
+        self._loaded_note_id = note_id
+
         self._loading_note = True
         try:
             has_note = note is not None
@@ -466,26 +573,60 @@ class NotesPage(Gtk.Box):
                 widget.set_sensitive(has_note)
 
             if note is None:
-                self.title_entry.set_text("")
-                self.cat_entry.set_text("")
-                self.tags_entry.set_text("")
-                self.journal_entry.set_text("")
-                self.pin_btn.set_active(False)
-                self.fav_btn.set_active(False)
-                self.text_view.get_buffer().set_text("")
+                if self.title_entry.get_text():
+                    self.title_entry.set_text("")
+                if self.cat_entry.get_text():
+                    self.cat_entry.set_text("")
+                if self.tags_entry.get_text():
+                    self.tags_entry.set_text("")
+                if self.journal_entry.get_text():
+                    self.journal_entry.set_text("")
+                if self.pin_btn.get_active():
+                    self.pin_btn.set_active(False)
+                if self.fav_btn.get_active():
+                    self.fav_btn.set_active(False)
+                buf = self.text_view.get_buffer()
+                if buf.get_char_count() > 0:
+                    buf.set_text("")
                 self._render_preview("")
                 return
 
-            self.title_entry.set_text(str(note.get("title") or ""))
-            self.cat_entry.set_text(str(note.get("category") or "Allgemein"))
-            self.tags_entry.set_text(", ".join(str(t) for t in (note.get("tags") or [])))
-            self.journal_entry.set_text(str(note.get("journal_date") or ""))
-            self.pin_btn.set_active(bool(note.get("pinned", False)))
-            self.fav_btn.set_active(bool(note.get("favorite", False)))
-            self.note_source_combo.set_active_id(str(note.get("source_id") or "nsrc_local"))
+            title_val = str(note.get("title") or "")
+            if not (same_note and self.title_entry.has_focus()) and self.title_entry.get_text() != title_val:
+                self.title_entry.set_text(title_val)
+
+            cat_val = str(note.get("category") or "Allgemein")
+            if not (same_note and self.cat_entry.has_focus()) and self.cat_entry.get_text() != cat_val:
+                self.cat_entry.set_text(cat_val)
+
+            tags_val = ", ".join(str(t) for t in (note.get("tags") or []))
+            if not (same_note and self.tags_entry.has_focus()) and self.tags_entry.get_text() != tags_val:
+                self.tags_entry.set_text(tags_val)
+
+            jdate_val = str(note.get("journal_date") or "")
+            if not (same_note and self.journal_entry.has_focus()) and self.journal_entry.get_text() != jdate_val:
+                self.journal_entry.set_text(jdate_val)
+
+            pin_val = bool(note.get("pinned", False))
+            if self.pin_btn.get_active() != pin_val:
+                self.pin_btn.set_active(pin_val)
+
+            fav_val = bool(note.get("favorite", False))
+            if self.fav_btn.get_active() != fav_val:
+                self.fav_btn.set_active(fav_val)
+
+            src_val = str(note.get("source_id") or "nsrc_local")
+            if self.note_source_combo.get_active_id() != src_val:
+                self.note_source_combo.set_active_id(src_val)
+
             content = str(note.get("content") or "")
-            self.text_view.get_buffer().set_text(content)
-            self._render_preview(content)
+            buf = self.text_view.get_buffer()
+            cur_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+            if not (same_note and self.text_view.has_focus()) and cur_text != content:
+                buf.set_text(content)
+
+            if self.editor_mode != "write":
+                self._render_preview(content)
         finally:
             self._loading_note = False
 
@@ -496,11 +637,34 @@ class NotesPage(Gtk.Box):
         elif self.editor_mode == "preview":
             self.editor_scroll.hide()
             self.preview_scroll.show()
+            note = self._find_selected_note()
+            self._render_preview(str(note.get("content") or "") if note else "")
         else:
             self.editor_scroll.show()
             self.preview_scroll.show()
+            note = self._find_selected_note()
+            self._render_preview(str(note.get("content") or "") if note else "")
 
-    def _render_preview(self, content: str) -> None:
+    def _schedule_preview(self, content: str) -> None:
+        if self.editor_mode == "write":
+            return
+        if self._preview_timeout_id is not None:
+            GLib.source_remove(self._preview_timeout_id)
+
+        def _run() -> bool:
+            self._preview_timeout_id = None
+            if not self._alive:
+                return False
+            self._render_preview(content)
+            return False
+
+        self._preview_timeout_id = GLib.timeout_add(120, _run)
+
+    def _render_preview(self, content: str, *, force: bool = False) -> None:
+        if not force and content == self._last_preview_text:
+            return
+        self._last_preview_text = content
+
         for child in self.preview_box.get_children():
             self.preview_box.remove(child)
 
@@ -615,48 +779,77 @@ class NotesPage(Gtk.Box):
     # EREIGNISSE & BEARBEITUNG
     # ------------------------------------------------------------------
     def _on_tab_toggled(self, btn: Gtk.ToggleButton, tab_key: str) -> None:
-        if not btn.get_active():
+        if self._switching_toggle:
             return
-        if tab_key == "notes":
-            self.tab_journal_btn.set_active(False)
-        else:
-            self.tab_notes_btn.set_active(False)
-        self.view_tab = tab_key
+        self._switching_toggle = True
+        try:
+            if not btn.get_active():
+                if tab_key == self.view_tab:
+                    btn.set_active(True)
+                return
+            if tab_key == "notes":
+                self.tab_journal_btn.set_active(False)
+            else:
+                self.tab_notes_btn.set_active(False)
+            self.view_tab = tab_key
+        finally:
+            self._switching_toggle = False
         self._rebuild_list()
-        self._load_selected_into_editor()
+        self._load_selected_into_editor(force=False)
 
     def _on_editor_mode_toggled(self, btn: Gtk.ToggleButton, mode_key: str) -> None:
-        if not btn.get_active():
+        if self._switching_toggle:
             return
-        for k, other in self.mode_buttons.items():
-            if k != mode_key:
-                other.set_active(False)
-        self.editor_mode = mode_key
+        self._switching_toggle = True
+        try:
+            if not btn.get_active():
+                if mode_key == self.editor_mode:
+                    btn.set_active(True)
+                return
+            for k, other in self.mode_buttons.items():
+                if k != mode_key:
+                    other.set_active(False)
+            self.editor_mode = mode_key
+        finally:
+            self._switching_toggle = False
         self._apply_editor_mode_visibility()
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self.search_query = entry.get_text()
         self._rebuild_list()
+        self._load_selected_into_editor(force=False)
 
     def _on_cat_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._updating_filters:
             return
         self.selected_category = combo.get_active_id() or ""
         self._rebuild_list()
+        self._load_selected_into_editor(force=False)
 
     def _on_tag_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._updating_filters:
             return
         self.selected_tag = combo.get_active_id() or ""
         self._rebuild_list()
+        self._load_selected_into_editor(force=False)
 
     def _on_row_selected(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
-        if row is None or not hasattr(row, "note_id"):
+        if self._rebuilding_list or row is None or not hasattr(row, "note_id"):
             return
         nid = str(getattr(row, "note_id"))
         if nid != self.selected_note_id:
+            self._flush_pending_save()
             self.selected_note_id = nid
-            self._load_selected_into_editor()
+            self._load_selected_into_editor(force=True)
+
+    def _flush_pending_save(self) -> None:
+        if self._save_timeout_id is not None:
+            GLib.source_remove(self._save_timeout_id)
+            self._save_timeout_id = None
+            if self.on_persist_quiet is not None:
+                self.on_persist_quiet()
+            else:
+                self.on_mutate()
 
     def _schedule_persist(self) -> None:
         if self._save_timeout_id is not None:
@@ -665,7 +858,13 @@ class NotesPage(Gtk.Box):
 
     def _commit_persist(self) -> bool:
         self._save_timeout_id = None
-        self.on_mutate()
+        if not self._alive:
+            return False
+        if self.on_persist_quiet is not None:
+            self.on_persist_quiet()
+        else:
+            self.on_mutate()
+        self._sync_filter_combos(self._get_notes(), self._get_sources())
         self._rebuild_list()
         return False
 
@@ -676,33 +875,53 @@ class NotesPage(Gtk.Box):
             note["sync_dirty"] = True
 
     def _on_meta_changed(self, *_args: Any) -> None:
-        if self._loading_note:
+        if self._loading_note or self._updating_filters:
             return
         note = self._find_selected_note()
         if note is None:
             return
-        note["title"] = self.title_entry.get_text().strip() or "Ohne Titel"
-        note["category"] = self.cat_entry.get_text().strip() or "Allgemein"
-        note["tags"] = [t.strip() for t in self.tags_entry.get_text().split(",") if t.strip()]
-        note["journal_date"] = self.journal_entry.get_text().strip()
-        note["pinned"] = bool(self.pin_btn.get_active())
-        note["favorite"] = bool(self.fav_btn.get_active())
-        src_id = self.note_source_combo.get_active_id()
-        if src_id:
-            note["source_id"] = src_id
+        new_title = self.title_entry.get_text().strip() or "Ohne Titel"
+        new_cat = self.cat_entry.get_text().strip() or "Allgemein"
+        new_tags = [t.strip() for t in self.tags_entry.get_text().split(",") if t.strip()]
+        new_jdate = self.journal_entry.get_text().strip()
+        new_pinned = bool(self.pin_btn.get_active())
+        new_fav = bool(self.fav_btn.get_active())
+        src_id = self.note_source_combo.get_active_id() or str(note.get("source_id") or "nsrc_local")
+
+        changed = (
+            str(note.get("title") or "") != new_title
+            or str(note.get("category") or "Allgemein") != new_cat
+            or list(note.get("tags") or []) != new_tags
+            or str(note.get("journal_date") or "") != new_jdate
+            or bool(note.get("pinned", False)) != new_pinned
+            or bool(note.get("favorite", False)) != new_fav
+            or str(note.get("source_id") or "nsrc_local") != src_id
+        )
+        if not changed:
+            return
+
+        note["title"] = new_title
+        note["category"] = new_cat
+        note["tags"] = new_tags
+        note["journal_date"] = new_jdate
+        note["pinned"] = new_pinned
+        note["favorite"] = new_fav
+        note["source_id"] = src_id
         self._mark_note_dirty(note)
         self._schedule_persist()
 
     def _on_content_changed(self, buf: Gtk.TextBuffer) -> None:
-        if self._loading_note:
+        if self._loading_note or self._updating_filters:
             return
         note = self._find_selected_note()
         if note is None:
             return
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+        if text == str(note.get("content") or ""):
+            return
         note["content"] = text
         self._mark_note_dirty(note)
-        self._render_preview(text)
+        self._schedule_preview(text)
         self._schedule_persist()
 
     def _on_preview_checkbox_toggled(self, line_index: int) -> None:
@@ -717,8 +936,11 @@ class NotesPage(Gtk.Box):
             self.text_view.get_buffer().set_text(updated)
         finally:
             self._loading_note = False
-        self._render_preview(updated)
-        self.on_mutate()
+        self._render_preview(updated, force=True)
+        if self.on_persist_quiet is not None:
+            self.on_persist_quiet()
+        else:
+            self.on_mutate()
         self._rebuild_list()
 
     def _insert_snippet(self, snippet: str) -> None:
@@ -729,6 +951,7 @@ class NotesPage(Gtk.Box):
         self.text_view.grab_focus()
 
     def _on_new_note(self, _btn: Gtk.Button) -> None:
+        self._flush_pending_save()
         store = self.get_store()
         sources = self._get_sources()
         default_src = sources[0]["id"] if sources else "nsrc_local"
@@ -757,11 +980,16 @@ class NotesPage(Gtk.Box):
         self.title_entry.grab_focus()
 
     def _on_open_today_journal(self, _btn: Gtk.Button) -> None:
+        self._flush_pending_save()
         today_iso = date.today().isoformat()
         existing = next((n for n in self._get_notes() if n.get("journal_date") == today_iso), None)
-        self.view_tab = "journal"
-        self.tab_journal_btn.set_active(True)
-        self.tab_notes_btn.set_active(False)
+        self._switching_toggle = True
+        try:
+            self.view_tab = "journal"
+            self.tab_journal_btn.set_active(True)
+            self.tab_notes_btn.set_active(False)
+        finally:
+            self._switching_toggle = False
 
         if existing is not None:
             self.selected_note_id = str(existing["id"])
@@ -807,6 +1035,10 @@ class NotesPage(Gtk.Box):
         if resp != Gtk.ResponseType.OK:
             return
 
+        if self._save_timeout_id is not None:
+            GLib.source_remove(self._save_timeout_id)
+            self._save_timeout_id = None
+
         store = self.get_store()
         if note.get("remote_id") is not None:
             store.setdefault("note_pending_deletes", []).append(
@@ -814,6 +1046,7 @@ class NotesPage(Gtk.Box):
             )
         store["notes"] = [n for n in store.get("notes", []) if n.get("id") != note.get("id")]
         self.selected_note_id = None
+        self._loaded_note_id = None
         self.on_mutate()
         self.refresh()
 
@@ -885,6 +1118,7 @@ class NotesPage(Gtk.Box):
             return
         if self._syncing:
             return
+        self._flush_pending_save()
         self._syncing = True
         self.refresh()
 
@@ -904,6 +1138,8 @@ class NotesPage(Gtk.Box):
                     errors.append(f"{src.get('name', 'Nextcloud Notes')}: {exc}")
 
             def finish() -> bool:
+                if not self._alive:
+                    return False
                 self._syncing = False
                 self.on_mutate()
                 self.refresh()

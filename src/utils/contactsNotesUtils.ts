@@ -7,6 +7,7 @@ import type {
   NoteItem,
   NoteSource,
 } from '../types/clockenstein';
+import { APP_VERSION } from '../version';
 
 const MAX_IMPORT_CHARS = 10 * 1024 * 1024; // 10 MB Schutzgrenze
 const CHECKBOX_RE = /^(\s*[-*+]\s+)\[([ xX])\](\s*.*)$/;
@@ -312,7 +313,7 @@ export function exportContactVcard(contact: ContactItem): string {
   const lines: string[] = [
     'BEGIN:VCARD',
     'VERSION:3.0',
-    'PRODID:-//clockenstein-ng//1.28.0//DE',
+    `PRODID:-//clockenstein-ng//${APP_VERSION}//DE`,
     `UID:${escapeVcardValue(uid)}`,
     `FN:${escapeVcardValue(display)}`,
     `N:${escapeVcardValue(last)};${escapeVcardValue(first)};;;`,

@@ -1,3 +1,14 @@
+clockenstein-ng (1.28.1-1) unstable; urgency=medium
+
+  * Flackern in Notizen und Adressbuch (GTK3) behoben: Unbeabsichtigte
+    300-ms-Refresh-/Speicherschleife durch ungeschuetztes Signal der
+    Notizquellen-Auswahl beseitigt.
+  * Snapshot-Vergleich fuer Filter, Listen und Detailansichten sowie
+    hintergrundschonendes Speichern beim Tippen in Notizen ergaenzt, damit
+    Scrollposition, Fokus und geoeffnete Bearbeitungsformulare stabil bleiben.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 12:15:00 +0100
+
 clockenstein-ng (1.28.0-1) unstable; urgency=medium
 
   * Adressbuch-Modul (GTK3 & Web-Vorschau, standardmaessig aus):

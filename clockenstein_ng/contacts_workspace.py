@@ -69,7 +69,15 @@ class ContactsPage(Gtk.Box):
         self.selected_source_filter: str = ""
         self.search_query: str = ""
         self._syncing: bool = False
+        self._alive: bool = True
         self._updating_filters: bool = False
+        self._rebuilding_list: bool = False
+
+        # Snapshots gegen unnoetiges Neuzeichnen / Flackern
+        self._last_group_items: list[tuple[str, str]] = []
+        self._last_source_items: list[tuple[str, str]] = []
+        self._last_list_sig: tuple[Any, ...] | None = None
+        self._last_detail_sig: tuple[Any, ...] | None = None
 
         # Editor-State-Container
         self._edit_widgets: dict[str, Any] = {}
@@ -78,6 +86,9 @@ class ContactsPage(Gtk.Box):
         self._edit_addr_rows: list[tuple[Gtk.Box, Gtk.ComboBoxText, Gtk.Entry, Gtk.Entry, Gtk.Entry, Gtk.Entry]] = []
 
         self._build_ui()
+
+    def shutdown(self) -> None:
+        self._alive = False
 
     def _build_ui(self) -> None:
         # Kopfzeile
@@ -159,14 +170,14 @@ class ContactsPage(Gtk.Box):
         self.source_combo.set_no_show_all(True)
         left.pack_start(self.source_combo, False, False, 0)
 
-        list_scroll = Gtk.ScrolledWindow()
-        list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.list_scroll = Gtk.ScrolledWindow()
+        self.list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.contact_listbox = Gtk.ListBox()
         self.contact_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.contact_listbox.get_style_context().add_class("cn-cn-listbox")
         self.contact_listbox.connect("row-selected", self._on_row_selected)
-        list_scroll.add(self.contact_listbox)
-        left.pack_start(list_scroll, True, True, 0)
+        self.list_scroll.add(self.contact_listbox)
+        left.pack_start(self.list_scroll, True, True, 0)
 
         # Rechte Spalte: Detail / Bearbeiten
         right_scroll = Gtk.ScrolledWindow()
@@ -223,6 +234,22 @@ class ContactsPage(Gtk.Box):
         )
         return result
 
+    @staticmethod
+    def _sync_combo_items(
+        combo: Gtk.ComboBoxText,
+        items: list[tuple[str, str]],
+        last_items: list[tuple[str, str]],
+        active_id: str,
+    ) -> list[tuple[str, str]]:
+        if items != last_items:
+            combo.remove_all()
+            for item_id, label in items:
+                combo.append(item_id, label)
+            last_items = list(items)
+        if combo.get_active_id() != active_id:
+            combo.set_active_id(active_id)
+        return last_items
+
     def refresh(self) -> None:
         all_contacts = self._get_contacts()
         sources = self._get_sources()
@@ -234,25 +261,24 @@ class ContactsPage(Gtk.Box):
 
         self._updating_filters = True
         try:
-            # Gruppen-Filter aktualisieren
             groups = sorted({str(g).strip() for c in all_contacts for g in (c.get("groups") or []) if str(g).strip()})
-            self.group_combo.remove_all()
-            self.group_combo.append("", "Alle Gruppen")
-            for g in groups:
-                self.group_combo.append(g, g)
-            if self.selected_group in groups:
-                self.group_combo.set_active_id(self.selected_group)
-            else:
+            group_items = [("", "Alle Gruppen")] + [(g, g) for g in groups]
+            if self.selected_group not in groups:
                 self.selected_group = ""
-                self.group_combo.set_active_id("")
+            self._last_group_items = self._sync_combo_items(
+                self.group_combo, group_items, self._last_group_items, self.selected_group
+            )
 
-            # Quellen-Filter (nur sichtbar wenn > 1 Quelle)
-            self.source_combo.remove_all()
-            self.source_combo.append("", "Alle Adressbücher")
-            for src in sources:
-                self.source_combo.append(str(src.get("id") or ""), str(src.get("name") or "Adressbuch"))
+            source_items = [("", "Alle Adressbücher")] + [
+                (str(src.get("id") or ""), str(src.get("name") or "Adressbuch")) for src in sources
+            ]
+            valid_source_ids = {sid for sid, _ in source_items}
+            if self.selected_source_filter not in valid_source_ids:
+                self.selected_source_filter = ""
+            self._last_source_items = self._sync_combo_items(
+                self.source_combo, source_items, self._last_source_items, self.selected_source_filter
+            )
             if len(sources) > 1:
-                self.source_combo.set_active_id(self.selected_source_filter or "")
                 self.source_combo.show()
             else:
                 self.selected_source_filter = ""
@@ -261,66 +287,27 @@ class ContactsPage(Gtk.Box):
             self._updating_filters = False
 
         self._rebuild_list()
-        self._rebuild_detail()
+        if not self.edit_mode:
+            self._rebuild_detail(force=False)
 
-    def _rebuild_list(self) -> None:
-        for child in self.contact_listbox.get_children():
-            self.contact_listbox.remove(child)
-
+    def _rebuild_list(self, *, force: bool = False) -> None:
         filtered = self._filtered_contacts()
-        if not filtered:
-            empty_row = Gtk.ListBoxRow()
-            empty_row.set_selectable(False)
-            empty_row.set_activatable(False)
-            lbl = Gtk.Label(
-                label="Keine passenden Kontakte gefunden." if (self.search_query or self.selected_group or self.favorites_only) else "Noch keine Kontakte angelegt."
-            )
-            lbl.set_margin_top(24)
-            lbl.set_margin_bottom(24)
-            lbl.set_line_wrap(True)
-            lbl.get_style_context().add_class("dim-label")
-            empty_row.add(lbl)
-            self.contact_listbox.add(empty_row)
-            self.contact_listbox.show_all()
-            return
+        if filtered:
+            if not self.edit_mode and (
+                not self.selected_contact_id or not any(c.get("id") == self.selected_contact_id for c in filtered)
+            ):
+                self.selected_contact_id = str(filtered[0].get("id"))
+        else:
+            if not self.edit_mode and self.selected_contact_id is not None and self._find_selected_contact() is None:
+                self.selected_contact_id = None
 
-        if not self.edit_mode and (
-            not self.selected_contact_id or not any(c.get("id") == self.selected_contact_id for c in filtered)
-        ):
-            self.selected_contact_id = str(filtered[0].get("id"))
-
-        last_letter = ""
-        row_to_select: Gtk.ListBoxRow | None = None
+        row_entries: list[tuple[str, dict[str, Any], str, str, str]] = []
+        sig_rows: list[tuple[Any, ...]] = []
         for contact in filtered:
             sort_key = (str(contact.get("last_name") or contact.get("display_name") or "#")).strip()
             letter = sort_key[0].upper() if sort_key and sort_key[0].isalpha() else "#"
-            if letter != last_letter:
-                last_letter = letter
-                hdr_row = Gtk.ListBoxRow()
-                hdr_row.set_selectable(False)
-                hdr_row.set_activatable(False)
-                hdr_lbl = Gtk.Label(label=letter)
-                hdr_lbl.set_xalign(0.0)
-                hdr_lbl.get_style_context().add_class("cn-cn-alpha-header")
-                hdr_row.add(hdr_lbl)
-                self.contact_listbox.add(hdr_row)
-
-            row = Gtk.ListBoxRow()
-            row.contact_id = contact.get("id")  # type: ignore[attr-defined]
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            box.set_border_width(6)
-
-            avatar = Gtk.Label(label=_contact_initials(contact))
-            avatar.set_size_request(32, 32)
-            avatar.get_style_context().add_class("cn-cn-avatar-sm")
-            box.pack_start(avatar, False, False, 0)
-
-            text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            name_lbl = Gtk.Label(label=str(contact.get("display_name") or "Kontakt"))
-            name_lbl.set_xalign(0.0)
-            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            name_lbl.get_style_context().add_class("cn-cn-item-title")
-
+            initials = _contact_initials(contact)
+            display_name = str(contact.get("display_name") or "Kontakt")
             sub_parts: list[str] = []
             if contact.get("organization"):
                 sub_parts.append(str(contact["organization"]))
@@ -328,29 +315,115 @@ class ContactsPage(Gtk.Box):
                 sub_parts.append(str(contact["emails"][0].get("value") or ""))
             elif contact.get("phones"):
                 sub_parts.append(str(contact["phones"][0].get("value") or ""))
+            sub_text = " · ".join(p for p in sub_parts if p) or "Kein Zusatz"
+            row_entries.append((letter, contact, initials, display_name, sub_text))
+            sig_rows.append((letter, contact.get("id"), initials, display_name, sub_text, bool(contact.get("favorite"))))
 
-            sub_lbl = Gtk.Label(label=" · ".join(p for p in sub_parts if p) or "Kein Zusatz")
-            sub_lbl.set_xalign(0.0)
-            sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            sub_lbl.get_style_context().add_class("dim-label")
+        list_sig = (
+            bool(self.search_query or self.selected_group or self.favorites_only),
+            tuple(sig_rows),
+        )
+        if not force and list_sig == self._last_list_sig:
+            self._select_row_by_id(self.selected_contact_id)
+            return
+        self._last_list_sig = list_sig
 
-            text_box.pack_start(name_lbl, False, False, 0)
-            text_box.pack_start(sub_lbl, False, False, 0)
-            box.pack_start(text_box, True, True, 0)
+        vadj = self.list_scroll.get_vadjustment()
+        scroll_val = vadj.get_value() if vadj is not None else 0.0
 
-            if contact.get("favorite"):
-                star = Gtk.Label(label="★")
-                star.get_style_context().add_class("cn-cn-star")
-                box.pack_end(star, False, False, 0)
+        self._rebuilding_list = True
+        try:
+            for child in self.contact_listbox.get_children():
+                self.contact_listbox.remove(child)
 
-            row.add(box)
-            self.contact_listbox.add(row)
-            if contact.get("id") == self.selected_contact_id:
-                row_to_select = row
+            if not row_entries:
+                empty_row = Gtk.ListBoxRow()
+                empty_row.set_selectable(False)
+                empty_row.set_activatable(False)
+                lbl = Gtk.Label(
+                    label="Keine passenden Kontakte gefunden." if (self.search_query or self.selected_group or self.favorites_only) else "Noch keine Kontakte angelegt."
+                )
+                lbl.set_margin_top(24)
+                lbl.set_margin_bottom(24)
+                lbl.set_line_wrap(True)
+                lbl.get_style_context().add_class("dim-label")
+                empty_row.add(lbl)
+                self.contact_listbox.add(empty_row)
+                self.contact_listbox.show_all()
+                return
 
-        self.contact_listbox.show_all()
-        if row_to_select is not None:
-            self.contact_listbox.select_row(row_to_select)
+            last_letter = ""
+            row_to_select: Gtk.ListBoxRow | None = None
+            for letter, contact, initials, display_name, sub_text in row_entries:
+                if letter != last_letter:
+                    last_letter = letter
+                    hdr_row = Gtk.ListBoxRow()
+                    hdr_row.set_selectable(False)
+                    hdr_row.set_activatable(False)
+                    hdr_lbl = Gtk.Label(label=letter)
+                    hdr_lbl.set_xalign(0.0)
+                    hdr_lbl.get_style_context().add_class("cn-cn-alpha-header")
+                    hdr_row.add(hdr_lbl)
+                    self.contact_listbox.add(hdr_row)
+
+                row = Gtk.ListBoxRow()
+                row.contact_id = contact.get("id")  # type: ignore[attr-defined]
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                box.set_border_width(6)
+
+                avatar = Gtk.Label(label=initials)
+                avatar.set_size_request(32, 32)
+                avatar.get_style_context().add_class("cn-cn-avatar-sm")
+                box.pack_start(avatar, False, False, 0)
+
+                text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                name_lbl = Gtk.Label(label=display_name)
+                name_lbl.set_xalign(0.0)
+                name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                name_lbl.get_style_context().add_class("cn-cn-item-title")
+
+                sub_lbl = Gtk.Label(label=sub_text)
+                sub_lbl.set_xalign(0.0)
+                sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                sub_lbl.get_style_context().add_class("dim-label")
+
+                text_box.pack_start(name_lbl, False, False, 0)
+                text_box.pack_start(sub_lbl, False, False, 0)
+                box.pack_start(text_box, True, True, 0)
+
+                if contact.get("favorite"):
+                    star = Gtk.Label(label="★")
+                    star.get_style_context().add_class("cn-cn-star")
+                    box.pack_end(star, False, False, 0)
+
+                row.add(box)
+                self.contact_listbox.add(row)
+                if contact.get("id") == self.selected_contact_id:
+                    row_to_select = row
+
+            self.contact_listbox.show_all()
+            if row_to_select is not None:
+                self.contact_listbox.select_row(row_to_select)
+            if vadj is not None and scroll_val > 0:
+                vadj.set_value(min(scroll_val, max(0.0, vadj.get_upper() - vadj.get_page_size())))
+        finally:
+            self._rebuilding_list = False
+
+    def _select_row_by_id(self, target_id: str | None) -> None:
+        cur = self.contact_listbox.get_selected_row()
+        if cur is not None and getattr(cur, "contact_id", None) == target_id:
+            return
+        self._rebuilding_list = True
+        try:
+            if target_id is None:
+                self.contact_listbox.unselect_all()
+                return
+            for row in self.contact_listbox.get_children():
+                if getattr(row, "contact_id", None) == target_id:
+                    self.contact_listbox.select_row(row)
+                    return
+        finally:
+            self._rebuilding_list = False
 
     def _find_selected_contact(self) -> dict[str, Any] | None:
         if not self.selected_contact_id:
@@ -360,15 +433,49 @@ class ContactsPage(Gtk.Box):
                 return c
         return None
 
-    def _rebuild_detail(self) -> None:
-        for child in self.detail_container.get_children():
-            self.detail_container.remove(child)
+    def _detail_signature(self, contact: dict[str, Any] | None) -> tuple[Any, ...]:
+        if contact is None:
+            return ("empty",)
+        src = next((s for s in self._get_sources() if s.get("id") == contact.get("source_id")), None)
+        return (
+            "view",
+            contact.get("id"),
+            contact.get("display_name"),
+            contact.get("first_name"),
+            contact.get("last_name"),
+            contact.get("organization"),
+            contact.get("job_title"),
+            contact.get("birthday"),
+            contact.get("website"),
+            contact.get("notes"),
+            bool(contact.get("favorite")),
+            tuple(contact.get("groups") or []),
+            tuple((e.get("type"), e.get("value")) for e in (contact.get("emails") or [])),
+            tuple((p.get("type"), p.get("value")) for p in (contact.get("phones") or [])),
+            tuple(
+                (a.get("type"), a.get("street"), a.get("postal_code"), a.get("city"), a.get("country"))
+                for a in (contact.get("addresses") or [])
+            ),
+            src.get("name") if src else "",
+        )
 
+    def _rebuild_detail(self, *, force: bool = True) -> None:
         contact = self._find_selected_contact()
         if self.edit_mode:
+            self._last_detail_sig = None
+            for child in self.detail_container.get_children():
+                self.detail_container.remove(child)
             self._build_editor_view(contact)
             self.detail_container.show_all()
             return
+
+        detail_sig = self._detail_signature(contact)
+        if not force and detail_sig == self._last_detail_sig:
+            return
+        self._last_detail_sig = detail_sig
+
+        for child in self.detail_container.get_children():
+            self.detail_container.remove(child)
 
         if contact is None:
             empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -777,50 +884,64 @@ class ContactsPage(Gtk.Box):
         clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         clip.set_text(text, -1)
         btn.set_label("Kopiert")
-        GLib.timeout_add(1400, lambda: (btn.set_label("Kopieren"), False)[1])
+
+        def _restore() -> bool:
+            if self._alive and btn.get_parent() is not None:
+                btn.set_label("Kopieren")
+            return False
+
+        GLib.timeout_add(1400, _restore)
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self.search_query = entry.get_text()
         self._rebuild_list()
+        if not self.edit_mode:
+            self._rebuild_detail(force=False)
 
     def _on_group_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._updating_filters:
             return
         self.selected_group = combo.get_active_id() or ""
         self._rebuild_list()
+        if not self.edit_mode:
+            self._rebuild_detail(force=False)
 
     def _on_source_filter_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._updating_filters:
             return
         self.selected_source_filter = combo.get_active_id() or ""
         self._rebuild_list()
+        if not self.edit_mode:
+            self._rebuild_detail(force=False)
 
     def _on_fav_toggled(self, btn: Gtk.ToggleButton) -> None:
         self.favorites_only = btn.get_active()
         self._rebuild_list()
+        if not self.edit_mode:
+            self._rebuild_detail(force=False)
 
     def _on_row_selected(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
-        if row is None or not hasattr(row, "contact_id"):
+        if self._rebuilding_list or row is None or not hasattr(row, "contact_id"):
             return
         cid = getattr(row, "contact_id")
         if cid != self.selected_contact_id or self.edit_mode:
             self.selected_contact_id = str(cid)
             self.edit_mode = False
-            self._rebuild_detail()
+            self._rebuild_detail(force=True)
 
     def _on_new_contact(self, _btn: Gtk.Button) -> None:
         self.selected_contact_id = None
         self.edit_mode = True
-        self._rebuild_detail()
+        self._rebuild_detail(force=True)
 
     def _enter_edit_mode(self, contact: dict[str, Any]) -> None:
         self.selected_contact_id = str(contact.get("id"))
         self.edit_mode = True
-        self._rebuild_detail()
+        self._rebuild_detail(force=True)
 
     def _cancel_edit(self) -> None:
         self.edit_mode = False
-        self._rebuild_detail()
+        self._rebuild_detail(force=True)
 
     def _save_edit(self, existing: dict[str, Any] | None) -> None:
         w = self._edit_widgets
@@ -1056,6 +1177,8 @@ class ContactsPage(Gtk.Box):
                     errors.append(f"{src.get('name', 'CardDAV')}: {exc}")
 
             def finish() -> bool:
+                if not self._alive:
+                    return False
                 self._syncing = False
                 self.on_mutate()
                 self.refresh()

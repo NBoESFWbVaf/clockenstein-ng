@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.28.1] - 2027-01-01
+
+### Behoben
+- **Flackern in Notizen & Adressbuch (GTK3):** Eine unbeabsichtigte 300-ms-Aktualisierungs- und Speicherschleife wurde behoben, die beim Aktualisieren der Notizquellen-Auswahl (`note_source_combo`) ausgelöst wurde und beide Module fortlaufend neu aufgebaut hat (`notes_workspace.py`, `contacts_workspace.py`, `app.py`).
+- **Stabile Listen-, Detail- und Editor-Ansicht (GTK3):** Filter-Auswahlfelder, Kontakt-/Notizlisten und Detailansichten werden nur noch bei tatsächlichen Datenänderungen neu aufgebaut; Scrollposition, Auswahl und geöffnete Eingabemasken bleiben erhalten, und das Tippen in Notizen speichert im Hintergrund ohne kompletten Seiten-Neuaufbau (`persist_quiet`).
+
 ## [1.28.0] - 2027-01-01
 
 ### Hinzugefügt
