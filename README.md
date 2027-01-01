@@ -33,7 +33,7 @@ chmod +x install.sh
 
 ## Versionierung & Releases
 
-Dieses Repository nutzt **[Semantic Versioning 2.0.0](https://semver.org/lang/de/)** (`MAJOR.MINOR.PATCH`). Aktuelle Version: **`1.28.1`** (siehe [`VERSION`](./VERSION) und [`CHANGELOG.md`](./CHANGELOG.md)).
+Dieses Repository nutzt **[Semantic Versioning 2.0.0](https://semver.org/lang/de/)** (`MAJOR.MINOR.PATCH`). Aktuelle Version: **`1.28.2`** (siehe [`VERSION`](./VERSION) und [`CHANGELOG.md`](./CHANGELOG.md)).
 
 ```bash
 # Version erhöhen (Beispiel Patch-Release)

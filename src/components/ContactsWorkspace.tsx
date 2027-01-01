@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -27,6 +27,10 @@ import {
   parseVcards,
   sanitizeSafeUrl,
 } from '../utils/contactsNotesUtils';
+
+export interface ContactsWorkspaceHandle {
+  startNewContact: () => void;
+}
 
 interface ContactsWorkspaceProps {
   contacts: ContactItem[];
@@ -141,7 +145,7 @@ function toFormState(contact: ContactItem | null, defaultSourceId: string): Cont
   };
 }
 
-export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
+export const ContactsWorkspace = forwardRef<ContactsWorkspaceHandle, ContactsWorkspaceProps>(({
   contacts,
   sources,
   onSaveContact,
@@ -150,7 +154,7 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
   onImportContacts,
   onSyncCardDav,
   onOpenSyncSettings,
-}) => {
+}, ref) => {
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('');
   const [selectedSourceId, setSelectedSourceId] = useState('');
@@ -250,6 +254,10 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
     setEditing(true);
     setConfirmDeleteId(null);
   };
+
+  useImperativeHandle(ref, () => ({
+    startNewContact: handleStartNew,
+  }));
 
   const handleStartEdit = (contact: ContactItem) => {
     setEditingExistingId(contact.id);
@@ -365,14 +373,11 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-slate-50 dark:bg-slate-950">
-      {/* Kopfzeile */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Adressbuch</h2>
-          <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
-            {contacts.length} Kontakte · {carddavCount > 0 ? `${carddavCount} CardDAV-Konto` : 'Lokal & vCard 3.0/4.0'}
-          </p>
-        </div>
+      {/* Kompakte Aktionsleiste (Titel 'Adressbuch' steht in der Topbar) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
+        <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
+          {contacts.length} Kontakte · {carddavCount > 0 ? `${carddavCount} CardDAV-Konto` : 'Lokal & vCard 3.0/4.0'}
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -413,14 +418,6 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
           >
             <Download className="h-3.5 w-3.5" />
             .vcf exportieren
-          </button>
-          <button
-            type="button"
-            onClick={handleStartNew}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#1E8E5A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#18754A]"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Neuer Kontakt
           </button>
         </div>
       </div>
@@ -1199,6 +1196,21 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
                     <dd className="min-w-0 flex-1 tabular-nums text-slate-900 dark:text-slate-100">
                       {formatBirthdayGerman(activeContact.birthday)}
                     </dd>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('birthday', formatBirthdayGerman(activeContact.birthday))}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      {copiedKey === 'birthday' ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#1E8E5A]" /> Kopiert
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Kopieren
+                        </>
+                      )}
+                    </button>
                   </div>
                 )}
 
@@ -1218,6 +1230,21 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                       </a>
                     </dd>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('website', safeWebsite)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      {copiedKey === 'website' ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#1E8E5A]" /> Kopiert
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Kopieren
+                        </>
+                      )}
+                    </button>
                   </div>
                 )}
 
@@ -1236,4 +1263,6 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
       </div>
     </div>
   );
-};
+});
+
+ContactsWorkspace.displayName = 'ContactsWorkspace';

@@ -10,11 +10,11 @@ import {
 } from 'lucide-react';
 import { CalendarViews } from './components/CalendarViews';
 import { ClocksWorkspace } from './components/ClocksWorkspace';
-import { ContactsWorkspace } from './components/ContactsWorkspace';
+import { ContactsWorkspace, ContactsWorkspaceHandle } from './components/ContactsWorkspace';
 import { DeckWorkspace } from './components/DeckWorkspace';
 import { EventModal } from './components/EventModal';
 import { InstallWorkspace } from './components/InstallWorkspace';
-import { NotesWorkspace } from './components/NotesWorkspace';
+import { NotesWorkspace, NotesWorkspaceHandle } from './components/NotesWorkspace';
 import { NotificationBanner } from './components/NotificationBanner';
 import { QuickAddModal } from './components/QuickAddModal';
 import { SettingsTab, SettingsWorkspace } from './components/SettingsWorkspace';
@@ -207,6 +207,8 @@ export default function App() {
   const firedEventRemindersRef = useRef<Set<string>>(new Set());
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
   const snoozeTimeoutsRef = useRef<number[]>([]);
+  const contactsWorkspaceRef = useRef<ContactsWorkspaceHandle | null>(null);
+  const notesWorkspaceRef = useRef<NotesWorkspaceHandle | null>(null);
 
   // Focus Timer (runs globally in background across sections)
   const [timerTotalSeconds, setTimerTotalSeconds] = useState(25 * 60);
@@ -1018,11 +1020,25 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => handleOpenNewEvent()}
+                onClick={() => {
+                  if (activeSection === 'contacts') {
+                    contactsWorkspaceRef.current?.startNewContact();
+                  } else if (activeSection === 'notes') {
+                    notesWorkspaceRef.current?.createNewNote();
+                  } else {
+                    handleOpenNewEvent();
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                <span>Neuer Termin</span>
+                <span>
+                  {activeSection === 'contacts'
+                    ? 'Neuer Kontakt'
+                    : activeSection === 'notes'
+                      ? 'Neue Notiz'
+                      : 'Neuer Termin'}
+                </span>
               </button>
             </>
           )}
@@ -1324,6 +1340,7 @@ export default function App() {
 
           {activeSection === 'contacts' && (
             <ContactsWorkspace
+              ref={contactsWorkspaceRef}
               contacts={contacts}
               sources={contactSources}
               onSaveContact={(contact, isNew) => {
@@ -1372,6 +1389,7 @@ export default function App() {
 
           {activeSection === 'notes' && (
             <NotesWorkspace
+              ref={notesWorkspaceRef}
               notes={notes}
               sources={noteSources}
               onCreateNote={(note) => setNotes((prev) => [note, ...prev])}

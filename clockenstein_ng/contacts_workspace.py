@@ -90,19 +90,17 @@ class ContactsPage(Gtk.Box):
     def shutdown(self) -> None:
         self._alive = False
 
+    def start_new_contact(self) -> None:
+        """Öffentliche Aktion für den Topbar-Button '+ Neuer Kontakt'."""
+        self._on_new_contact(None)
+
     def _build_ui(self) -> None:
-        # Kopfzeile
+        # Kompakte Aktionsleiste (Titel 'Adressbuch' steht bereits in der Topbar)
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        title = Gtk.Label(label="Adressbuch")
-        title.set_xalign(0.0)
-        title.get_style_context().add_class("cn-section-title")
         self.subtitle_lbl = Gtk.Label(label="Lokale Kontakte, vCard-Import/Export und CardDAV")
         self.subtitle_lbl.set_xalign(0.0)
         self.subtitle_lbl.get_style_context().add_class("dim-label")
-        title_box.pack_start(title, False, False, 0)
-        title_box.pack_start(self.subtitle_lbl, False, False, 0)
-        header.pack_start(title_box, True, True, 0)
+        header.pack_start(self.subtitle_lbl, True, True, 0)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.sync_btn = Gtk.Button(label="CardDAV abgleichen")
@@ -115,14 +113,9 @@ class ContactsPage(Gtk.Box):
         export_btn = Gtk.Button(label=".vcf exportieren")
         export_btn.connect("clicked", self._on_export_all_vcard)
 
-        new_btn = Gtk.Button(label="+ Neuer Kontakt")
-        new_btn.get_style_context().add_class("cn-primary-btn")
-        new_btn.connect("clicked", self._on_new_contact)
-
         actions.pack_start(self.sync_btn, False, False, 0)
         actions.pack_start(import_btn, False, False, 0)
         actions.pack_start(export_btn, False, False, 0)
-        actions.pack_start(new_btn, False, False, 0)
         header.pack_end(actions, False, False, 0)
         self.pack_start(header, False, False, 0)
 
@@ -537,6 +530,8 @@ class ContactsPage(Gtk.Box):
         btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         fav_btn = Gtk.Button(label="★" if contact.get("favorite") else "☆")
         fav_btn.set_tooltip_text("Favorit umschalten")
+        if contact.get("favorite"):
+            fav_btn.get_style_context().add_class("cn-cn-star")
         fav_btn.connect("clicked", lambda _b: self._toggle_favorite(contact))
 
         edit_btn = Gtk.Button(label="Bearbeiten")
@@ -559,13 +554,20 @@ class ContactsPage(Gtk.Box):
         self.detail_container.pack_start(top, False, False, 0)
         self.detail_container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
-        # Detailzeilen mit 1-Klick-Kopieren
-        def add_field_row(section_label: str, value_text: str, *, mono: bool = False, copyable: bool = True) -> None:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            row.set_border_width(4)
+        # Detailzeilen mit Trennlinien, Öffnen-Aktion & 1-Klick-Kopieren
+        def add_field_row(
+            section_label: str,
+            value_text: str,
+            *,
+            mono: bool = False,
+            copyable: bool = True,
+            open_uri: str | None = None,
+        ) -> None:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row.get_style_context().add_class("cn-cn-field-row")
             key_lbl = Gtk.Label(label=section_label)
             key_lbl.set_xalign(0.0)
-            key_lbl.set_size_request(130, -1)
+            key_lbl.set_size_request(165, -1)
             key_lbl.get_style_context().add_class("dim-label")
             val_lbl = Gtk.Label(label=value_text)
             val_lbl.set_xalign(0.0)
@@ -573,6 +575,8 @@ class ContactsPage(Gtk.Box):
             val_lbl.set_selectable(True)
             if mono:
                 val_lbl.get_style_context().add_class("cn-mono")
+            if open_uri:
+                val_lbl.get_style_context().add_class("cn-cn-link-text")
             row.pack_start(key_lbl, False, False, 0)
             row.pack_start(val_lbl, True, True, 0)
             if copyable:
@@ -580,18 +584,23 @@ class ContactsPage(Gtk.Box):
                 copy_btn.set_relief(Gtk.ReliefStyle.NONE)
                 copy_btn.connect("clicked", lambda b, txt=value_text: self._copy_text(txt, b))
                 row.pack_end(copy_btn, False, False, 0)
+            if open_uri:
+                open_btn = Gtk.Button(label="Öffnen")
+                open_btn.set_relief(Gtk.ReliefStyle.NONE)
+                open_btn.connect("clicked", lambda _b, uri=open_uri: self._open_uri(uri))
+                row.pack_end(open_btn, False, False, 0)
             self.detail_container.pack_start(row, False, False, 0)
 
         for email in contact.get("emails") or []:
             val = str(email.get("value") or "").strip()
             if val:
-                label = f"E-Mail ({EMAIL_TYPE_LABELS.get(str(email.get('type')), 'Sonstige')})"
-                add_field_row(label, val)
+                label = f"E-Mail · {EMAIL_TYPE_LABELS.get(str(email.get('type')), 'Sonstige')}"
+                add_field_row(label, val, open_uri=f"mailto:{val}")
 
         for phone in contact.get("phones") or []:
             val = str(phone.get("value") or "").strip()
             if val:
-                label = f"Telefon ({PHONE_TYPE_LABELS.get(str(phone.get('type')), 'Sonstige')})"
+                label = f"Telefon · {PHONE_TYPE_LABELS.get(str(phone.get('type')), 'Sonstige')}"
                 add_field_row(label, val, mono=True)
 
         for addr in contact.get("addresses") or []:
@@ -602,7 +611,7 @@ class ContactsPage(Gtk.Box):
             ]
             formatted = ", ".join(p for p in parts if p)
             if formatted:
-                label = f"Adresse ({ADDR_TYPE_LABELS.get(str(addr.get('type')), 'Privat')})"
+                label = f"Adresse · {ADDR_TYPE_LABELS.get(str(addr.get('type')), 'Privat')}"
                 add_field_row(label, formatted)
 
         bday = str(contact.get("birthday") or "").strip()
@@ -611,7 +620,7 @@ class ContactsPage(Gtk.Box):
 
         website = sanitize_safe_url(str(contact.get("website") or ""))
         if website:
-            add_field_row("Webseite", website)
+            add_field_row("Webseite", website, open_uri=website)
 
         notes = str(contact.get("notes") or "").strip()
         if notes:
@@ -929,7 +938,18 @@ class ContactsPage(Gtk.Box):
             self.edit_mode = False
             self._rebuild_detail(force=True)
 
-    def _on_new_contact(self, _btn: Gtk.Button) -> None:
+    def _open_uri(self, uri: str) -> None:
+        safe = uri if uri.startswith("mailto:") else sanitize_safe_url(uri)
+        if not safe:
+            return
+        try:
+            top = self.get_toplevel()
+            win = top if isinstance(top, Gtk.Window) else None
+            Gtk.show_uri_on_window(win, safe, Gdk.CURRENT_TIME)
+        except Exception as exc:
+            self._show_status(f"Konnte Link nicht öffnen: {exc}")
+
+    def _on_new_contact(self, _btn: Gtk.Button | None) -> None:
         self.selected_contact_id = None
         self.edit_mode = True
         self._rebuild_detail(force=True)

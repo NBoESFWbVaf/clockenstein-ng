@@ -143,7 +143,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.new_ev_btn = Gtk.Button.new_with_label("+ Neuer Termin")
         self.new_ev_btn.get_style_context().add_class("cn-primary-btn")
         self.new_ev_btn.set_tooltip_text("Neuen Termin erstellen")
-        self.new_ev_btn.connect("clicked", lambda *_: self.open_event_editor(None, None))
+        self.new_ev_btn.connect("clicked", self._on_primary_action_clicked)
         self.brand_box.pack_start(self.new_ev_btn, False, False, 0)
         bar.pack_start(self.brand_box, False, False, 0)
 
@@ -579,6 +579,14 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self._update_topbar_mode()
         self._update_timer_badge()
 
+    def _on_primary_action_clicked(self, *_args: Any) -> None:
+        if self.active_section == "contacts":
+            self.contacts_page.start_new_contact()
+        elif self.active_section == "notes":
+            self.notes_page.start_new_note()
+        else:
+            self.open_event_editor(None, None)
+
     def _update_topbar_mode(self) -> None:
         is_cal = self.active_section == "calendar"
         is_settings = self.active_section == "settings"
@@ -586,6 +594,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         is_weather = self.active_section == "weather"
         self.back_to_cal_btn.set_visible(is_settings)
         self.new_ev_btn.set_visible(not is_settings)
+        if self.active_section == "contacts":
+            self.new_ev_btn.set_label("+ Neuer Kontakt")
+            self.new_ev_btn.set_tooltip_text("Neuen Kontakt anlegen")
+        elif self.active_section == "notes":
+            self.new_ev_btn.set_label("+ Neue Notiz")
+            self.new_ev_btn.set_tooltip_text("Neue Notiz anlegen")
+        else:
+            self.new_ev_btn.set_label("+ Neuer Termin")
+            self.new_ev_btn.set_tooltip_text("Neuen Termin erstellen")
         self.quick_btn.set_visible(not is_settings)
         self.sidebar.set_visible(not is_settings)
         if hasattr(self, "sidebar_content_stack"):

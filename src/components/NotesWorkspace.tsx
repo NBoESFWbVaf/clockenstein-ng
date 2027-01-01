@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CalendarDays,
@@ -22,6 +22,10 @@ import {
   parseMarkdownNote,
   toggleMarkdownCheckboxAtLine,
 } from '../utils/contactsNotesUtils';
+
+export interface NotesWorkspaceHandle {
+  createNewNote: () => void;
+}
 
 interface NotesWorkspaceProps {
   notes: NoteItem[];
@@ -118,7 +122,7 @@ const SafeInlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
+export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspaceProps>(({
   notes,
   sources,
   onCreateNote,
@@ -126,7 +130,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
   onDeleteNote,
   onSyncNextcloudNotes,
   onOpenSyncSettings,
-}) => {
+}, ref) => {
   const [viewTab, setViewTab] = useState<ViewTab>('notes');
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
   const [search, setSearch] = useState('');
@@ -136,6 +140,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [tagsDraft, setTagsDraft] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -198,6 +203,11 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
     [activeNote?.content]
   );
 
+  useEffect(() => {
+    setTagsDraft(activeNote ? activeNote.tags.join(', ') : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeNote?.id]);
+
   const handleCreateNew = (asJournal = viewTab === 'journal') => {
     const today = getTodayIso();
     const nowIso = new Date().toISOString();
@@ -224,6 +234,10 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
     setSelectedId(newNote.id);
     setConfirmDeleteId(null);
   };
+
+  useImperativeHandle(ref, () => ({
+    createNewNote: () => handleCreateNew(),
+  }));
 
   const handleOpenTodayJournal = () => {
     const today = getTodayIso();
@@ -384,14 +398,6 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           >
             <Download className="h-3.5 w-3.5" />
             .md exportieren
-          </button>
-          <button
-            type="button"
-            onClick={() => handleCreateNew()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#1E8E5A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#18754A]"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            Neue Notiz
           </button>
         </div>
       </div>
@@ -629,15 +635,17 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                   />
                   <input
                     type="text"
-                    value={activeNote.tags.join(', ')}
-                    onChange={(e) =>
+                    value={tagsDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setTagsDraft(raw);
                       onUpdateNote(activeNote.id, {
-                        tags: e.target.value
+                        tags: raw
                           .split(',')
                           .map((t) => t.trim())
                           .filter(Boolean),
-                      })
-                    }
+                      });
+                    }}
                     placeholder="Tags (kommagetrennt)"
                     aria-label="Tags"
                     className="min-w-[160px] flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800 focus:border-[#1E8E5A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
@@ -894,4 +902,6 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
       </div>
     </div>
   );
-};
+});
+
+NotesWorkspace.displayName = 'NotesWorkspace';

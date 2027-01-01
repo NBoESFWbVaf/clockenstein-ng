@@ -7,6 +7,16 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.28.2] - 2027-01-01
+
+### Geändert
+- **Kontextabhängiger Haupt-Button oben links (GTK3 & Web-Vorschau):** Der grüne Haupt-Button in der Kopfzeile wechselt nun automatisch je nach aktivem Modul auf **„+ Neuer Kontakt“** im Adressbuch, **„+ Neue Notiz“** in den Notizen und **„+ Neuer Termin“** in den übrigen Bereichen; die doppelten grünen Buttons in den inneren Modul-Kopfzeilen wurden entfernt (`app.py`, `contacts_workspace.py`, `notes_workspace.py`, `App.tsx`, `ContactsWorkspace.tsx`, `NotesWorkspace.tsx`).
+
+### Behoben
+- **Notizen-Split-Ansicht & fehlende Fußzeile (GTK3):** Die geteilte Markdown-Ansicht (`Gtk.Paned`) teilt Editor und Vorschau nun beim Öffnen exakt 50/50 (Mindestbreite 240 px, umgebrochene Vorschau-Labels) statt den Editor auf ~120 px zusammenzudrücken. Außerdem wurde die Fußzeile mit Checklisten-Fortschritt und Wortzahl ergänzt (`notes_workspace.py`).
+- **Listen-Auswahlkontrast & native Icons im Dark-Theme (GTK3):** Die grellblaue Mint-Y-Dark-Standardmarkierung in den Kontakt- und Notizlisten wurde durch eine dezente Smaragd-Markierung mit klarem Kontrast für Untertitel, Avatare und aktive Favoritensterne ersetzt; das rote Pin-Emoji wurde durch ein natives symbolisches `view-pin-symbolic`-Icon abgelöst (`theme.py`, `notes_workspace.py`, `contacts_workspace.py`).
+- **Metadaten, Markdown-Vorschau & Adressbuch-Details (GTK3 & Web-Vorschau):** Das Kategorie-Feld in den Notizen nutzt eine kompakte Breite zugunsten des Tag-Felds; die Vorschau unterstützt nun Trennlinien (`---`), sichere Inline-Links (`[Text](https://...)`), ungeschlossene Codeblöcke und sauber formatierte Zitate; im Adressbuch wurde die doppelte Überschrift entfernt, Feldbezeichnungen und Trennlinien geglättet, Webseiten/E-Mails direkt öffenbar gemacht und Kopier-Buttons im Web ergänzt (`notes_workspace.py`, `contacts_workspace.py`, `ContactsWorkspace.tsx`, `NotesWorkspace.tsx`).
+
 ## [1.28.1] - 2027-01-01
 
 ### Behoben

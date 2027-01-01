@@ -17,12 +17,15 @@ from .contacts_notes_io import (
     count_markdown_checklist,
     export_markdown_file,
     import_markdown_file,
+    sanitize_safe_url,
     sync_nextcloud_notes_source,
     toggle_markdown_checkbox,
 )
 
 _CHECKBOX_RE = re.compile(r"^(\s*[-*+]\s+)\[([ xX])\](\s*.*)$")
 _ORDERED_RE = re.compile(r"^\s*(\d+)\.\s+(.*)$")
+_HR_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
 
 def _now_iso() -> str:
@@ -45,11 +48,28 @@ def _format_journal_label(iso_date: str) -> str:
 
 def _inline_markdown_to_pango(text: str) -> str:
     """Wandelt Inline-Markdown sicher (mit GLib.markup_escape_text) in Pango-Markup um."""
-    escaped = GLib.markup_escape_text(text)
+    # Sichere Markdown-Links vor dem Escapen in Platzhalter auslagern
+    link_placeholders: list[tuple[str, str]] = []
+
+    def _replace_link(match: re.Match[str]) -> str:
+        label = match.group(1)
+        safe_url = sanitize_safe_url(match.group(2))
+        if not safe_url:
+            return label
+        token = f"\x00MDLINK{len(link_placeholders)}\x00"
+        link_placeholders.append(
+            (token, f'<a href="{GLib.markup_escape_text(safe_url)}">{GLib.markup_escape_text(label)}</a>')
+        )
+        return token
+
+    prepared = _MD_LINK_RE.sub(_replace_link, text)
+    escaped = GLib.markup_escape_text(prepared)
     escaped = re.sub(r"`([^`]+)`", r"<tt>\1</tt>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", escaped)
     escaped = re.sub(r"~~([^~]+)~~", r"<s>\1</s>", escaped)
     escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", escaped)
+    for token, markup in link_placeholders:
+        escaped = escaped.replace(token, markup)
     return escaped
 
 
@@ -90,8 +110,13 @@ class NotesPage(Gtk.Box):
         self._last_list_sig: tuple[Any, ...] | None = None
         self._last_preview_text: str | None = None
         self._loaded_note_id: str | None = None
+        self._body_paned_positioned: bool = False
 
         self._build_ui()
+
+    def start_new_note(self) -> None:
+        """Öffentliche Aktion für den Topbar-Button '+ Neue Notiz'."""
+        self._on_new_note(None)
 
     def shutdown(self) -> None:
         """Beendet offene Timer sauber und schreibt ausstehende Notizänderungen auf Platte."""
@@ -146,14 +171,10 @@ class NotesPage(Gtk.Box):
         import_btn.connect("clicked", self._on_import_md)
         export_btn = Gtk.Button(label=".md exportieren")
         export_btn.connect("clicked", self._on_export_md)
-        new_btn = Gtk.Button(label="+ Neue Notiz")
-        new_btn.get_style_context().add_class("cn-primary-btn")
-        new_btn.connect("clicked", self._on_new_note)
 
         actions.pack_start(self.sync_btn, False, False, 0)
         actions.pack_start(import_btn, False, False, 0)
         actions.pack_start(export_btn, False, False, 0)
-        actions.pack_start(new_btn, False, False, 0)
         header.pack_end(actions, False, False, 0)
         self.pack_start(header, False, False, 0)
 
@@ -232,6 +253,7 @@ class NotesPage(Gtk.Box):
         # Notiz-Metadaten-Zeile 2: Kategorie, Tags, Journaldatum, Quelle
         meta2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.cat_entry = Gtk.Entry()
+        self.cat_entry.set_width_chars(18)
         self.cat_entry.set_placeholder_text("Kategorie (z. B. Allgemein)")
         self.cat_entry.connect("changed", self._on_meta_changed)
 
@@ -249,7 +271,7 @@ class NotesPage(Gtk.Box):
         self.note_source_combo.connect("changed", self._on_meta_changed)
         self.note_source_combo.set_no_show_all(True)
 
-        meta2.pack_start(self.cat_entry, True, True, 0)
+        meta2.pack_start(self.cat_entry, False, False, 0)
         meta2.pack_start(self.tags_entry, True, True, 0)
         meta2.pack_start(self.journal_entry, False, False, 0)
         meta2.pack_start(self.note_source_combo, False, False, 0)
@@ -287,34 +309,66 @@ class NotesPage(Gtk.Box):
         self.right_box.pack_start(toolbar, False, False, 0)
         self.right_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
-        # Split-Bereich: Editor + Vorschau
+        # Split-Bereich: Editor + Vorschau (50/50 bei Erstlayout, frei verschiebbar)
         self.body_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.body_paned.connect("size-allocate", self._on_body_paned_allocate)
         self.editor_scroll = Gtk.ScrolledWindow()
         self.editor_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.editor_scroll.set_shadow_type(Gtk.ShadowType.IN)
+        self.editor_scroll.set_size_request(240, -1)
         self.text_view = Gtk.TextView()
         self.text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self.text_view.set_left_margin(10)
-        self.text_view.set_right_margin(10)
-        self.text_view.set_top_margin(8)
-        self.text_view.set_bottom_margin(8)
+        self.text_view.set_left_margin(12)
+        self.text_view.set_right_margin(12)
+        self.text_view.set_top_margin(10)
+        self.text_view.set_bottom_margin(10)
         self.text_view.get_style_context().add_class("cn-mono")
         self.text_view.get_buffer().connect("changed", self._on_content_changed)
         self.editor_scroll.add(self.text_view)
 
         self.preview_scroll = Gtk.ScrolledWindow()
         self.preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.preview_scroll.set_size_request(240, -1)
         self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.preview_box.set_border_width(12)
+        self.preview_box.set_border_width(14)
         self.preview_scroll.add(self.preview_box)
 
-        self.body_paned.pack1(self.editor_scroll, True, False)
-        self.body_paned.pack2(self.preview_scroll, True, False)
+        self.body_paned.pack1(self.editor_scroll, True, True)
+        self.body_paned.pack2(self.preview_scroll, True, True)
         self.right_box.pack_start(self.body_paned, True, True, 0)
+
+        # Fußzeile mit Checklisten-Fortschritt & Wortanzahl (wie Web-Vorschau)
+        self.right_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        footer_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer_bar.get_style_context().add_class("cn-cn-note-footer")
+        self.footer_checklist_lbl = Gtk.Label(label="Markdown-Notiz")
+        self.footer_checklist_lbl.set_xalign(0.0)
+        self.footer_checklist_lbl.get_style_context().add_class("dim-label")
+        self.footer_words_lbl = Gtk.Label(label="0 Wörter")
+        self.footer_words_lbl.set_xalign(1.0)
+        self.footer_words_lbl.get_style_context().add_class("dim-label")
+        self.footer_words_lbl.get_style_context().add_class("cn-mono")
+        footer_bar.pack_start(self.footer_checklist_lbl, True, True, 0)
+        footer_bar.pack_end(self.footer_words_lbl, False, False, 0)
+        self.right_box.pack_start(footer_bar, False, False, 0)
 
         paned.pack1(left, False, False)
         paned.pack2(self.right_box, True, False)
         self.pack_start(paned, True, True, 0)
+
+    def _on_body_paned_allocate(self, paned: Gtk.Paned, alloc: Any) -> None:
+        if not self._body_paned_positioned and self.editor_mode == "split" and getattr(alloc, "width", 0) > 160:
+            self._body_paned_positioned = True
+            paned.set_position(alloc.width // 2)
+
+    def _update_footer_stats(self, content: str) -> None:
+        done, total = count_markdown_checklist(content)
+        if total > 0:
+            self.footer_checklist_lbl.set_text(f"☑ {done}/{total} Checklisten-Einträge erledigt")
+        else:
+            self.footer_checklist_lbl.set_text("Markdown-Notiz")
+        words = len(content.split()) if content.strip() else 0
+        self.footer_words_lbl.set_text(f"{words} Wörter")
 
     def _show_status(self, message: str) -> None:
         self.status_lbl.set_text(message)
@@ -432,8 +486,7 @@ class NotesPage(Gtk.Box):
         row_entries: list[tuple[dict[str, Any], str, str, str]] = []
         sig_rows: list[tuple[Any, ...]] = []
         for note in filtered:
-            prefix = "📌 " if note.get("pinned") else ""
-            title_text = f"{prefix}{note.get('title') or 'Ohne Titel'}"
+            title_text = str(note.get("title") or "Ohne Titel")
             meta_parts: list[str] = []
             if note.get("journal_date"):
                 meta_parts.append(_format_journal_label(str(note["journal_date"])))
@@ -448,7 +501,9 @@ class NotesPage(Gtk.Box):
                 "",
             )
             row_entries.append((note, title_text, meta_text, snippet_line))
-            sig_rows.append((note.get("id"), title_text, meta_text, snippet_line, bool(note.get("favorite"))))
+            sig_rows.append(
+                (note.get("id"), title_text, meta_text, snippet_line, bool(note.get("pinned")), bool(note.get("favorite")))
+            )
 
         list_sig = (self.view_tab, tuple(sig_rows))
         if not force and list_sig == self._last_list_sig:
@@ -490,6 +545,10 @@ class NotesPage(Gtk.Box):
                 box.set_border_width(8)
 
                 top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if note.get("pinned"):
+                    pin_img = Gtk.Image.new_from_icon_name("view-pin-symbolic", Gtk.IconSize.MENU)
+                    pin_img.get_style_context().add_class("cn-cn-pin-icon")
+                    top_row.pack_start(pin_img, False, False, 0)
                 title_lbl = Gtk.Label(label=title_text)
                 title_lbl.set_xalign(0.0)
                 title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -588,6 +647,7 @@ class NotesPage(Gtk.Box):
                 buf = self.text_view.get_buffer()
                 if buf.get_char_count() > 0:
                     buf.set_text("")
+                self._update_footer_stats("")
                 self._render_preview("")
                 return
 
@@ -614,6 +674,11 @@ class NotesPage(Gtk.Box):
             fav_val = bool(note.get("favorite", False))
             if self.fav_btn.get_active() != fav_val:
                 self.fav_btn.set_active(fav_val)
+            fav_ctx = self.fav_btn.get_style_context()
+            if fav_val:
+                fav_ctx.add_class("cn-cn-star")
+            else:
+                fav_ctx.remove_class("cn-cn-star")
 
             src_val = str(note.get("source_id") or "nsrc_local")
             if self.note_source_combo.get_active_id() != src_val:
@@ -625,6 +690,7 @@ class NotesPage(Gtk.Box):
             if not (same_note and self.text_view.has_focus()) and cur_text != content:
                 buf.set_text(content)
 
+            self._update_footer_stats(content)
             if self.editor_mode != "write":
                 self._render_preview(content)
         finally:
@@ -677,9 +743,28 @@ class NotesPage(Gtk.Box):
             self.preview_box.show_all()
             return
 
+        def _make_wrapped_label(markup: str, *, selectable: bool = False) -> Gtk.Label:
+            lbl = Gtk.Label()
+            lbl.set_markup(markup)
+            lbl.set_xalign(0.0)
+            lbl.set_line_wrap(True)
+            lbl.set_max_width_chars(64)
+            if selectable:
+                lbl.set_selectable(True)
+            return lbl
+
         lines = content.replace("\r\n", "\n").split("\n")
         in_code = False
         code_buf: list[str] = []
+
+        def _flush_code() -> None:
+            code_lbl = Gtk.Label(label="\n".join(code_buf))
+            code_lbl.set_xalign(0.0)
+            code_lbl.set_line_wrap(True)
+            code_lbl.set_max_width_chars(64)
+            code_lbl.set_selectable(True)
+            code_lbl.get_style_context().add_class("cn-cn-md-code")
+            self.preview_box.pack_start(code_lbl, False, False, 2)
 
         for idx, line in enumerate(lines):
             stripped = line.strip()
@@ -688,11 +773,7 @@ class NotesPage(Gtk.Box):
                     in_code = True
                     code_buf = []
                 else:
-                    code_lbl = Gtk.Label(label="\n".join(code_buf))
-                    code_lbl.set_xalign(0.0)
-                    code_lbl.set_selectable(True)
-                    code_lbl.get_style_context().add_class("cn-cn-md-code")
-                    self.preview_box.pack_start(code_lbl, False, False, 2)
+                    _flush_code()
                     in_code = False
                     code_buf = []
                 continue
@@ -702,26 +783,33 @@ class NotesPage(Gtk.Box):
             if not stripped:
                 continue
 
+            if _HR_RE.match(stripped):
+                self.preview_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 6)
+                continue
+
             if stripped.startswith("### "):
-                lbl = Gtk.Label()
-                lbl.set_markup(f"<b>{_inline_markdown_to_pango(stripped[4:].strip())}</b>")
-                lbl.set_xalign(0.0)
-                lbl.set_line_wrap(True)
-                self.preview_box.pack_start(lbl, False, False, 2)
+                self.preview_box.pack_start(
+                    _make_wrapped_label(f"<b>{_inline_markdown_to_pango(stripped[4:].strip())}</b>"),
+                    False,
+                    False,
+                    2,
+                )
                 continue
             if stripped.startswith("## "):
-                lbl = Gtk.Label()
-                lbl.set_markup(f"<span size='large' weight='bold'>{_inline_markdown_to_pango(stripped[3:].strip())}</span>")
-                lbl.set_xalign(0.0)
-                lbl.set_line_wrap(True)
-                self.preview_box.pack_start(lbl, False, False, 4)
+                self.preview_box.pack_start(
+                    _make_wrapped_label(f"<span size='large' weight='bold'>{_inline_markdown_to_pango(stripped[3:].strip())}</span>"),
+                    False,
+                    False,
+                    4,
+                )
                 continue
             if stripped.startswith("# "):
-                lbl = Gtk.Label()
-                lbl.set_markup(f"<span size='x-large' weight='bold'>{_inline_markdown_to_pango(stripped[2:].strip())}</span>")
-                lbl.set_xalign(0.0)
-                lbl.set_line_wrap(True)
-                self.preview_box.pack_start(lbl, False, False, 6)
+                self.preview_box.pack_start(
+                    _make_wrapped_label(f"<span size='x-large' weight='bold'>{_inline_markdown_to_pango(stripped[2:].strip())}</span>"),
+                    False,
+                    False,
+                    6,
+                )
                 continue
 
             cb = _CHECKBOX_RE.match(line)
@@ -729,49 +817,52 @@ class NotesPage(Gtk.Box):
                 checked = cb.group(2).lower() == "x"
                 check_btn = Gtk.CheckButton()
                 check_btn.set_active(checked)
-                txt_lbl = Gtk.Label()
                 body_markup = _inline_markdown_to_pango(cb.group(3).strip())
-                txt_lbl.set_markup(f"<s>{body_markup}</s>" if checked else body_markup)
-                txt_lbl.set_xalign(0.0)
-                txt_lbl.set_line_wrap(True)
+                txt_lbl = _make_wrapped_label(f"<s>{body_markup}</s>" if checked else body_markup)
+                if checked:
+                    txt_lbl.get_style_context().add_class("dim-label")
                 check_btn.add(txt_lbl)
                 check_btn.connect("toggled", lambda _b, line_i=idx: self._on_preview_checkbox_toggled(line_i))
                 self.preview_box.pack_start(check_btn, False, False, 1)
                 continue
 
             if stripped.startswith("> "):
-                quote_lbl = Gtk.Label()
-                quote_lbl.set_markup(f"<i>{_inline_markdown_to_pango(stripped[2:].strip())}</i>")
-                quote_lbl.set_xalign(0.0)
-                quote_lbl.set_line_wrap(True)
+                quote_lbl = _make_wrapped_label(_inline_markdown_to_pango(stripped[2:].strip()))
                 quote_lbl.get_style_context().add_class("cn-cn-md-quote")
                 self.preview_box.pack_start(quote_lbl, False, False, 2)
                 continue
 
             if re.match(r"^\s*[-*+]\s+", line):
                 item_text = re.sub(r"^\s*[-*+]\s+", "", line)
-                lbl = Gtk.Label()
-                lbl.set_markup(f"• {_inline_markdown_to_pango(item_text)}")
-                lbl.set_xalign(0.0)
-                lbl.set_line_wrap(True)
-                self.preview_box.pack_start(lbl, False, False, 1)
+                self.preview_box.pack_start(
+                    _make_wrapped_label(f"• {_inline_markdown_to_pango(item_text)}"),
+                    False,
+                    False,
+                    1,
+                )
                 continue
 
             ord_m = _ORDERED_RE.match(line)
             if ord_m:
-                lbl = Gtk.Label()
-                lbl.set_markup(f"{GLib.markup_escape_text(ord_m.group(1))}. {_inline_markdown_to_pango(ord_m.group(2))}")
-                lbl.set_xalign(0.0)
-                lbl.set_line_wrap(True)
-                self.preview_box.pack_start(lbl, False, False, 1)
+                self.preview_box.pack_start(
+                    _make_wrapped_label(
+                        f"{GLib.markup_escape_text(ord_m.group(1))}. {_inline_markdown_to_pango(ord_m.group(2))}"
+                    ),
+                    False,
+                    False,
+                    1,
+                )
                 continue
 
-            p_lbl = Gtk.Label()
-            p_lbl.set_markup(_inline_markdown_to_pango(stripped))
-            p_lbl.set_xalign(0.0)
-            p_lbl.set_line_wrap(True)
-            p_lbl.set_selectable(True)
-            self.preview_box.pack_start(p_lbl, False, False, 1)
+            self.preview_box.pack_start(
+                _make_wrapped_label(_inline_markdown_to_pango(stripped), selectable=True),
+                False,
+                False,
+                1,
+            )
+
+        if in_code and code_buf:
+            _flush_code()
 
         self.preview_box.show_all()
 
@@ -906,6 +997,11 @@ class NotesPage(Gtk.Box):
         note["journal_date"] = new_jdate
         note["pinned"] = new_pinned
         note["favorite"] = new_fav
+        fav_ctx = self.fav_btn.get_style_context()
+        if new_fav:
+            fav_ctx.add_class("cn-cn-star")
+        else:
+            fav_ctx.remove_class("cn-cn-star")
         note["source_id"] = src_id
         self._mark_note_dirty(note)
         self._schedule_persist()
@@ -921,6 +1017,7 @@ class NotesPage(Gtk.Box):
             return
         note["content"] = text
         self._mark_note_dirty(note)
+        self._update_footer_stats(text)
         self._schedule_preview(text)
         self._schedule_persist()
 
@@ -936,6 +1033,7 @@ class NotesPage(Gtk.Box):
             self.text_view.get_buffer().set_text(updated)
         finally:
             self._loading_note = False
+        self._update_footer_stats(updated)
         self._render_preview(updated, force=True)
         if self.on_persist_quiet is not None:
             self.on_persist_quiet()
@@ -950,7 +1048,7 @@ class NotesPage(Gtk.Box):
         buf.insert_at_cursor(snippet)
         self.text_view.grab_focus()
 
-    def _on_new_note(self, _btn: Gtk.Button) -> None:
+    def _on_new_note(self, _btn: Gtk.Button | None) -> None:
         self._flush_pending_save()
         store = self.get_store()
         sources = self._get_sources()

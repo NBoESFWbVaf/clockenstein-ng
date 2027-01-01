@@ -1,3 +1,19 @@
+clockenstein-ng (1.28.2-1) unstable; urgency=medium
+
+  * Kontextabhaengiger Haupt-Button oben links (GTK3 & Web-Vorschau):
+    Zeigt im Adressbuch "+ Neuer Kontakt", in Notizen "+ Neue Notiz" und
+    sonst "+ Neuer Termin"; doppelte Modul-Buttons entfernt.
+  * Notizen-Ansicht (GTK3) an Web-Vorschau angeglichen: 50/50-Split-Pane
+    ohne gequetschten Editor, Fusszeile mit Checklisten-Fortschritt und
+    Wortzahl, kompaktes Kategoriefeld, natives Pin-Icon sowie Trennlinien
+    und sichere Links in der Markdown-Vorschau.
+  * Kontrast & Detailansicht (GTK3 & Web-Vorschau): Dezente Smaragd-Auswahl
+    statt grellblauer Mint-Y-Dark-Selektion in Kontakt- und Notizlisten,
+    doppelte Adressbuch-Ueberschrift entfernt, Feld-Trennlinien, aktive
+    Favoritensterne und direkt oeffenbare Webseiten/E-Mails ergaenzt.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 12:45:00 +0100
+
 clockenstein-ng (1.28.1-1) unstable; urgency=medium
 
   * Flackern in Notizen und Adressbuch (GTK3) behoben: Unbeabsichtigte

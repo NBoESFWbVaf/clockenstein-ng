@@ -506,6 +506,24 @@ _GTK3_APP_CSS = b"""
 .cn-cn-listbox row {
     border-radius: 6px;
     margin: 2px 0;
+    border-left: 3px solid transparent;
+    transition: background-color 120ms ease;
+}
+
+.cn-cn-listbox row:hover {
+    background-color: alpha(@theme_fg_color, 0.05);
+}
+
+.cn-cn-listbox row:selected,
+.cn-cn-listbox row:selected:hover {
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.22);
+    color: @theme_fg_color;
+    border-left: 3px solid #1E8E5A;
+}
+
+.cn-cn-listbox row:selected .dim-label {
+    color: alpha(@theme_fg_color, 0.78);
 }
 
 .cn-cn-alpha-header {
@@ -517,16 +535,16 @@ _GTK3_APP_CSS = b"""
 
 .cn-cn-avatar-sm {
     border-radius: 999px;
-    background-color: alpha(#1E8E5A, 0.14);
-    color: #1E8E5A;
+    background-color: alpha(#1E8E5A, 0.18);
+    color: #2AB573;
     font-weight: 700;
     font-size: 12px;
 }
 
 .cn-cn-avatar-lg {
     border-radius: 999px;
-    background-color: alpha(#1E8E5A, 0.16);
-    color: #1E8E5A;
+    background-color: alpha(#1E8E5A, 0.18);
+    color: #2AB573;
     font-weight: 700;
     font-size: 18px;
 }
@@ -535,14 +553,37 @@ _GTK3_APP_CSS = b"""
     font-weight: 600;
 }
 
+.cn-cn-pin-icon {
+    color: #1E8E5A;
+}
+
 .cn-cn-star {
-    color: #D97706;
+    color: #F59E0B;
     font-size: 13px;
+}
+
+.cn-cn-field-row {
+    border-bottom: 1px solid alpha(@borders, 0.45);
+    padding: 6px 6px;
+}
+
+.cn-cn-field-row:hover {
+    background-color: alpha(@theme_fg_color, 0.03);
+    border-radius: 4px;
+}
+
+.cn-cn-link-text {
+    color: #2AB573;
 }
 
 .cn-cn-note-title-entry {
     font-weight: 700;
     font-size: 15px;
+}
+
+.cn-cn-note-footer {
+    padding-top: 6px;
+    font-size: 11px;
 }
 
 .cn-cn-md-code {
@@ -555,8 +596,9 @@ _GTK3_APP_CSS = b"""
 
 .cn-cn-md-quote {
     padding: 6px 10px;
-    border-left: 2px solid #1E8E5A;
-    background-color: alpha(@theme_bg_color, 0.55);
+    border-left: 3px solid #1E8E5A;
+    border-radius: 0 4px 4px 0;
+    background-color: alpha(@theme_fg_color, 0.05);
 }
 """
 
