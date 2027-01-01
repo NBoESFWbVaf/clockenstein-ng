@@ -137,8 +137,10 @@ class KanbanBoardViewGtk3(Gtk.Box):
         self._active_stack_drop_target: tuple[str, int] | None = None
         self._stack_gap_widgets_by_zone: dict[str, list[Gtk.Box]] = {"main": [], "group": []}
         self._stack_gap_clear_timer_id: int | None = None
+        self._alive: bool = True
         self._press_state: tuple[int, float, float] | None = None
         self._tag_css_provider = Gtk.CssProvider()
+        self._tag_css_screen: Gdk.Screen | None = None
         screen = Gdk.Screen.get_default()
         if screen is not None:
             Gtk.StyleContext.add_provider_for_screen(
@@ -146,6 +148,8 @@ class KanbanBoardViewGtk3(Gtk.Box):
                 self._tag_css_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
             )
+            self._tag_css_screen = screen
+        self.connect("destroy", self._on_destroy)
 
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -184,6 +188,24 @@ class KanbanBoardViewGtk3(Gtk.Box):
         self._group_revealer.set_no_show_all(True)
         self._group_revealer.connect("notify::child-revealed", self._on_group_revealed_changed)
         self.pack_end(self._group_revealer, False, False, 0)
+
+    def cleanup(self) -> None:
+        """Stop drag-drop timers and unregister screen-level tag CSS provider."""
+        self._alive = False
+        self._cancel_gap_clear_timer()
+        self._cancel_card_gap_clear_timer()
+        if self._tag_css_screen is not None:
+            try:
+                Gtk.StyleContext.remove_provider_for_screen(
+                    self._tag_css_screen,
+                    self._tag_css_provider,
+                )
+            except Exception:
+                pass
+            self._tag_css_screen = None
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self.cleanup()
 
     def is_dragging_stack(self) -> bool:
         """Expose stack drag state so the HeaderBar group toggle can auto-open on drag-over."""
@@ -322,16 +344,22 @@ class KanbanBoardViewGtk3(Gtk.Box):
 
     def _cancel_gap_clear_timer(self) -> None:
         if self._stack_gap_clear_timer_id is not None:
-            GLib.source_remove(self._stack_gap_clear_timer_id)
+            try:
+                GLib.source_remove(self._stack_gap_clear_timer_id)
+            except Exception:
+                pass
             self._stack_gap_clear_timer_id = None
 
     def _schedule_gap_clear(self) -> None:
         self._cancel_gap_clear_timer()
+        if not self._alive:
+            return
         self._stack_gap_clear_timer_id = GLib.timeout_add(180, self._clear_stack_drop_gap_idle)
 
     def _clear_stack_drop_gap_idle(self) -> bool:
         self._stack_gap_clear_timer_id = None
-        self._set_active_stack_drop_target(None)
+        if self._alive:
+            self._set_active_stack_drop_target(None)
         return GLib.SOURCE_REMOVE
 
     def _set_active_stack_drop_target(self, target: tuple[str, int] | None) -> None:
@@ -378,16 +406,22 @@ class KanbanBoardViewGtk3(Gtk.Box):
 
     def _cancel_card_gap_clear_timer(self) -> None:
         if self._card_gap_clear_timer_id is not None:
-            GLib.source_remove(self._card_gap_clear_timer_id)
+            try:
+                GLib.source_remove(self._card_gap_clear_timer_id)
+            except Exception:
+                pass
             self._card_gap_clear_timer_id = None
 
     def _schedule_card_gap_clear(self) -> None:
         self._cancel_card_gap_clear_timer()
+        if not self._alive:
+            return
         self._card_gap_clear_timer_id = GLib.timeout_add(180, self._clear_card_drop_gap_idle)
 
     def _clear_card_drop_gap_idle(self) -> bool:
         self._card_gap_clear_timer_id = None
-        self._set_active_card_drop_target(None)
+        if self._alive:
+            self._set_active_card_drop_target(None)
         return GLib.SOURCE_REMOVE
 
     def _set_active_card_drop_target(self, target: tuple[int, str, int] | None) -> None:
@@ -815,7 +849,7 @@ class KanbanBoardViewGtk3(Gtk.Box):
         return menu_btn
 
     def _notify_layout_changed(self) -> bool:
-        if self._on_layout_changed is not None:
+        if self._alive and self._on_layout_changed is not None:
             self._on_layout_changed()
         return GLib.SOURCE_REMOVE
 
@@ -1489,6 +1523,8 @@ class KanbanBoardViewGtk3(Gtk.Box):
         return True
 
     def _scroll_card_into_view(self, card_id: int) -> bool:
+        if not self._alive:
+            return GLib.SOURCE_REMOVE
         target = self._card_scroll_targets.get(card_id)
         if target is None:
             return GLib.SOURCE_REMOVE

@@ -77,6 +77,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.timer_running: bool = False
         self.timer_left: int = 0
 
+        self._alive: bool = True
+        self._timer_ids: dict[str, int] = {}
         self._syncing_ui: bool = False
         self._syncing_calendar: bool = False
         self._remote_sync_running: bool = False
@@ -97,10 +99,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         self.connect("key-press-event", self._on_key_press)
         self.connect("destroy", self._on_window_destroy)
-        GLib.timeout_add_seconds(60, self._on_minute_tick)
-        GLib.timeout_add_seconds(3, self._on_startup_sync_once)
-        GLib.timeout_add_seconds(600, self._on_periodic_sync_tick)
-        GLib.timeout_add_seconds(900, self._on_weather_poll_tick)
+        self._timer_ids["minute"] = GLib.timeout_add_seconds(60, self._on_minute_tick)
+        self._timer_ids["startup_sync"] = GLib.timeout_add_seconds(3, self._on_startup_sync_once)
+        self._timer_ids["periodic_sync"] = GLib.timeout_add_seconds(600, self._on_periodic_sync_tick)
+        self._timer_ids["weather_poll"] = GLib.timeout_add_seconds(900, self._on_weather_poll_tick)
 
         self.refresh_all()
         # GTK 3: explizites show_all(), sonst bleibt das Fenster leer
@@ -445,6 +447,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.switch_section("weather")
 
     def _on_weather_snapshot_updated(self, loc_id: str, snap: dict[str, Any]) -> None:
+        if not self._alive:
+            return
         default_loc = self.weather_page.get_default_location()
         if default_loc and default_loc.get("id") == loc_id:
             self.calendar_views.set_weather_snapshot(snap)
@@ -480,6 +484,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                     save_store(self.store)
 
     def _on_weather_poll_tick(self) -> bool:
+        if not self._alive:
+            self._timer_ids.pop("weather_poll", None)
+            return False
         if bool(self.store["settings"].get("modules", {}).get("weather", False)):
             self.weather_page.refresh_default_location(force=True)
         return True
@@ -736,6 +743,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         return False
 
     def _on_startup_sync_once(self) -> bool:
+        self._timer_ids.pop("startup_sync", None)
+        if not self._alive:
+            return False
         if self._has_real_remote_sources():
             self._on_sync_calendars(silent=True)
         if bool(self.store["settings"].get("modules", {}).get("weather", False)):
@@ -743,6 +753,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         return False
 
     def _on_periodic_sync_tick(self) -> bool:
+        if not self._alive:
+            self._timer_ids.pop("periodic_sync", None)
+            return False
         if self._has_real_remote_sources() and not self._remote_sync_running:
             self._on_sync_calendars(silent=True)
         return True
@@ -824,6 +837,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
             def _apply_on_main() -> bool:
                 self._remote_sync_running = False
+                if not self._alive:
+                    return False
                 active_source_ids: set[str] = set()
                 for idx, cur_src in enumerate(self.store.get("sources", [])):
                     sid = cur_src["id"]
@@ -942,6 +957,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 updated = push_caldav_event(src_copy, ev_copy, all_events=related_copy)
 
                 def _finish_ok() -> bool:
+                    if not self._alive:
+                        return False
                     new_uid = updated.get("remote_uid", "")
                     new_href = updated.get("remote_href", "")
                     new_etag = updated.get("remote_etag", "")
@@ -972,6 +989,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 GLib.idle_add(_finish_ok)
             except SyncError as exc:
                 def _finish_err() -> bool:
+                    if not self._alive:
+                        return False
                     cur_src = self._find_source(src_copy["id"])
                     if cur_src is not None:
                         cur_src["sync_status"] = "error" if exc.is_auth_error else "offline_readonly"
@@ -998,6 +1017,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 delete_caldav_event(src_copy, ev_copy)
             except SyncError as exc:
                 def _queue_delete() -> bool:
+                    if not self._alive:
+                        return False
                     cur_src = self._find_source(src_copy["id"])
                     if cur_src is not None:
                         if exc.is_network_error:
@@ -1045,6 +1066,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 updated = push_caldav_task(src_copy, task_copy)
 
                 def _finish_ok() -> bool:
+                    if not self._alive:
+                        return False
                     for cur_t in self.store.get("tasks", []):
                         if cur_t.get("id") == task_id:
                             cur_t["remote_uid"] = updated.get("remote_uid", "")
@@ -1063,6 +1086,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 GLib.idle_add(_finish_ok)
             except SyncError as exc:
                 def _finish_err() -> bool:
+                    if not self._alive:
+                        return False
                     cur_src = self._find_source(src_copy["id"])
                     if cur_src is not None:
                         cur_src["sync_status"] = "error" if exc.is_auth_error else "offline_readonly"
@@ -1089,6 +1114,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 delete_caldav_task(src_copy, task_copy)
             except SyncError as exc:
                 def _queue_delete() -> bool:
+                    if not self._alive:
+                        return False
                     cur_src = self._find_source(src_copy["id"])
                     if cur_src is not None:
                         if exc.is_network_error:
@@ -1286,6 +1313,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.open_event_editor(None, (start_dt, start_dt + timedelta(hours=1)))
 
     def _on_timer_state_changed(self, running: bool, seconds_left: int) -> None:
+        if not self._alive:
+            return
         self.timer_running = running
         self.timer_left = seconds_left
         self._update_timer_badge()
@@ -1356,10 +1385,20 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         return False
 
     def _on_window_destroy(self, *_args: Any) -> None:
+        self._alive = False
+        for source_id in list(self._timer_ids.values()):
+            try:
+                GLib.source_remove(source_id)
+            except Exception:
+                pass
+        self._timer_ids.clear()
         if hasattr(self, "deck_page"):
             self.deck_page.shutdown()
 
     def _on_minute_tick(self) -> bool:
+        if not self._alive:
+            self._timer_ids.pop("minute", None)
+            return False
         if self.active_section == "calendar":
             self.calendar_views.render(self.store, self.view_mode, self.selected_date)
         elif self.active_section == "worldclock":
@@ -1392,9 +1431,14 @@ class ClockensteinApp(Gtk.Application):
         super().__init__(application_id=__app_id__, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.win: ClockensteinWindow | None = None
 
+    def _on_win_destroyed(self, win: ClockensteinWindow) -> None:
+        if self.win is win:
+            self.win = None
+
     def do_activate(self) -> None:
         if self.win is None:
             self.win = ClockensteinWindow(self)
+            self.win.connect("destroy", self._on_win_destroyed)
         self.win.show_all()
         self.win._sync_module_visibility()
         self.win._sync_sidebar_layout()

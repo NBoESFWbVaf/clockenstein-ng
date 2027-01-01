@@ -525,6 +525,8 @@ class ClocksPage(Gtk.Box):
         self.timer_running = False
         self.timer_label_text = "Fokus (25 Min.)"
         self.timer_source_id: int | None = None
+        self._alive: bool = True
+        self.connect("destroy", self._on_destroy)
 
         t_lbl = Gtk.Label(label="Wecker & Fokus-Timer")
         t_lbl.set_xalign(0.0)
@@ -770,8 +772,18 @@ class ClocksPage(Gtk.Box):
         self.timer_left = self.timer_total
         self._update_timer_ui()
 
+    def _on_destroy(self, *_args: Any) -> None:
+        self._alive = False
+        self.timer_running = False
+        if self.timer_source_id is not None:
+            try:
+                GLib.source_remove(self.timer_source_id)
+            except Exception:
+                pass
+            self.timer_source_id = None
+
     def _tick_timer(self) -> bool:
-        if not self.timer_running:
+        if not self._alive or not self.timer_running:
             self.timer_source_id = None
             return False
         if self.timer_left <= 1:

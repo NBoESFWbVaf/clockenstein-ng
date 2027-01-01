@@ -128,6 +128,8 @@ class DeckKanbanPage(Gtk.Box):
     """Native GTK3 Deck Kanban workspace embedded in ClockensteinWindow's Gtk.Stack."""
 
     _css_installed: bool = False
+    _shared_css_providers: list[tuple[Gdk.Screen, Gtk.CssProvider]] = []
+    _active_instances: int = 0
 
     def __init__(
         self,
@@ -184,10 +186,15 @@ class DeckKanbanPage(Gtk.Box):
         self._search_close_timer_id: int | None = None
         self._syncing_group_toggle: bool = False
         self._started: bool = False
+        self._alive: bool = True
+        self._shutdown_done: bool = False
+        self._boards_css_screen: Gdk.Screen | None = None
 
         self._boards_css_provider = Gtk.CssProvider()
+        DeckKanbanPage._active_instances += 1
         self._install_css()
         self._build_ui()
+        self.connect("destroy", lambda *_: self.shutdown())
 
         self._sync.subscribe_ui(self._on_sync_event)
         self._goa.subscribe(self._on_goa_account_changed)
@@ -202,6 +209,8 @@ class DeckKanbanPage(Gtk.Box):
     def send_notification(self, notification_id: str | None, notification: Gio.Notification) -> None:
         """Leitet Plugin-Benachrichtigungen thread-sicher an die GTK-Hauptanwendung weiter."""
         def _dispatch() -> bool:
+            if not self._alive:
+                return False
             app = self._get_host_application()
             if app is not None:
                 try:
@@ -215,6 +224,8 @@ class DeckKanbanPage(Gtk.Box):
     def withdraw_notification(self, notification_id: str) -> None:
         """Zieht eine zuvor gesendete Plugin-Benachrichtigung thread-sicher zurueck."""
         def _withdraw() -> bool:
+            if not self._alive:
+                return False
             app = self._get_host_application()
             if app is not None:
                 try:
@@ -244,12 +255,37 @@ class DeckKanbanPage(Gtk.Box):
                 harmonized_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             )
+            DeckKanbanPage._shared_css_providers = [
+                (screen, base_provider),
+                (screen, harmonized_provider),
+            ]
             DeckKanbanPage._css_installed = True
         Gtk.StyleContext.add_provider_for_screen(
             screen,
             self._boards_css_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
         )
+        self._boards_css_screen = screen
+
+    def _uninstall_css(self) -> None:
+        if self._boards_css_screen is not None:
+            try:
+                Gtk.StyleContext.remove_provider_for_screen(
+                    self._boards_css_screen,
+                    self._boards_css_provider,
+                )
+            except Exception:
+                pass
+            self._boards_css_screen = None
+        DeckKanbanPage._active_instances = max(0, DeckKanbanPage._active_instances - 1)
+        if DeckKanbanPage._active_instances == 0 and DeckKanbanPage._css_installed:
+            for screen, provider in DeckKanbanPage._shared_css_providers:
+                try:
+                    Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+                except Exception:
+                    pass
+            DeckKanbanPage._shared_css_providers = []
+            DeckKanbanPage._css_installed = False
 
     @staticmethod
     def _pick_icon_name(*candidates: str) -> str:
@@ -588,9 +624,19 @@ class DeckKanbanPage(Gtk.Box):
         return total
 
     def shutdown(self) -> None:
-        """Cleanly stop timers, cancel network/GOA requests, unload plugins, and close cache."""
+        """Cleanly stop timers, unregister CSS providers, cancel requests, unload plugins, and close cache."""
+        if self._shutdown_done:
+            return
+        self._shutdown_done = True
+        self._alive = False
         self._cancel_board_gap_clear_timer()
         self._cancel_search_close_timer()
+        if hasattr(self, "_board_view") and self._board_view is not None:
+            try:
+                self._board_view.cleanup()
+            except Exception:
+                pass
+        self._uninstall_css()
         try:
             self._sync.stop()
         except Exception:
@@ -706,6 +752,8 @@ class DeckKanbanPage(Gtk.Box):
             self._board_view.open_create_stack_dialog()
 
     def _on_sync_event(self, event_name: str, payload: Any) -> None:
+        if not self._alive:
+            return
         if event_name == "boards-loaded":
             self._populate_boards(payload)
             self._notify_card_count_changed()
@@ -758,16 +806,22 @@ class DeckKanbanPage(Gtk.Box):
 
     def _cancel_board_gap_clear_timer(self) -> None:
         if self._board_gap_clear_timer_id is not None:
-            GLib.source_remove(self._board_gap_clear_timer_id)
+            try:
+                GLib.source_remove(self._board_gap_clear_timer_id)
+            except Exception:
+                pass
             self._board_gap_clear_timer_id = None
 
     def _schedule_board_gap_clear(self) -> None:
         self._cancel_board_gap_clear_timer()
+        if not self._alive:
+            return
         self._board_gap_clear_timer_id = GLib.timeout_add(180, self._clear_board_drop_gap_idle)
 
     def _clear_board_drop_gap_idle(self) -> bool:
         self._board_gap_clear_timer_id = None
-        self._set_active_board_drop_slot(None)
+        if self._alive:
+            self._set_active_board_drop_slot(None)
         return GLib.SOURCE_REMOVE
 
     def _set_active_board_drop_slot(self, slot_idx: int | None) -> None:
@@ -1157,7 +1211,10 @@ class DeckKanbanPage(Gtk.Box):
 
     def _cancel_search_close_timer(self) -> None:
         if self._search_close_timer_id is not None:
-            GLib.source_remove(self._search_close_timer_id)
+            try:
+                GLib.source_remove(self._search_close_timer_id)
+            except Exception:
+                pass
             self._search_close_timer_id = None
 
     def _update_active_search_highlight(self) -> None:
@@ -1248,12 +1305,13 @@ class DeckKanbanPage(Gtk.Box):
 
     def _on_search_focus_out(self, _entry: Gtk.SearchEntry, _event) -> bool:
         self._cancel_search_close_timer()
-        self._search_close_timer_id = GLib.timeout_add(160, self._close_search_if_unfocused)
+        if self._alive:
+            self._search_close_timer_id = GLib.timeout_add(160, self._close_search_if_unfocused)
         return False
 
     def _close_search_if_unfocused(self) -> bool:
         self._search_close_timer_id = None
-        if not self._search_entry.has_focus():
+        if self._alive and not self._search_entry.has_focus():
             self._search_popover.popdown()
         return GLib.SOURCE_REMOVE
 
