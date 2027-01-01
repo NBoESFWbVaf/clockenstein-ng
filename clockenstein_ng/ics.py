@@ -747,6 +747,91 @@ def event_occurs_on_date_rfc5545(event: dict[str, Any], target_day: date) -> tup
     return None
 
 
+def event_occurrences_in_range_rfc5545(
+    event: dict[str, Any],
+    range_start: date,
+    range_end: date,
+) -> dict[date, tuple[datetime, datetime]]:
+    """Expandiert einen Termin (inkl. RRULE, UNTIL, COUNT, EXDATE, RDATE, mehrtaegig) in einem Durchlauf ueber [range_start, range_end]."""
+    if range_end < range_start:
+        return {}
+    if str(event.get("status", "")).upper() == "CANCELLED":
+        return {}
+
+    start = parse_dt(event["start"])
+    end = parse_dt(event["end"])
+    duration = max(timedelta(minutes=15), end - start)
+    span_days = max(0, (end.date() - start.date()).days)
+
+    rrule_raw = str(event.get("rrule") or "").strip()
+    if not rrule_raw:
+        simple_freq = str(event.get("recurrence") or "none").lower()
+        rrule_raw = _SIMPLE_RRULE_MAP.get(simple_freq, "")
+
+    ex_days, ex_datetimes = _build_exdate_sets(event.get("exdates"))
+    rdates_raw = event.get("rdates") or []
+
+    def _is_excluded(occ_start: datetime) -> bool:
+        d_iso = occ_start.strftime("%Y-%m-%d")
+        dt_iso = occ_start.strftime("%Y-%m-%dT%H:%M")
+        return dt_iso in ex_datetimes or d_iso in ex_days
+
+    per_day: dict[date, tuple[datetime, datetime]] = {}
+
+    if not rrule_raw and not rdates_raw:
+        if end.date() < range_start or start.date() > range_end:
+            return {}
+        if _is_excluded(start):
+            return {}
+        d0 = max(range_start, start.date())
+        d1 = min(range_end, end.date())
+        cur = d0
+        while cur <= d1:
+            per_day[cur] = (start, end)
+            cur += timedelta(days=1)
+        return per_day
+
+    window_start = range_start - timedelta(days=span_days)
+    window_end = range_end
+
+    candidate_starts: list[datetime] = []
+    if rrule_raw:
+        parsed = parse_rrule(rrule_raw)
+        if parsed is not None:
+            for d in _iter_rrule_dates(start, parsed, window_start, window_end):
+                candidate_starts.append(datetime.combine(d, start.time()))
+        elif start.date() <= range_end and end.date() >= range_start:
+            candidate_starts.append(start)
+    elif window_start <= start.date() <= window_end:
+        candidate_starts.append(start)
+
+    for r_raw in rdates_raw:
+        try:
+            r_dt = parse_dt(str(r_raw))
+            if len(str(r_raw).strip()) == 10:
+                r_dt = datetime.combine(r_dt.date(), start.time())
+            if window_start <= r_dt.date() <= window_end:
+                candidate_starts.append(r_dt)
+        except ValueError:
+            continue
+
+    for occ_start in sorted(set(candidate_starts)):
+        if _is_excluded(occ_start):
+            continue
+        occ_end = occ_start + duration
+        if occ_end.date() < range_start or occ_start.date() > range_end:
+            continue
+        d0 = max(range_start, occ_start.date())
+        d1 = min(range_end, occ_end.date())
+        cur = d0
+        while cur <= d1:
+            if cur not in per_day:
+                per_day[cur] = (occ_start, occ_end)
+            cur += timedelta(days=1)
+
+    return per_day
+
+
 def is_custom_rrule(rrule_str: str | None) -> bool:
     """Prueft, ob eine RRULE ueber die 5 einfachen UI-Presets hinausgeht (z. B. INTERVAL, COUNT, UNTIL, BYDAY)."""
     clean = str(rrule_str or "").strip()

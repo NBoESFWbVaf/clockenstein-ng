@@ -759,6 +759,32 @@ def get_day_instances(
     return items
 
 
+def get_range_instances(
+    store: dict[str, Any],
+    range_start: date,
+    range_end: date,
+    only_visible: bool = True,
+) -> dict[date, list[tuple[datetime, datetime, dict[str, Any]]]]:
+    """Expandiert alle sichtbaren Termine einmalig ueber [range_start, range_end] pro Tag."""
+    from .ics import event_occurrences_in_range_rfc5545
+
+    if range_end < range_start:
+        return {}
+    visible_ids = {
+        s["id"] for s in store.get("sources", []) if (not only_visible or s.get("visible", True))
+    }
+    by_day: dict[date, list[tuple[datetime, datetime, dict[str, Any]]]] = {}
+    for ev in store.get("events", []):
+        if ev.get("calendar_id") not in visible_ids:
+            continue
+        occs = event_occurrences_in_range_rfc5545(ev, range_start, range_end)
+        for occ_day, (occ_start, occ_end) in occs.items():
+            by_day.setdefault(occ_day, []).append((occ_start, occ_end, ev))
+    for day_items in by_day.values():
+        day_items.sort(key=lambda pair: (0 if pair[2].get("all_day") else 1, pair[0]))
+    return by_day
+
+
 def find_conflicts(
     store: dict[str, Any],
     start_dt: datetime,

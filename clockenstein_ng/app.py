@@ -1400,7 +1400,12 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             self._timer_ids.pop("minute", None)
             return False
         if self.active_section == "calendar":
-            self.calendar_views.render(self.store, self.view_mode, self.selected_date)
+            tick_result = self.calendar_views.tick_minute(
+                self.store, self.view_mode, self.selected_date
+            )
+            if tick_result == "full_render":
+                self._refresh_sidebar_badges()
+                self._sync_mini_calendar_date()
         elif self.active_section == "worldclock":
             self.world_clock_page.refresh()
         return True

@@ -25,6 +25,7 @@ from .storage import (
     format_german_date,
     get_day_instances,
     get_month_grid_days,
+    get_range_instances,
     parse_dt,
     start_of_week,
 )
@@ -937,6 +938,8 @@ class CalendarViewsWidget(Gtk.Box):
         self._last_weekend_setting: bool | None = None
         self._weekend_collapsed: bool = bool(store.get("settings", {}).get("collapse_weekend", False))
         self._weather_snapshot: dict[str, Any] | None = None
+        self._active_timeline_canvas: TimelineCanvas | None = None
+        self._last_rendered_today: date = date.today()
 
         self.on_select_date = on_select_date
         self.on_change_view = on_change_view
@@ -1093,10 +1096,27 @@ class CalendarViewsWidget(Gtk.Box):
         widget.connect("drag-leave", on_leave)
         widget.connect("drag-data-received", on_received)
 
+    def _clear_timeline_canvas(self, canvas: TimelineCanvas) -> None:
+        if self._active_timeline_canvas is canvas:
+            self._active_timeline_canvas = None
+
+    def tick_minute(self, store: dict[str, Any], view_mode: str, selected_date: date) -> str:
+        """Aktualisiert beim Minutentakt leichtgewichtig nur die Zeitlinie oder bei Datumswechsel komplett."""
+        today = date.today()
+        if today != self._last_rendered_today:
+            self.render(store, view_mode, selected_date)
+            return "full_render"
+        if view_mode in ("day", "week") and self._active_timeline_canvas is not None:
+            self._active_timeline_canvas.queue_draw()
+            return "redraw_timeline"
+        return "noop"
+
     def render(self, store: dict[str, Any], view_mode: str, selected_date: date) -> None:
         self.store = store
         self.view_mode = view_mode
         self.selected_date = selected_date
+        self._last_rendered_today = date.today()
+        self._active_timeline_canvas = None
         collapse_setting = bool(store.get("settings", {}).get("collapse_off_hours", False))
         if self._last_collapse_setting != collapse_setting:
             self._last_collapse_setting = collapse_setting
@@ -1143,6 +1163,12 @@ class CalendarViewsWidget(Gtk.Box):
         year = self.selected_date.year
         today = date.today()
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
+        year_instances = get_range_instances(
+            self.store,
+            date(year, 1, 1),
+            date(year, 12, 31),
+            only_visible=True,
+        )
 
         grid = Gtk.Grid(column_spacing=12, row_spacing=12)
         grid.set_border_width(14)
@@ -1179,7 +1205,7 @@ class CalendarViewsWidget(Gtk.Box):
             month_event_total = 0
             day_events_cache: dict[int, list[tuple[datetime, datetime, dict[str, Any]]]] = {}
             for d_num in range(1, days_in_month + 1):
-                items = get_day_instances(self.store, date(year, month_num, d_num), only_visible=True)
+                items = year_instances.get(date(year, month_num, d_num))
                 if items:
                     day_events_cache[d_num] = items
                     month_event_total += len(items)
@@ -1777,6 +1803,8 @@ class CalendarViewsWidget(Gtk.Box):
             scrolled_window=scrolled,
         )
         canvas.set_vexpand(collapsed)
+        self._active_timeline_canvas = canvas
+        canvas.connect("destroy", lambda *_args, c=canvas: self._clear_timeline_canvas(c))
         scroll_body.pack_start(canvas, True, True, 0)
 
         bot_revealer = Gtk.Revealer()
