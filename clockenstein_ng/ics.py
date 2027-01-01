@@ -493,6 +493,10 @@ def _week_start_for_wkst(d: date, wkst: int) -> date:
     return d - timedelta(days=diff)
 
 
+_MAX_RRULE_ITERATIONS = 10_000
+_MAX_RRULE_COUNT = 10_000
+
+
 def _iter_rrule_dates(
     start_dt: datetime,
     rule: dict[str, Any],
@@ -529,6 +533,7 @@ def _iter_rrule_dates(
         return []
 
     has_count = count is not None
+    effective_count = min(int(count), _MAX_RRULE_COUNT) if has_count else None
     results: list[date] = []
     emitted_count = 0
 
@@ -545,7 +550,7 @@ def _iter_rrule_dates(
         emitted_count += 1
         if window_start <= cand_day <= effective_end:
             results.append(cand_day)
-        if has_count and emitted_count >= count:
+        if effective_count is not None and emitted_count >= effective_count:
             return False
         return True
 
@@ -553,12 +558,17 @@ def _iter_rrule_dates(
         if not has_count and window_start > start_date:
             delta_days = (window_start - start_date).days
             skip = (delta_days // interval) * interval
-            cur = start_date + timedelta(days=skip)
+            try:
+                cur = start_date + timedelta(days=skip)
+            except OverflowError:
+                return results
         else:
             cur = start_date
         bymonth_set = set(bymonth) if bymonth else None
         byday_set = {wd for _ord, wd in byday} if byday else None
-        while cur <= effective_end:
+        iterations = 0
+        while cur <= effective_end and iterations < _MAX_RRULE_ITERATIONS:
+            iterations += 1
             ok = True
             if bymonth_set and cur.month not in bymonth_set:
                 ok = False
@@ -572,7 +582,10 @@ def _iter_rrule_dates(
             if ok:
                 if not _accept_day(cur):
                     break
-            cur += timedelta(days=interval)
+            try:
+                cur += timedelta(days=interval)
+            except OverflowError:
+                break
         return results
 
     if freq == "WEEKLY":
@@ -583,14 +596,22 @@ def _iter_rrule_dates(
             win_ws = _week_start_for_wkst(window_start, wkst)
             weeks_diff = max(0, (win_ws - base_ws).days // 7)
             skip_weeks = (weeks_diff // interval) * interval
-            cur_ws = base_ws + timedelta(weeks=skip_weeks)
+            try:
+                cur_ws = base_ws + timedelta(weeks=skip_weeks)
+            except OverflowError:
+                return results
         else:
             cur_ws = base_ws
 
-        while cur_ws <= effective_end:
+        iterations = 0
+        while cur_ws <= effective_end and iterations < _MAX_RRULE_ITERATIONS:
+            iterations += 1
             week_cands: list[date] = []
             for offset in range(7):
-                d = cur_ws + timedelta(days=offset)
+                try:
+                    d = cur_ws + timedelta(days=offset)
+                except OverflowError:
+                    continue
                 if d.weekday() not in target_wds:
                     continue
                 if bymonth_set and d.month not in bymonth_set:
@@ -604,12 +625,15 @@ def _iter_rrule_dates(
                     break
             if stop:
                 break
-            cur_ws += timedelta(weeks=interval)
+            try:
+                cur_ws += timedelta(weeks=interval)
+            except OverflowError:
+                break
         return results
 
     if freq == "MONTHLY":
         start_ym = start_date.year * 12 + (start_date.month - 1)
-        end_ym = effective_end.year * 12 + (effective_end.month - 1)
+        end_ym = min(effective_end.year * 12 + (effective_end.month - 1), 9999 * 12 + 11)
         if not has_count and window_start > start_date:
             win_ym = window_start.year * 12 + (window_start.month - 1)
             skip_m = ((win_ym - start_ym) // interval) * interval
@@ -618,9 +642,13 @@ def _iter_rrule_dates(
             cur_ym = start_ym
 
         bymonth_set = set(bymonth) if bymonth else None
-        while cur_ym <= end_ym:
+        iterations = 0
+        while cur_ym <= end_ym and iterations < _MAX_RRULE_ITERATIONS:
+            iterations += 1
             y, m0 = divmod(cur_ym, 12)
             m = m0 + 1
+            if y < 1 or y > 9999:
+                break
             if not bymonth_set or m in bymonth_set:
                 cands = _month_candidates(y, m, start_date.day, byday, bymonthday, bysetpos)
                 stop = False
@@ -635,7 +663,7 @@ def _iter_rrule_dates(
 
     if freq == "YEARLY":
         start_y = start_date.year
-        end_y = effective_end.year + (1 if byweekno is not None else 0)
+        end_y = min(effective_end.year + (1 if byweekno is not None else 0), 9999)
         if not has_count and window_start > start_date:
             ref_y = window_start.year - (1 if byweekno is not None else 0)
             skip_y = max(0, ((ref_y - start_y) // interval) * interval)
@@ -643,7 +671,11 @@ def _iter_rrule_dates(
         else:
             cur_y = start_y
 
-        while cur_y <= end_y:
+        iterations = 0
+        while cur_y <= end_y and iterations < _MAX_RRULE_ITERATIONS:
+            iterations += 1
+            if cur_y < 1 or cur_y > 9999:
+                break
             cands = _year_candidates(
                 cur_y,
                 start_date,

@@ -620,6 +620,9 @@ function buildEffectiveParsedRrule(item: { recurrence?: RecurrenceRule }): Parse
   return parsed;
 }
 
+const MAX_RRULE_ITERATIONS = 10000;
+const MAX_RRULE_COUNT = 10000;
+
 function generateRruleStartDates(
   baseStart: Date,
   rule: ParsedRrule,
@@ -636,7 +639,7 @@ function generateRruleStartDates(
   if (rule.count !== undefined && rule.count === 0) return [];
 
   const hasCount = rule.count !== undefined;
-  const maxCount = rule.count ?? Infinity;
+  const maxCount = hasCount ? Math.min(Math.max(0, rule.count!), MAX_RRULE_COUNT) : Infinity;
   const results: Date[] = [];
   let emittedCount = 0;
 
@@ -677,7 +680,13 @@ function generateRruleStartDates(
     const bymonthSet = rule.bymonth ? new Set(rule.bymonth) : null;
     const bydaySet = rule.byday ? new Set(rule.byday.map((b) => b.weekday)) : null;
 
-    while (cur.getTime() <= effectiveEndDay.getTime()) {
+    let iterations = 0;
+    while (
+      !Number.isNaN(cur.getTime()) &&
+      cur.getTime() <= effectiveEndDay.getTime() &&
+      iterations < MAX_RRULE_ITERATIONS
+    ) {
+      iterations++;
       let ok = true;
       if (bymonthSet && !bymonthSet.has(cur.getMonth() + 1)) ok = false;
       if (ok && bydaySet && !bydaySet.has(getIsoWeekday(cur))) ok = false;
@@ -709,10 +718,17 @@ function generateRruleStartDates(
       curWs = addDays(baseWs, skipWeeks * 7);
     }
 
-    while (curWs.getTime() <= effectiveEndDay.getTime()) {
+    let iterations = 0;
+    while (
+      !Number.isNaN(curWs.getTime()) &&
+      curWs.getTime() <= effectiveEndDay.getTime() &&
+      iterations < MAX_RRULE_ITERATIONS
+    ) {
+      iterations++;
       let weekCands: Date[] = [];
       for (let off = 0; off < 7; off++) {
         const d = addDays(curWs, off);
+        if (Number.isNaN(d.getTime())) continue;
         if (!targetWds.has(getIsoWeekday(d))) continue;
         if (bymonthSet && !bymonthSet.has(d.getMonth() + 1)) continue;
         weekCands.push(d);
@@ -733,7 +749,7 @@ function generateRruleStartDates(
 
   if (rule.freq === 'MONTHLY') {
     const startYm = startDay.getFullYear() * 12 + startDay.getMonth();
-    const endYm = effectiveEndDay.getFullYear() * 12 + effectiveEndDay.getMonth();
+    const endYm = Math.min(effectiveEndDay.getFullYear() * 12 + effectiveEndDay.getMonth(), 9999 * 12 + 11);
     let curYm = startYm;
     if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
       const winYm = windowStartDay.getFullYear() * 12 + windowStartDay.getMonth();
@@ -742,9 +758,12 @@ function generateRruleStartDates(
     }
     const bymonthSet = rule.bymonth ? new Set(rule.bymonth) : null;
 
-    while (curYm <= endYm) {
+    let iterations = 0;
+    while (curYm <= endYm && iterations < MAX_RRULE_ITERATIONS) {
+      iterations++;
       const y = Math.floor(curYm / 12);
       const m1 = (curYm % 12) + 1;
+      if (y < 1 || y > 9999) break;
       if (!bymonthSet || bymonthSet.has(m1)) {
         const cands = getMonthCandidates(
           y,
@@ -771,7 +790,7 @@ function generateRruleStartDates(
   if (rule.freq === 'YEARLY') {
     const startY = startDay.getFullYear();
     const hasByWeekNo = Boolean(rule.byweekno && rule.byweekno.length > 0);
-    const endY = effectiveEndDay.getFullYear() + (hasByWeekNo ? 1 : 0);
+    const endY = Math.min(effectiveEndDay.getFullYear() + (hasByWeekNo ? 1 : 0), 9999);
     let curY = startY;
     if (!hasCount && windowStartDay.getTime() > startDay.getTime()) {
       const refY = windowStartDay.getFullYear() - (hasByWeekNo ? 1 : 0);
@@ -779,7 +798,10 @@ function generateRruleStartDates(
       curY = startY + skipY;
     }
 
-    while (curY <= endY) {
+    let iterations = 0;
+    while (curY <= endY && iterations < MAX_RRULE_ITERATIONS) {
+      iterations++;
+      if (curY < 1 || curY > 9999) break;
       const cands = getYearCandidates(curY, startDay, rule);
       let stop = false;
       for (const d of cands) {
