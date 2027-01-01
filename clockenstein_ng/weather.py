@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -1178,13 +1179,34 @@ _RADAR_MAX_TILE_ZOOM = 7
 _RADAR_TILE_SIZE = 256
 _RADAR_META_TTL_SEC = 300.0
 _RADAR_MAX_CACHED_TILES = 240
+_RADAR_TILE_RETRY_COOLDOWN_SEC = 30.0
+_RADAR_TILE_WORKERS = 4
 
 _RADAR_META_LOCK = threading.Lock()
 _RADAR_META_CACHE: dict[str, Any] | None = None
 _RADAR_TILE_LOCK = threading.Lock()
-_RADAR_TILE_CACHE: dict[str, GdkPixbuf.Pixbuf | None] = {}
+_RADAR_TILE_CACHE: dict[str, GdkPixbuf.Pixbuf] = {}
+_RADAR_TILE_FAILED_AT: dict[str, float] = {}
 _RADAR_TILE_INFLIGHT: set[str] = set()
-_RADAR_FETCH_SEM = threading.Semaphore(4)
+_RADAR_TILE_EXECUTOR: ThreadPoolExecutor | None = None
+
+
+def _get_radar_tile_executor() -> ThreadPoolExecutor:
+    """Liefert den begrenzten Worker-Pool fuer Radar- und Basemap-Kachelabrufe."""
+    global _RADAR_TILE_EXECUTOR
+    with _RADAR_TILE_LOCK:
+        if _RADAR_TILE_EXECUTOR is None:
+            _RADAR_TILE_EXECUTOR = ThreadPoolExecutor(
+                max_workers=_RADAR_TILE_WORKERS,
+                thread_name_prefix="clockenstein-radar-tile",
+            )
+        return _RADAR_TILE_EXECUTOR
+
+
+def _clear_radar_tile_failures() -> None:
+    """Entfernt gespeicherte Fehler-Cooldowns (z. B. beim manuellen Neu-Laden)."""
+    with _RADAR_TILE_LOCK:
+        _RADAR_TILE_FAILED_AT.clear()
 
 
 def _radar_clamp_lat(lat: float) -> float:
@@ -1332,10 +1354,22 @@ def _bytes_to_pixbuf(raw: bytes) -> GdkPixbuf.Pixbuf | None:
         return None
 
 
-def _trim_radar_tile_cache_locked() -> None:
+def _trim_radar_tile_cache_locked(now: float | None = None) -> None:
     while len(_RADAR_TILE_CACHE) > _RADAR_MAX_CACHED_TILES:
         oldest_key = next(iter(_RADAR_TILE_CACHE))
         _RADAR_TILE_CACHE.pop(oldest_key, None)
+    if _RADAR_TILE_FAILED_AT:
+        cur = time.monotonic() if now is None else now
+        expired = [
+            url
+            for url, failed_at in _RADAR_TILE_FAILED_AT.items()
+            if (cur - failed_at) >= _RADAR_TILE_RETRY_COOLDOWN_SEC
+        ]
+        for url in expired:
+            _RADAR_TILE_FAILED_AT.pop(url, None)
+        while len(_RADAR_TILE_FAILED_AT) > _RADAR_MAX_CACHED_TILES:
+            oldest_failed = next(iter(_RADAR_TILE_FAILED_AT))
+            _RADAR_TILE_FAILED_AT.pop(oldest_failed, None)
 
 
 class RadarLegendBarWidget(Gtk.DrawingArea):
@@ -1416,6 +1450,7 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
         self._frames: list[dict[str, Any]] = []
         self._frame_idx = 0
         self._alive = True
+        self._retry_timer_id: int | None = None
         self._panning = False
         self._pan_start_x = 0.0
         self._pan_start_y = 0.0
@@ -1439,6 +1474,26 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
 
     def _on_destroy(self, *_args: Any) -> None:
         self._alive = False
+        if self._retry_timer_id is not None:
+            try:
+                GLib.source_remove(self._retry_timer_id)
+            except Exception:
+                pass
+            self._retry_timer_id = None
+
+    def _schedule_retry_redraw(self, delay_sec: float | None = None) -> None:
+        if not self._alive or self._retry_timer_id is not None:
+            return
+        wait_sec = _RADAR_TILE_RETRY_COOLDOWN_SEC if delay_sec is None else max(0.05, float(delay_sec))
+        delay_ms = max(100, int(wait_sec * 1000) + 100)
+
+        def _on_retry_timer() -> bool:
+            self._retry_timer_id = None
+            if self._alive:
+                self.queue_draw()
+            return False
+
+        self._retry_timer_id = GLib.timeout_add(delay_ms, _on_retry_timer)
 
     def set_radar_data(self, host: str, frames: list[dict[str, Any]], frame_idx: int) -> None:
         self._host = _sanitize_rainviewer_host(host)
@@ -1523,34 +1578,67 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
             url = _validate_http_url(url, require_https=True)
         except ValueError:
             return None
+        now = time.monotonic()
+        remaining = 0.0
         with _RADAR_TILE_LOCK:
-            if url in _RADAR_TILE_CACHE:
-                return _RADAR_TILE_CACHE[url]
+            cached = _RADAR_TILE_CACHE.get(url)
+            if cached is not None:
+                return cached
             if url in _RADAR_TILE_INFLIGHT:
                 return None
-            _RADAR_TILE_INFLIGHT.add(url)
+            failed_at = _RADAR_TILE_FAILED_AT.get(url)
+            if failed_at is not None:
+                elapsed = now - failed_at
+                if elapsed < _RADAR_TILE_RETRY_COOLDOWN_SEC:
+                    remaining = _RADAR_TILE_RETRY_COOLDOWN_SEC - elapsed
+                else:
+                    _RADAR_TILE_FAILED_AT.pop(url, None)
+            if remaining <= 0.0:
+                _RADAR_TILE_INFLIGHT.add(url)
+        if remaining > 0.0:
+            self._schedule_retry_redraw(remaining)
+            return None
 
         def _worker() -> None:
+            if not self._alive:
+                with _RADAR_TILE_LOCK:
+                    _RADAR_TILE_INFLIGHT.discard(url)
+                return
             raw: bytes | None = None
-            with _RADAR_FETCH_SEM:
-                try:
-                    raw = _http_get_bytes(url, timeout=8.0)
-                except Exception:
-                    raw = None
+            try:
+                raw = _http_get_bytes(url, timeout=8.0)
+            except Exception:
+                raw = None
 
             def _apply_on_main() -> bool:
                 pb = _bytes_to_pixbuf(raw) if raw else None
+                finished_at = time.monotonic()
                 with _RADAR_TILE_LOCK:
                     _RADAR_TILE_INFLIGHT.discard(url)
-                    _RADAR_TILE_CACHE[url] = pb
-                    _trim_radar_tile_cache_locked()
-                if self._alive and pb is not None:
-                    self.queue_draw()
+                    if pb is not None:
+                        _RADAR_TILE_FAILED_AT.pop(url, None)
+                        _RADAR_TILE_CACHE[url] = pb
+                    else:
+                        _RADAR_TILE_FAILED_AT[url] = finished_at
+                    _trim_radar_tile_cache_locked(finished_at)
+                if self._alive:
+                    if pb is not None:
+                        self.queue_draw()
+                    else:
+                        self._schedule_retry_redraw()
                 return False
 
-            GLib.idle_add(_apply_on_main)
+            try:
+                GLib.idle_add(_apply_on_main)
+            except Exception:
+                with _RADAR_TILE_LOCK:
+                    _RADAR_TILE_INFLIGHT.discard(url)
 
-        threading.Thread(target=_worker, daemon=True, name="clockenstein-radar-tile").start()
+        try:
+            _get_radar_tile_executor().submit(_worker)
+        except Exception:
+            with _RADAR_TILE_LOCK:
+                _RADAR_TILE_INFLIGHT.discard(url)
         return None
 
     def _on_draw(self, widget: Gtk.Widget, cr: Any) -> bool:
@@ -1924,6 +2012,9 @@ class WeatherRadarCardWidget(Gtk.Box):
         )
 
     def _load_meta_async(self, force: bool = False) -> None:
+        if force:
+            _clear_radar_tile_failures()
+            self._map.queue_draw()
         self._reload_btn.set_sensitive(False)
         if not self._frames:
             self._time_badge.set_markup("<small><span alpha='70%'>Lade Radar…</span></small>")

@@ -38,12 +38,18 @@ const MAX_RADAR_TILE_ZOOM = 7;
 const TILE_SIZE = 256;
 const META_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHED_TILES = 240;
+const TILE_RETRY_COOLDOWN_MS = 30 * 1000;
 const MAX_META_RESPONSE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_RAINVIEWER_HOST = 'https://tilecache.rainviewer.com';
 const SAFE_RAINVIEWER_PATH_RE = /^\/[A-Za-z0-9_./-]+$/;
 
+type TileCacheEntry =
+  | { status: 'loaded'; image: HTMLImageElement }
+  | { status: 'loading' }
+  | { status: 'error'; failedAt: number };
+
 let cachedMeta: RainViewerMeta | null = null;
-const tileImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+const tileImageCache = new Map<string, TileCacheEntry>();
 
 function clampLat(lat: number): number {
   return Math.max(-85.0511, Math.min(85.0511, lat));
@@ -144,11 +150,26 @@ function getRadarTileUrl(host: string, path: string, z: number, x: number, y: nu
   return `${safeHost}${safePath}/${TILE_SIZE}/${z}/${x}/${y}/2/1_1.png`;
 }
 
-function trimTileCache(): void {
+function trimTileCache(now = Date.now()): void {
+  if (tileImageCache.size > MAX_CACHED_TILES) {
+    for (const [key, entry] of tileImageCache) {
+      if (entry.status === 'error' && now - entry.failedAt >= TILE_RETRY_COOLDOWN_MS) {
+        tileImageCache.delete(key);
+      }
+    }
+  }
   while (tileImageCache.size > MAX_CACHED_TILES) {
     const oldestKey = tileImageCache.keys().next().value;
     if (!oldestKey) break;
     tileImageCache.delete(oldestKey);
+  }
+}
+
+function clearFailedRadarTiles(): void {
+  for (const [key, entry] of tileImageCache) {
+    if (entry.status === 'error') {
+      tileImageCache.delete(key);
+    }
   }
 }
 
@@ -245,11 +266,49 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
     startCenterWy: number;
   } | null>(null);
   const mountedRef = useRef<boolean>(true);
+  const rafIdRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+
+  const scheduleRedraw = useCallback(() => {
+    if (!mountedRef.current || rafIdRef.current !== null) return;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        if (mountedRef.current) {
+          setRenderTick((t) => t + 1);
+        }
+      });
+    } else {
+      setRenderTick((t) => t + 1);
+    }
+  }, []);
+
+  const scheduleRetryAfterCooldown = useCallback(
+    (delayMs = TILE_RETRY_COOLDOWN_MS) => {
+      if (!mountedRef.current || retryTimerRef.current !== null || typeof window === 'undefined') {
+        return;
+      }
+      const waitMs = Math.max(50, Math.ceil(delayMs)) + 50;
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        scheduleRedraw();
+      }, waitMs);
+    },
+    [scheduleRedraw]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (rafIdRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (retryTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -271,9 +330,14 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
     setZoom(DEFAULT_ZOOM);
   }, [latitude, longitude]);
 
-  const loadMeta = useCallback(async (force = false) => {
-    setLoading(true);
-    setError(null);
+  const loadMeta = useCallback(
+    async (force = false) => {
+      if (force) {
+        clearFailedRadarTiles();
+        scheduleRedraw();
+      }
+      setLoading(true);
+      setError(null);
     try {
       const next = await fetchRainViewerMeta(force);
       if (!mountedRef.current) return;
@@ -295,7 +359,9 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, []);
+    },
+    [scheduleRedraw]
+  );
 
   useEffect(() => {
     void loadMeta(false);
@@ -315,44 +381,57 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
     return () => window.clearTimeout(timer);
   }, [isPlaying, frameIndex, frames.length]);
 
-  const requestTile = useCallback((url: string): HTMLImageElement | null => {
-    if (!url || !url.startsWith('https://')) {
-      return null;
-    }
-    const existing = tileImageCache.get(url);
-    if (existing instanceof HTMLImageElement) {
-      return existing;
-    }
-    if (existing === 'loading' || existing === 'error') {
-      return null;
-    }
-    tileImageCache.set(url, 'loading');
-    trimTileCache();
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      tileImageCache.set(url, img);
-      if (mountedRef.current) {
-        setRenderTick((t) => t + 1);
+  const requestTile = useCallback(
+    (url: string): HTMLImageElement | null => {
+      if (!url || !url.startsWith('https://')) {
+        return null;
       }
-    };
-    img.onerror = () => {
-      tileImageCache.set(url, 'error');
-    };
-    img.src = url;
-    return null;
-  }, []);
+      const now = Date.now();
+      const existing = tileImageCache.get(url);
+      if (existing) {
+        if (existing.status === 'loaded') {
+          return existing.image;
+        }
+        if (existing.status === 'loading') {
+          return null;
+        }
+        const elapsed = now - existing.failedAt;
+        if (elapsed < TILE_RETRY_COOLDOWN_MS) {
+          scheduleRetryAfterCooldown(TILE_RETRY_COOLDOWN_MS - elapsed);
+          return null;
+        }
+        tileImageCache.delete(url);
+      }
+      tileImageCache.set(url, { status: 'loading' });
+      trimTileCache(now);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        tileImageCache.set(url, { status: 'loaded', image: img });
+        trimTileCache();
+        scheduleRedraw();
+      };
+      img.onerror = () => {
+        tileImageCache.set(url, { status: 'error', failedAt: Date.now() });
+        trimTileCache();
+        scheduleRetryAfterCooldown();
+      };
+      img.src = url;
+      return null;
+    },
+    [scheduleRedraw, scheduleRetryAfterCooldown]
+  );
 
   // ResizeObserver for crisp HiDPI rendering
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
-      setRenderTick((t) => t + 1);
+      scheduleRedraw();
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [scheduleRedraw]);
 
   // Draw basemap + radar overlay + location pin on canvas
   useEffect(() => {
