@@ -340,6 +340,9 @@ export interface AppSettings {
   weekStartsOnMonday: boolean;
   showWeekNumbers: boolean;
   showMoonPhasesInMonth: boolean;
+  showLeapYearInYear: boolean;
+  showDstChanges: boolean;
+  showSeasons: boolean;
   soundEnabled: boolean;
   workdayStartHour: number;
   workdayEndHour: number;

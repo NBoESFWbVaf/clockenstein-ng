@@ -1968,11 +1968,32 @@ class SettingsPage(Gtk.Box):
             "Mondphasen im Monatskalender anzeigen",
             "Tägliche Mondphase als Symbol in jeder Tageszelle der Monatsansicht einblenden",
         )
+        leap_row, self._show_leap_year_switch = _make_switch_row(
+            "Schaltjahr-Hinweis im Jahreskalender anzeigen",
+            "Zeile über dem Jahreskalender einblenden, wenn das angezeigte Jahr ein Schaltjahr ist",
+        )
+        dst_row, self._show_dst_switch = _make_switch_row(
+            "Zeitumstellungen im Kalender anzeigen",
+            "Hinweis für Sommer- und Winterzeit in allen Kalenderansichten einblenden",
+        )
+        seasons_row, self._show_seasons_switch = _make_switch_row(
+            "Jahreszeiten im Kalender anzeigen",
+            "Frühlings-, Sommer-, Herbst- und Winteranfang in allen Kalenderansichten einblenden",
+        )
         snd_row, self._sound_switch = _make_switch_row(
             "Hinweistöne aktivieren",
             "Hinweistöne für Erinnerungen, Wecker und Timer abspielen",
         )
-        for opt_row in (wk_row, off_row, kw_row, moon_row, snd_row):
+        for opt_row in (
+            wk_row,
+            off_row,
+            kw_row,
+            moon_row,
+            leap_row,
+            dst_row,
+            seasons_row,
+            snd_row,
+        ):
             opts_list.add(opt_row)
         opts_panel.pack_start(opts_list, False, False, 0)
         theme_page.pack_start(opts_panel, False, False, 0)
@@ -2111,6 +2132,24 @@ class SettingsPage(Gtk.Box):
             self._get_store()["settings"]["show_moon_phases_in_month"] = sw.get_active()
             self._on_settings_changed()
 
+        def on_show_leap_year_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["show_leap_year_in_year"] = sw.get_active()
+            self._on_settings_changed()
+
+        def on_show_dst_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["show_dst_changes"] = sw.get_active()
+            self._on_settings_changed()
+
+        def on_show_seasons_switched(sw: Gtk.Switch, _pspec: Any) -> None:
+            if self._updating:
+                return
+            self._get_store()["settings"]["show_seasons"] = sw.get_active()
+            self._on_settings_changed()
+
         def on_sound_switched(sw: Gtk.Switch, _pspec: Any) -> None:
             if self._updating:
                 return
@@ -2128,6 +2167,9 @@ class SettingsPage(Gtk.Box):
         self._collapse_off_switch.connect("notify::active", on_collapse_off_switched)
         self._show_kw_switch.connect("notify::active", on_show_kw_switched)
         self._show_moon_month_switch.connect("notify::active", on_show_moon_month_switched)
+        self._show_leap_year_switch.connect("notify::active", on_show_leap_year_switched)
+        self._show_dst_switch.connect("notify::active", on_show_dst_switched)
+        self._show_seasons_switch.connect("notify::active", on_show_seasons_switched)
         self._sound_switch.connect("notify::active", on_sound_switched)
 
         self._stack.add_named(self._wrap_scrollable_page(theme_page), "appearance")
@@ -3037,6 +3079,11 @@ class SettingsPage(Gtk.Box):
             self._show_moon_month_switch.set_active(
                 bool(settings.get("show_moon_phases_in_month", False))
             )
+            self._show_leap_year_switch.set_active(
+                bool(settings.get("show_leap_year_in_year", False))
+            )
+            self._show_dst_switch.set_active(bool(settings.get("show_dst_changes", False)))
+            self._show_seasons_switch.set_active(bool(settings.get("show_seasons", False)))
             self._sound_switch.set_active(bool(settings.get("sound_enabled", True)))
             for s_key, default_val, _title, _sub in self._desc_defs:
                 self._desc_switches[s_key].set_active(bool(settings.get(s_key, default_val)))

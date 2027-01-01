@@ -1,3 +1,16 @@
+clockenstein-ng (1.27.0-1) unstable; urgency=medium
+
+  * Schaltjahr-Hinweis im Jahreskalender (GTK3 & Web-Vorschau): Optionale
+    Hinweiszeile direkt ueber dem Jahreskalender fuer Schaltjahre inkl.
+    Sprung zum 29. Februar (in den Einstellungen einschaltbar, Standard: aus).
+  * Zeitumstellungen & Jahreszeiten im Kalender (GTK3 & Web-Vorschau):
+    Optionale Hinweise fuer Sommer-/Winterzeit und astronomische
+    Jahreszeitenanfaenge in allen fuenf Kalenderansichten (Jahr, Monat,
+    Woche, Tag, Agenda), jeweils einzeln in den Einstellungen einschaltbar
+    (Standard: aus).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 09:05:00 +0100
+
 clockenstein-ng (1.26.2-1) unstable; urgency=medium
 
   * Sicherheit (GTK3 & Web-Vorschau): Strikte HTTPS-URL-Validierung,

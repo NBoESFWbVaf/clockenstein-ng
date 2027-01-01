@@ -23,9 +23,12 @@ from .storage import (
     find_conflicts,
     find_next_free_slots,
     format_german_date,
+    get_calendar_markers_by_date,
     get_day_instances,
+    get_default_weather_hemisphere_is_south,
     get_month_grid_days,
     get_range_instances,
+    is_leap_year,
     parse_dt,
     start_of_week,
 )
@@ -75,6 +78,37 @@ def _apply_event_surface_css(widget: Gtk.Widget, hex_color: str, is_agenda: bool
         provider = Gtk.CssProvider()
         provider.load_from_data(css)
         _EVENT_CHIP_PROVIDERS[key] = provider
+    widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+_SPECIAL_MARKER_PROVIDERS: dict[tuple[str, bool], Gtk.CssProvider] = {}
+
+
+def _apply_special_marker_css(widget: Gtk.Widget, hex_color: str, is_agenda: bool = False) -> None:
+    """Dezente, klar unterscheidbare Farbflaeche fuer Zeitumstellungen & Jahreszeiten."""
+    clean = (hex_color or "#6366F1").strip()
+    if not clean.startswith("#") or len(clean) != 7:
+        clean = "#6366F1"
+    key = (clean.lower(), is_agenda)
+    provider = _SPECIAL_MARKER_PROVIDERS.get(key)
+    if provider is None:
+        r, g, b = hex_to_rgba_tuple(clean)
+        ri, gi_c, bi = int(round(r * 255)), int(round(g * 255)), int(round(b * 255))
+        mix_factor = 0.14 if is_agenda else 0.20
+        border_alpha = 0.45 if is_agenda else 0.60
+        radius = 6 if is_agenda else 4
+        css = (
+            f"* {{"
+            f"  background-image: none;"
+            f"  background-color: mix(@theme_base_color, {clean}, {mix_factor:.2f});"
+            f"  border: 1px solid rgba({ri}, {gi_c}, {bi}, {border_alpha:.2f});"
+            f"  border-left: 3px solid {clean};"
+            f"  border-radius: {radius}px;"
+            f"}}"
+        ).encode("utf-8")
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        _SPECIAL_MARKER_PROVIDERS[key] = provider
     widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
@@ -1146,10 +1180,65 @@ class CalendarViewsWidget(Gtk.Box):
         self.content_box.pack_start(widget, True, True, 0)
         self.content_box.show_all()
 
+    def _get_special_markers_map(self, years: set[int]) -> dict[date, list[dict[str, Any]]]:
+        settings = self.store.get("settings", {})
+        show_dst = bool(settings.get("show_dst_changes", False))
+        show_seasons = bool(settings.get("show_seasons", False))
+        if not (show_dst or show_seasons) or not years:
+            return {}
+        return get_calendar_markers_by_date(
+            years=years,
+            show_dst=show_dst,
+            show_seasons=show_seasons,
+            southern_hemisphere=get_default_weather_hemisphere_is_south(self.store),
+        )
+
+    def _build_special_marker_chip(
+        self,
+        marker: dict[str, Any],
+        compact: bool = True,
+        muted: bool = False,
+    ) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        box.get_style_context().add_class("cn-special-marker")
+        color = str(marker.get("color", "#6366F1"))
+        _apply_special_marker_css(box, color, is_agenda=False)
+        if muted:
+            box.set_opacity(0.60)
+
+        symbol = GLib.markup_escape_text(str(marker.get("symbol", "★")))
+        if compact:
+            text_val = GLib.markup_escape_text(str(marker.get("short_label", "")))
+            markup = f"<span foreground='{color}'><b>{symbol}</b></span> <small>{text_val}</small>"
+        else:
+            label_txt = GLib.markup_escape_text(str(marker.get("label", "")))
+            time_str = str(marker.get("time_str", "")).strip()
+            time_part = (
+                f" <span alpha='75%'><small>· {GLib.markup_escape_text(time_str)}</small></span>"
+                if time_str
+                else ""
+            )
+            markup = f"<span foreground='{color}'><b>{symbol}</b></span> <small><b>{label_txt}</b></small>{time_part}"
+
+        lbl = Gtk.Label()
+        lbl.set_markup(markup)
+        lbl.set_xalign(0.0)
+        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        lbl.set_width_chars(1)
+        box.pack_start(lbl, True, True, 0)
+        box.set_tooltip_text(str(marker.get("detail") or marker.get("label") or ""))
+        return box
+
     # ------------------------------------------------------------------
     # JAHRESANSICHT (12 Monate, volle Hoehe & responsives 1–4-Spalten-Raster)
     # ------------------------------------------------------------------
     def _build_year_view(self) -> Gtk.Widget:
+        year = self.selected_date.year
+        today = date.today()
+        settings = self.store.get("settings", {})
+        show_leap_banner = bool(settings.get("show_leap_year_in_year", False)) and is_leap_year(year)
+        special_markers = self._get_special_markers_map({year})
+
         scrolled = Gtk.ScrolledWindow()
         # EXTERNAL blendet horizontale Scrollbalken aus, ohne die Fensterbreite
         # an ein 4-Spalten-Raster zu fesseln -> echtes 4 -> 3 -> 2 -> 1 Umbrechen!
@@ -1160,8 +1249,6 @@ class CalendarViewsWidget(Gtk.Box):
         scrolled.set_hexpand(True)
         scrolled.set_vexpand(True)
 
-        year = self.selected_date.year
-        today = date.today()
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         year_instances = get_range_instances(
             self.store,
@@ -1204,11 +1291,15 @@ class CalendarViewsWidget(Gtk.Box):
             days_in_month = calendar.monthrange(year, month_num)[1]
             month_event_total = 0
             day_events_cache: dict[int, list[tuple[datetime, datetime, dict[str, Any]]]] = {}
+            month_specials: list[tuple[date, dict[str, Any]]] = []
             for d_num in range(1, days_in_month + 1):
-                items = year_instances.get(date(year, month_num, d_num))
+                day_key = date(year, month_num, d_num)
+                items = year_instances.get(day_key)
                 if items:
                     day_events_cache[d_num] = items
                     month_event_total += len(items)
+                for m in special_markers.get(day_key, ()):
+                    month_specials.append((day_key, m))
 
             # Monats-Kopfzeile
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1285,27 +1376,64 @@ class CalendarViewsWidget(Gtk.Box):
                     ctx.add_class("cn-year-day-btn")
 
                     evs = day_events_cache.get(d_num, [])
+                    day_markers = special_markers.get(day_obj, [])
                     if day_obj == today:
                         ctx.add_class("cn-year-day-today")
                     elif day_obj == self.selected_date:
                         ctx.add_class("cn-year-day-selected")
+                    elif day_markers:
+                        ctx.add_class("cn-year-day-special")
 
                     lbl = Gtk.Label()
+                    tooltip_parts = [f"{format_german_date(day_obj)} · KW {kw_num}"]
+                    if evs:
+                        tooltip_parts.append(
+                            f"{len(evs)} {'Termin' if len(evs) == 1 else 'Termine'}"
+                        )
+                    if day_markers:
+                        for dm in day_markers:
+                            tooltip_parts.append(str(dm.get("detail") or dm.get("label") or ""))
+
                     if evs:
                         first_src = source_map.get(evs[0][2]["calendar_id"], {})
                         dot_col = "#ffffff" if day_obj == today else first_src.get("color", "#1E8E5A")
                         lbl.set_markup(f"{d_num}<span foreground='{dot_col}'>·</span>")
-                        day_btn.set_tooltip_text(
-                            f"{format_german_date(day_obj)} · KW {kw_num} · {len(evs)} {'Termin' if len(evs) == 1 else 'Termine'}"
-                        )
+                    elif day_markers:
+                        m_col = "#ffffff" if day_obj == today else str(day_markers[0].get("color", "#6366F1"))
+                        lbl.set_markup(f"{d_num}<span foreground='{m_col}'>•</span>")
                     else:
                         lbl.set_text(str(d_num))
-                        day_btn.set_tooltip_text(f"{format_german_date(day_obj)} · KW {kw_num}")
+                    day_btn.set_tooltip_text("\n".join(tooltip_parts))
                     day_btn.add(lbl)
                     day_btn.connect("clicked", self._on_month_day_jump, day_obj)
                     m_grid.attach(day_btn, col_i + 1, w_idx, 1, 1)
 
             card.pack_start(m_grid, True, True, 0)
+
+            if month_specials:
+                markers_footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                markers_footer.get_style_context().add_class("cn-year-month-markers")
+                for m_day, m_info in month_specials:
+                    m_btn_item = Gtk.Button()
+                    m_btn_item.set_relief(Gtk.ReliefStyle.NONE)
+                    m_btn_item.get_style_context().add_class("cn-year-month-marker-btn")
+                    m_col = str(m_info.get("color", "#6366F1"))
+                    m_sym = GLib.markup_escape_text(str(m_info.get("symbol", "★")))
+                    m_short = GLib.markup_escape_text(str(m_info.get("short_label", "")))
+                    ml = Gtk.Label()
+                    ml.set_markup(
+                        f"<span foreground='{m_col}'><b>{m_sym}</b></span> "
+                        f"<small><b>{m_day.day:02d}.</b> {m_short}</small>"
+                    )
+                    ml.set_xalign(0.0)
+                    ml.set_ellipsize(Pango.EllipsizeMode.END)
+                    ml.set_width_chars(1)
+                    m_btn_item.add(ml)
+                    m_btn_item.set_tooltip_text(str(m_info.get("detail") or m_info.get("label") or ""))
+                    m_btn_item.connect("clicked", self._on_month_day_jump, m_day)
+                    markers_footer.pack_start(m_btn_item, False, False, 0)
+                card.pack_start(markers_footer, False, False, 0)
+
             month_cards.append(card)
             grid.attach(card, month_idx % initial_cols, month_idx // initial_cols, 1, 1)
 
@@ -1352,7 +1480,34 @@ class CalendarViewsWidget(Gtk.Box):
         scrolled.connect("destroy", on_year_destroy)
         scrolled.connect("size-allocate", on_year_size_allocate)
         scrolled.add(grid)
-        return scrolled
+
+        if not show_leap_banner:
+            return scrolled
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.set_hexpand(True)
+        outer.set_vexpand(True)
+
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        banner.get_style_context().add_class("cn-leap-year-banner")
+        banner_lbl = Gtk.Label()
+        banner_lbl.set_markup(
+            f"<span foreground='#1E8E5A'><b>Schaltjahr {year}</b></span>"
+            f" · 366 Tage · Zusätzlicher Schalttag am 29. Februar"
+        )
+        banner_lbl.set_xalign(0.0)
+        banner_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        banner.pack_start(banner_lbl, True, True, 0)
+
+        jump_btn = Gtk.Button.new_with_label("29. Feb. öffnen")
+        jump_btn.set_relief(Gtk.ReliefStyle.NONE)
+        jump_btn.get_style_context().add_class("cn-leap-year-jump-btn")
+        jump_btn.connect("clicked", self._on_month_day_jump, date(year, 2, 29))
+        banner.pack_end(jump_btn, False, False, 0)
+
+        outer.pack_start(banner, False, False, 0)
+        outer.pack_start(scrolled, True, True, 0)
+        return outer
 
     def _on_year_month_jump(self, _btn: Gtk.Button, target: date) -> None:
         self.on_select_date(target)
@@ -1367,6 +1522,7 @@ class CalendarViewsWidget(Gtk.Box):
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         today = date.today()
         kw_col_w = 48
+        special_markers = self._get_special_markers_map({d.year for d in days})
         show_moon_phases = bool(
             self.store.get("settings", {}).get("show_moon_phases_in_month", False)
         )
@@ -1517,6 +1673,14 @@ class CalendarViewsWidget(Gtk.Box):
                 top_row.pack_end(add_btn, False, False, 0)
                 cell.pack_start(top_row, False, False, 0)
 
+                for marker in special_markers.get(day, ()):
+                    cell.pack_start(
+                        self._build_special_marker_chip(marker, compact=True, muted=not in_month),
+                        False,
+                        False,
+                        0,
+                    )
+
                 day_events = get_day_instances(self.store, day, only_visible=True)
                 for s_dt, _e_dt, ev in day_events[:3]:
                     src = source_map.get(ev["calendar_id"], {})
@@ -1571,6 +1735,7 @@ class CalendarViewsWidget(Gtk.Box):
         weekend_days = days[5:7] if is_week_view else []
         weekend_collapsed = is_week_view and self._weekend_collapsed
         visible_days = days[:5] if weekend_collapsed else days
+        special_markers = self._get_special_markers_map({d.year for d in days})
 
         # Tages-Kopfzeile (exakt buendig mit Ganztägig-Leiste & Cairo-Zeitraster)
         hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -1664,6 +1829,13 @@ class CalendarViewsWidget(Gtk.Box):
             else:
                 col_box.set_border_width(3)
             self._attach_day_drop_target(col_box, day, force_all_day=True)
+            for marker in special_markers.get(day, ()):
+                col_box.pack_start(
+                    self._build_special_marker_chip(marker, compact=not include_day_rail),
+                    False,
+                    False,
+                    0,
+                )
             all_days = [
                 ev
                 for _s, _e, ev in get_day_instances(self.store, day, only_visible=True)
@@ -1895,6 +2067,7 @@ class CalendarViewsWidget(Gtk.Box):
                 for s_dt, _e_dt, ev in get_day_instances(self.store, wd_day, only_visible=True):
                     wk_event_ids.add((str(ev.get("id", "")), s_dt.isoformat()))
             wk_count = len(wk_event_ids)
+            wk_specials = [m for wd_day in weekend_days for m in special_markers.get(wd_day, ())]
             is_wk_selected = self.selected_date in weekend_days
 
             wk_rail_btn = Gtk.Button()
@@ -1903,9 +2076,12 @@ class CalendarViewsWidget(Gtk.Box):
             wk_rail_btn.get_style_context().add_class("cn-weekend-rail")
             if is_wk_selected:
                 wk_rail_btn.get_style_context().add_class("cn-weekend-rail-active")
-            wk_rail_btn.set_tooltip_text(
-                f"Samstag ({weekend_days[0].day}.) & Sonntag ({weekend_days[1].day}.) aufklappen"
-            )
+            wk_tip = f"Samstag ({weekend_days[0].day}.) & Sonntag ({weekend_days[1].day}.) aufklappen"
+            if wk_specials:
+                wk_tip += "\n" + "\n".join(
+                    str(m.get("detail") or m.get("label") or "") for m in wk_specials
+                )
+            wk_rail_btn.set_tooltip_text(wk_tip)
             wk_rail_btn.connect("clicked", self._on_toggle_weekend, False)
 
             rail_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1934,6 +2110,15 @@ class CalendarViewsWidget(Gtk.Box):
                     f"{wk_count} {'Termin' if wk_count == 1 else 'Termine'} am Wochenende"
                 )
                 rail_inner.pack_start(cnt_lbl, False, False, 0)
+
+            if wk_specials:
+                sym_text = "".join(str(m.get("symbol", "★")) for m in wk_specials[:2])
+                sp_lbl = Gtk.Label(label=sym_text)
+                sp_lbl.get_style_context().add_class("cn-weekend-special-badge")
+                sp_lbl.set_tooltip_text(
+                    "\n".join(str(m.get("detail") or m.get("label") or "") for m in wk_specials)
+                )
+                rail_inner.pack_start(sp_lbl, False, False, 0)
 
             wk_rail_btn.add(rail_inner)
             main_box.pack_start(wk_rail_btn, False, False, 0)
@@ -1971,6 +2156,26 @@ class CalendarViewsWidget(Gtk.Box):
         sub.set_xalign(0.0)
         sub.get_style_context().add_class("dim-label")
         rail.pack_start(sub, False, False, 0)
+
+        day_specials = self._get_special_markers_map({day.year}).get(day, [])
+        for marker in day_specials:
+            m_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            m_card.get_style_context().add_class("cn-agenda-special-row")
+            m_col = str(marker.get("color", "#6366F1"))
+            _apply_special_marker_css(m_card, m_col, is_agenda=True)
+            m_sym = GLib.markup_escape_text(str(marker.get("symbol", "★")))
+            m_title = GLib.markup_escape_text(str(marker.get("label", "")))
+            m_head = Gtk.Label()
+            m_head.set_markup(f"<span foreground='{m_col}'><b>{m_sym}</b></span> <b>{m_title}</b>")
+            m_head.set_xalign(0.0)
+            m_head.set_line_wrap(True)
+            m_det = Gtk.Label(label=str(marker.get("detail", "")))
+            m_det.set_xalign(0.0)
+            m_det.set_line_wrap(True)
+            m_det.get_style_context().add_class("dim-label")
+            m_card.pack_start(m_head, False, False, 0)
+            m_card.pack_start(m_det, False, False, 0)
+            rail.pack_start(m_card, False, False, 0)
 
         rail.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
 
@@ -2069,20 +2274,32 @@ class CalendarViewsWidget(Gtk.Box):
         source_map = {s["id"]: s for s in self.store.get("sources", [])}
         show_agenda_desc = bool(self.store["settings"].get("show_description_agenda", True))
         today = date.today()
+        agenda_days = [self.selected_date + timedelta(days=offset) for offset in range(45)]
+        special_markers = self._get_special_markers_map({d.year for d in agenda_days})
         found_any = False
 
-        for offset in range(45):
-            day = self.selected_date + timedelta(days=offset)
+        for day in agenda_days:
             items = get_day_instances(self.store, day, only_visible=True)
+            day_markers = list(special_markers.get(day, ()))
             if self.agenda_query:
+                q = self.agenda_query
                 items = [
                     it
                     for it in items
-                    if self.agenda_query in it[2].get("title", "").lower()
-                    or self.agenda_query in it[2].get("location", "").lower()
-                    or self.agenda_query in it[2].get("description", "").lower()
+                    if q in it[2].get("title", "").lower()
+                    or q in it[2].get("location", "").lower()
+                    or q in it[2].get("description", "").lower()
                 ]
-            if not items:
+                day_markers = [
+                    m
+                    for m in day_markers
+                    if q in str(m.get("label", "")).lower()
+                    or q in str(m.get("short_label", "")).lower()
+                    or q in str(m.get("detail", "")).lower()
+                    or (m.get("kind") == "dst" and q in "zeitumstellung sommerzeit winterzeit")
+                    or (m.get("kind") == "season" and q in "jahreszeit jahreszeiten tagundnachtgleiche sonnenwende")
+                ]
+            if not items and not day_markers:
                 continue
             found_any = True
 
@@ -2115,6 +2332,37 @@ class CalendarViewsWidget(Gtk.Box):
             kw_lbl.get_style_context().add_class("cn-mono")
             hdr.pack_end(kw_lbl, False, False, 0)
             day_sec.pack_start(hdr, False, False, 0)
+
+            for marker in day_markers:
+                m_color = str(marker.get("color", "#6366F1"))
+                m_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+                m_row.get_style_context().add_class("cn-agenda-special-row")
+                _apply_special_marker_css(m_row, m_color, is_agenda=True)
+
+                m_sym = GLib.markup_escape_text(str(marker.get("symbol", "★")))
+                m_time = str(marker.get("time_str") or "Hinweis")
+                mt_lbl = Gtk.Label()
+                mt_lbl.set_markup(
+                    f"<span foreground='{m_color}'><b>{m_sym}</b></span> <tt>{GLib.markup_escape_text(m_time)}</tt>"
+                )
+                mt_lbl.set_width_chars(15)
+                mt_lbl.set_xalign(0.0)
+                mt_lbl.set_valign(Gtk.Align.START)
+                m_row.pack_start(mt_lbl, False, False, 0)
+
+                m_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                mn_lbl = Gtk.Label()
+                mn_lbl.set_markup(f"<b>{GLib.markup_escape_text(str(marker.get('label', '')))}</b>")
+                mn_lbl.set_xalign(0.0)
+                kind_tag = "Zeitumstellung" if marker.get("kind") == "dst" else "Jahreszeit"
+                md_lbl = Gtk.Label(label=f"{kind_tag} · {marker.get('detail', '')}")
+                md_lbl.set_xalign(0.0)
+                md_lbl.set_line_wrap(True)
+                md_lbl.get_style_context().add_class("dim-label")
+                m_info.pack_start(mn_lbl, False, False, 0)
+                m_info.pack_start(md_lbl, False, False, 0)
+                m_row.pack_start(m_info, True, True, 0)
+                day_sec.pack_start(m_row, False, False, 0)
 
             for s_dt, e_dt, ev in items:
                 src = source_map.get(ev["calendar_id"], {})

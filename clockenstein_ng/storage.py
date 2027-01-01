@@ -5,14 +5,16 @@ from __future__ import annotations
 import calendar
 import contextlib
 import json
+import math
 import os
 import random
 import re
 import threading
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
     import fcntl
@@ -456,6 +458,9 @@ def default_store() -> dict[str, Any]:
             "sidebar_calendar_count": 3,
             "sidebar_width": 272,
             "show_moon_phases_in_month": False,
+            "show_leap_year_in_year": False,
+            "show_dst_changes": False,
+            "show_seasons": False,
             "weather_show_in_calendar": True,
             "weather_alerts_enabled": True,
             "weather_alert_min_severity": "moderate",
@@ -947,3 +952,232 @@ def parse_german_quick_add(raw: str, base_day: date | None = None) -> dict[str, 
         "end": end_dt,
         "all_day": False,
     }
+
+
+# ------------------------------------------------------------------
+# SCHALTJAHR, ZEITUMSTELLUNGEN (DST) & ASTRONOMISCHE JAHRESZEITEN
+# ------------------------------------------------------------------
+_MEEUS_SEASON_PERIODIC: tuple[tuple[int, float, float], ...] = (
+    (485, 324.96, 1934.136),
+    (203, 337.23, 32964.467),
+    (199, 342.08, 20.186),
+    (182, 27.85, 445267.112),
+    (156, 73.14, 45036.886),
+    (136, 171.52, 22518.443),
+    (77, 222.54, 65928.934),
+    (74, 296.72, 3034.906),
+    (70, 243.58, 9037.513),
+    (58, 119.81, 33718.147),
+    (52, 297.17, 150.678),
+    (50, 21.02, 2281.226),
+    (45, 247.54, 29929.562),
+    (44, 325.15, 31555.956),
+    (29, 60.93, 4443.417),
+    (18, 155.12, 67555.328),
+    (17, 288.79, 4562.452),
+    (16, 198.04, 62894.029),
+    (14, 199.76, 31436.921),
+    (12, 95.39, 14577.848),
+    (12, 287.11, 31931.756),
+    (12, 320.81, 34777.259),
+    (9, 227.73, 1222.114),
+    (8, 15.45, 16859.074),
+)
+
+_SEASON_CACHE: dict[tuple[int, bool], list[dict[str, Any]]] = {}
+_DST_CACHE: dict[int, list[dict[str, Any]]] = {}
+
+
+def is_leap_year(year: int) -> bool:
+    """Prueft nach gregorianischer Regel, ob das angegebene Jahr ein Schaltjahr ist."""
+    return calendar.isleap(int(year))
+
+
+def get_default_weather_hemisphere_is_south(store: dict[str, Any]) -> bool:
+    """Ermittelt aus dem Standard-Wetterort, ob die Suedhalbkugel aktiv ist."""
+    w_locs = store.get("weather_locations") or []
+    def_loc = next((loc for loc in w_locs if isinstance(loc, dict) and loc.get("is_default")), None)
+    if def_loc is None and w_locs and isinstance(w_locs[0], dict):
+        def_loc = w_locs[0]
+    if isinstance(def_loc, dict) and def_loc.get("latitude") is not None:
+        try:
+            return float(def_loc["latitude"]) < 0.0
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _meeus_season_utc(year: int, season_idx: int) -> datetime:
+    """Berechnet den exakten UTC-Zeitpunkt einer Tagundnachtgleiche/Sonnenwende (Jean Meeus, Kap. 27)."""
+    y = (float(year) - 2000.0) / 1000.0
+    if season_idx == 0:  # Maerz-Aequinoktium
+        jde0 = 2451623.80984 + 365242.37404 * y + 0.05169 * (y**2) - 0.00411 * (y**3) - 0.00057 * (y**4)
+    elif season_idx == 1:  # Juni-Solstitium
+        jde0 = 2451716.56767 + 365241.62603 * y + 0.00325 * (y**2) + 0.00888 * (y**3) - 0.00030 * (y**4)
+    elif season_idx == 2:  # September-Aequinoktium
+        jde0 = 2451810.21715 + 365242.01767 * y - 0.11575 * (y**2) + 0.00337 * (y**3) + 0.00078 * (y**4)
+    else:  # Dezember-Solstitium
+        jde0 = 2451900.05952 + 365242.74049 * y - 0.06223 * (y**2) - 0.00823 * (y**3) + 0.00032 * (y**4)
+
+    t = (jde0 - 2451545.0) / 36525.0
+    w = 35999.373 * t - 2.47
+    delta_l = 1.0 + 0.0334 * math.cos(math.radians(w)) + 0.0007 * math.cos(math.radians(2.0 * w))
+    s_sum = 0.0
+    for amp, b_deg, c_deg in _MEEUS_SEASON_PERIODIC:
+        s_sum += amp * math.cos(math.radians(b_deg + c_deg * t))
+    jde = jde0 + (0.00001 * s_sum) / delta_l
+    # Julian Day 2440587.5 entspricht 1970-01-01T00:00:00Z; Delta-T (~69s) fuer moderne Jahre abziehen
+    unix_sec = (jde - 2440587.5) * 86400.0 - 69.2
+    return datetime.fromtimestamp(unix_sec, tz=timezone.utc)
+
+
+def get_seasons_for_year(year: int, southern_hemisphere: bool = False) -> list[dict[str, Any]]:
+    """Liefert die 4 astronomischen Jahreszeitenanfaenge fuer ein Jahr in lokaler Zeit."""
+    key = (int(year), bool(southern_hemisphere))
+    cached = _SEASON_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    if southern_hemisphere:
+        defs = (
+            ("autumn", "Herbst", "Herbstanfang", "❧", "#EA580C"),
+            ("winter", "Winter", "Winteranfang", "❄", "#0284C7"),
+            ("spring", "Frühling", "Frühlingsanfang", "❀", "#16A34A"),
+            ("summer", "Sommer", "Sommeranfang", "☀", "#D97706"),
+        )
+    else:
+        defs = (
+            ("spring", "Frühling", "Frühlingsanfang", "❀", "#16A34A"),
+            ("summer", "Sommer", "Sommeranfang", "☀", "#D97706"),
+            ("autumn", "Herbst", "Herbstanfang", "❧", "#EA580C"),
+            ("winter", "Winter", "Winteranfang", "❄", "#0284C7"),
+        )
+
+    out: list[dict[str, Any]] = []
+    for idx, (subkind, short_lbl, label, symbol, color) in enumerate(defs):
+        utc_dt = _meeus_season_utc(year, idx)
+        loc_dt = utc_dt.astimezone()
+        hhmm = loc_dt.strftime("%H:%M")
+        out.append(
+            {
+                "date": loc_dt.date(),
+                "kind": "season",
+                "subkind": subkind,
+                "short_label": short_lbl,
+                "label": label,
+                "time_str": f"{hhmm} Uhr",
+                "detail": f"Astronomischer {label} ({hhmm} Uhr)",
+                "symbol": symbol,
+                "color": color,
+            }
+        )
+    _SEASON_CACHE[key] = out
+    return out
+
+
+def _collect_dst_in_tz(year: int, tz: Any | None = None) -> list[dict[str, Any]]:
+    """Erkennt alle Sommer-/Winterzeitumstellungen eines Jahres in der Zeitzone (None = OS-Lokalzeit)."""
+
+    def _local_midnight(d: date) -> datetime:
+        if tz is None:
+            return datetime(d.year, d.month, d.day, 0, 0).astimezone()
+        return datetime(d.year, d.month, d.day, 0, 0, tzinfo=tz)
+
+    def _to_tz(dt_utc: datetime) -> datetime:
+        return dt_utc.astimezone() if tz is None else dt_utc.astimezone(tz)
+
+    results: list[dict[str, Any]] = []
+    cur = date(year, 1, 1)
+    end_d = date(year, 12, 31)
+    prev_off = _local_midnight(cur).utcoffset()
+    while cur <= end_d:
+        nxt = cur + timedelta(days=1)
+        nxt_off = _local_midnight(nxt).utcoffset()
+        if prev_off is not None and nxt_off is not None and nxt_off != prev_off:
+            delta_min = int((nxt_off - prev_off).total_seconds() // 60)
+            # Exakte Umstellungsstunde in UTC bestimmen
+            day_start_utc = _local_midnight(cur).astimezone(timezone.utc)
+            before_hhmm = ""
+            after_hhmm = ""
+            for step_min in range(0, 26 * 60, 15):
+                probe_utc = day_start_utc + timedelta(minutes=step_min)
+                probe_loc = _to_tz(probe_utc)
+                if probe_loc.utcoffset() == nxt_off:
+                    prev_loc = _to_tz(probe_utc - timedelta(minutes=1))
+                    after_hhmm = probe_loc.strftime("%H:%M")
+                    before_dt = prev_loc + timedelta(minutes=1)
+                    before_hhmm = before_dt.strftime("%H:%M")
+                    break
+            hrs = abs(delta_min) // 60
+            mins = abs(delta_min) % 60
+            shift_txt = f"{hrs} Std." if mins == 0 else f"{hrs} Std. {mins} Min."
+            time_span = f"{before_hhmm} → {after_hhmm} Uhr, " if (before_hhmm and after_hhmm) else ""
+            if delta_min > 0:
+                results.append(
+                    {
+                        "date": cur,
+                        "kind": "dst",
+                        "subkind": "dst_summer",
+                        "short_label": "Sommerzeit",
+                        "label": f"Zeitumstellung · Sommerzeit (+{shift_txt})",
+                        "time_str": f"+{shift_txt}",
+                        "detail": f"Zeitumstellung auf Sommerzeit ({time_span}+{shift_txt} vorstellen)",
+                        "symbol": "↻",
+                        "color": "#6366F1",
+                    }
+                )
+            else:
+                results.append(
+                    {
+                        "date": cur,
+                        "kind": "dst",
+                        "subkind": "dst_winter",
+                        "short_label": "Winterzeit",
+                        "label": f"Zeitumstellung · Winterzeit (−{shift_txt})",
+                        "time_str": f"−{shift_txt}",
+                        "detail": f"Zeitumstellung auf Winterzeit ({time_span}−{shift_txt} zurückstellen)",
+                        "symbol": "↺",
+                        "color": "#6366F1",
+                    }
+                )
+        prev_off = nxt_off
+        cur = nxt
+    return results
+
+
+def get_dst_transitions_for_year(year: int) -> list[dict[str, Any]]:
+    """Liefert Zeitumstellungen (Sommer-/Winterzeit) fuer ein Jahr (lokale Zeitzone, Fallback Europe/Berlin)."""
+    yr = int(year)
+    cached = _DST_CACHE.get(yr)
+    if cached is not None:
+        return cached
+
+    transitions = _collect_dst_in_tz(yr, tz=None)
+    if not transitions:
+        try:
+            transitions = _collect_dst_in_tz(yr, ZoneInfo("Europe/Berlin"))
+        except ZoneInfoNotFoundError:
+            transitions = []
+    _DST_CACHE[yr] = transitions
+    return transitions
+
+
+def get_calendar_markers_by_date(
+    years: set[int] | list[int],
+    show_dst: bool,
+    show_seasons: bool,
+    southern_hemisphere: bool = False,
+) -> dict[date, list[dict[str, Any]]]:
+    """Buendelt aktivierte Zeitumstellungs- und Jahreszeiten-Hinweise nach Datum."""
+    if not show_dst and not show_seasons:
+        return {}
+    by_day: dict[date, list[dict[str, Any]]] = {}
+    for yr in sorted(set(int(y) for y in years)):
+        if show_dst:
+            for m in get_dst_transitions_for_year(yr):
+                by_day.setdefault(m["date"], []).append(m)
+        if show_seasons:
+            for m in get_seasons_for_year(yr, southern_hemisphere=southern_hemisphere):
+                by_day.setdefault(m["date"], []).append(m)
+    return by_day
+

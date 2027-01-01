@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.27.0] - 2027-01-01
+
+### Hinzugefügt
+- **Schaltjahr-Zeile im Jahreskalender (GTK3 & Web-Vorschau):** Neue Hinweiszeile direkt über dem Jahreskalender, wenn das angezeigte Jahr ein Schaltjahr ist (inkl. Schnellzugriff auf den 29. Februar). Über die Einstellungen (`Schaltjahr-Hinweis im Jahreskalender anzeigen`) ein- und ausschaltbar, standardmäßig deaktiviert.
+- **Zeitumstellungen & Jahreszeiten in allen Kalenderansichten (GTK3 & Web-Vorschau):** Optionale Hinweise für Sommer-/Winterzeit-Umstellungen sowie astronomische Jahreszeitenanfänge (Frühlings-, Sommer-, Herbst- und Winteranfang inkl. Hemisphären-Berücksichtigung) in Jahres-, Monats-, Wochen-, Tages- und Agenda-Ansicht. Beide Optionen sind unabhängig über die Einstellungen ein- und ausschaltbar (`Zeitumstellungen im Kalender anzeigen` & `Jahreszeiten im Kalender anzeigen`), standardmäßig deaktiviert.
+
 ## [1.26.2] - 2027-01-01
 
 ### Sicherheit

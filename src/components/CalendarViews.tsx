@@ -7,11 +7,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Flower2,
+  Leaf,
   MapPin,
   Plus,
   Repeat,
   Search,
+  Snowflake,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import {
   CalendarEvent,
@@ -26,6 +30,7 @@ import { formatTemp, getMoonPhaseInfo, getWmoWeatherMeta } from '../utils/weathe
 import { MoonPhaseIcon, WeatherIcon } from './WeatherIcon';
 import {
   addDays,
+  CalendarSpecialMarker,
   endOfDay,
   expandEventsInRange,
   findConflictingEvents,
@@ -39,8 +44,10 @@ import {
   GERMAN_MONTHS,
   GERMAN_WEEKDAYS_FULL,
   GERMAN_WEEKDAYS_SHORT,
+  getCalendarMarkersByDateKey,
   getIsoWeekNumber,
   getMonthGridDays,
+  isLeapYear,
   isSameDay,
   pad2,
   parseLocalDateTime,
@@ -56,6 +63,9 @@ interface CalendarViewsProps {
   sources: CalendarSource[];
   showWeekNumbers: boolean;
   showMoonPhasesInMonth?: boolean;
+  showLeapYearInYear?: boolean;
+  showDstChanges?: boolean;
+  showSeasons?: boolean;
   moonLatitude?: number;
   workdayStartHour: number;
   workdayEndHour: number;
@@ -99,6 +109,9 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   sources,
   showWeekNumbers,
   showMoonPhasesInMonth = false,
+  showLeapYearInYear = false,
+  showDstChanges = false,
+  showSeasons = false,
   moonLatitude,
   workdayStartHour,
   workdayEndHour,
@@ -346,6 +359,34 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     [events, visibleCalendarIds, rangeStart, rangeEnd]
   );
 
+  const specialMarkersByDateKey = useMemo(() => {
+    if (!showDstChanges && !showSeasons) {
+      return new Map<string, CalendarSpecialMarker[]>();
+    }
+    const years: number[] = [];
+    for (let y = rangeStart.getFullYear(); y <= rangeEnd.getFullYear(); y += 1) {
+      years.push(y);
+    }
+    const southernHemisphere = moonLatitude !== undefined && moonLatitude < 0;
+    return getCalendarMarkersByDateKey(years, showDstChanges, showSeasons, southernHemisphere);
+  }, [rangeStart, rangeEnd, showDstChanges, showSeasons, moonLatitude]);
+
+  const renderSpecialMarkerIcon = (marker: CalendarSpecialMarker, className = 'w-3 h-3 shrink-0') => {
+    if (marker.kind === 'dst') {
+      return <Clock className={className} style={{ color: marker.color }} />;
+    }
+    if (marker.subkind === 'spring') {
+      return <Flower2 className={className} style={{ color: marker.color }} />;
+    }
+    if (marker.subkind === 'summer') {
+      return <Sun className={className} style={{ color: marker.color }} />;
+    }
+    if (marker.subkind === 'autumn') {
+      return <Leaf className={className} style={{ color: marker.color }} />;
+    }
+    return <Snowflake className={className} style={{ color: marker.color }} />;
+  };
+
   const freeSlots = useMemo(() => {
     if (viewMode !== 'day') return [];
     return findNextFreeSlots(
@@ -513,6 +554,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   /* ==================== YEAR VIEW ==================== */
   if (viewMode === 'year') {
     const year = selectedDate.getFullYear();
+    const showLeapBanner = showLeapYearInYear && isLeapYear(year);
     const eventsByDateKey = new Map<string, ExpandedEventInstance[]>();
     const eventsCountByMonth = new Array<number>(12).fill(0);
 
@@ -532,163 +574,242 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     }
 
     return (
-      <div
-        ref={yearContainerRef}
-        className="h-full w-full overflow-y-auto overflow-x-hidden bg-white dark:bg-[#0F151D] p-3 lg:p-4"
-        style={{ scrollbarGutter: 'stable' }}
-      >
+      <div className="h-full w-full flex flex-col overflow-hidden bg-white dark:bg-[#0F151D]">
+        {showLeapBanner && (
+          <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2 border-b border-emerald-600/30 dark:border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35">
+            <div className="flex items-center gap-2 min-w-0 text-xs text-slate-700 dark:text-slate-200">
+              <CalendarIcon className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span className="font-semibold text-emerald-800 dark:text-emerald-300 shrink-0">
+                Schaltjahr {year}
+              </span>
+              <span className="text-slate-500 dark:text-slate-400 truncate">
+                · 366 Tage · Zusätzlicher Schalttag am 29. Februar
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectDate(new Date(year, 1, 29));
+                onChangeView('day');
+              }}
+              className="shrink-0 px-2.5 py-1 rounded text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+            >
+              29. Feb. öffnen
+            </button>
+          </div>
+        )}
         <div
-          className="w-full min-h-full grid auto-rows-fr gap-3"
-          style={{ gridTemplateColumns: `repeat(${yearCols}, minmax(0, 1fr))` }}
+          ref={yearContainerRef}
+          className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden p-3 lg:p-4"
+          style={{ scrollbarGutter: 'stable' }}
         >
-          {GERMAN_MONTHS.map((monthName, monthIdx) => {
-            const firstOfMonth = new Date(year, monthIdx, 1);
-            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-            const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mo=0..So=6
-            const cells: (Date | null)[] = [
-              ...Array.from({ length: startOffset }, () => null),
-              ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, monthIdx, d + 1)),
-            ];
-            while (cells.length % 7 !== 0) {
-              cells.push(null);
-            }
-            const weekCount = cells.length / 7;
-            const isCurrentMonth = now.getFullYear() === year && now.getMonth() === monthIdx;
-            const monthCount = eventsCountByMonth[monthIdx];
+          <div
+            className="w-full min-h-full grid auto-rows-fr gap-3"
+            style={{ gridTemplateColumns: `repeat(${yearCols}, minmax(0, 1fr))` }}
+          >
+            {GERMAN_MONTHS.map((monthName, monthIdx) => {
+              const firstOfMonth = new Date(year, monthIdx, 1);
+              const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+              const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mo=0..So=6
+              const cells: (Date | null)[] = [
+                ...Array.from({ length: startOffset }, () => null),
+                ...Array.from({ length: daysInMonth }, (_, d) => new Date(year, monthIdx, d + 1)),
+              ];
+              while (cells.length % 7 !== 0) {
+                cells.push(null);
+              }
+              const weekCount = cells.length / 7;
+              const isCurrentMonth = now.getFullYear() === year && now.getMonth() === monthIdx;
+              const monthCount = eventsCountByMonth[monthIdx];
+              const monthSpecials: { day: Date; marker: CalendarSpecialMarker }[] = [];
+              for (let d = 1; d <= daysInMonth; d += 1) {
+                const dObj = new Date(year, monthIdx, d);
+                const ms = specialMarkersByDateKey.get(toDateKey(dObj));
+                if (ms) {
+                  for (const m of ms) {
+                    monthSpecials.push({ day: dObj, marker: m });
+                  }
+                }
+              }
 
-            return (
-              <section
-                key={monthIdx}
-                className={`h-full min-h-[210px] rounded-lg border p-2.5 flex flex-col bg-slate-50/40 dark:bg-[#111821] transition-colors ${
-                  isCurrentMonth
-                    ? 'border-emerald-600/50 dark:border-emerald-500/40'
-                    : 'border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectDate(new Date(year, monthIdx, 1));
-                      onChangeView('month');
-                    }}
-                    className={`text-sm font-semibold hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer ${
-                      isCurrentMonth
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {monthName}
-                  </button>
-                  {monthCount > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {monthCount} {monthCount === 1 ? 'Termin' : 'Termine'}
-                    </span>
-                  )}
-                </div>
-
-                <div
-                  className={`grid gap-0.5 mb-1 shrink-0 ${
-                    showWeekNumbers
-                      ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
-                      : 'grid-cols-7'
+              return (
+                <section
+                  key={monthIdx}
+                  className={`h-full min-h-[210px] rounded-lg border p-2.5 flex flex-col bg-slate-50/40 dark:bg-[#111821] transition-colors ${
+                    isCurrentMonth
+                      ? 'border-emerald-600/50 dark:border-emerald-500/40'
+                      : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
-                  {showWeekNumbers && (
-                    <div className="text-center text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
-                      KW
-                    </div>
-                  )}
-                  {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
-                    <div
-                      key={wd}
-                      className={`text-center text-[10px] font-medium py-0.5 ${
-                        i >= 5
-                          ? 'text-slate-400 dark:text-slate-500'
-                          : 'text-slate-500 dark:text-slate-400'
+                  <div className="flex items-center justify-between mb-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectDate(new Date(year, monthIdx, 1));
+                        onChangeView('month');
+                      }}
+                      className={`text-sm font-semibold hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer ${
+                        isCurrentMonth
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-slate-100'
                       }`}
                     >
-                      {wd}
-                    </div>
-                  ))}
-                </div>
+                      {monthName}
+                    </button>
+                    {monthCount > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {monthCount} {monthCount === 1 ? 'Termin' : 'Termine'}
+                      </span>
+                    )}
+                  </div>
 
-                <div
-                  className="flex-1 grid gap-0.5"
-                  style={{ gridTemplateRows: `repeat(${weekCount}, minmax(24px, 1fr))` }}
-                >
-                  {Array.from({ length: weekCount }, (_, weekRowIdx) => {
-                    const rowCells = cells.slice(weekRowIdx * 7, weekRowIdx * 7 + 7);
-                    const firstValidDay = rowCells.find((c): c is Date => c !== null);
-                    const kw = firstValidDay ? getIsoWeekNumber(firstValidDay) : '';
-                    return (
+                  <div
+                    className={`grid gap-0.5 mb-1 shrink-0 ${
+                      showWeekNumbers
+                        ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                        : 'grid-cols-7'
+                    }`}
+                  >
+                    {showWeekNumbers && (
+                      <div className="text-center text-[10px] font-mono text-slate-400 dark:text-slate-500 py-0.5">
+                        KW
+                      </div>
+                    )}
+                    {GERMAN_WEEKDAYS_SHORT.map((wd, i) => (
                       <div
-                        key={`w_${weekRowIdx}`}
-                        className={`grid gap-0.5 h-full ${
-                          showWeekNumbers
-                            ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
-                            : 'grid-cols-7'
+                        key={wd}
+                        className={`text-center text-[10px] font-medium py-0.5 ${
+                          i >= 5
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {showWeekNumbers && (
-                          <div className="h-full flex items-center justify-center text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200/70 dark:border-slate-800/70 pr-0.5">
-                            {kw}
-                          </div>
-                        )}
-                        {rowCells.map((day, idx) => {
-                          if (!day) {
-                            return <div key={`empty_${weekRowIdx}_${idx}`} className="h-full" />;
-                          }
-                          const key = toDateKey(day);
-                          const dayEvs = eventsByDateKey.get(key) || [];
-                          const isToday = isSameDay(day, now);
-                          const isSelected = isSameDay(day, selectedDate);
-                          const isWeekend = idx >= 5;
-                          const dotColor =
-                            dayEvs.length > 0 ? getColor(dayEvs[0].calendarId) : undefined;
-
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              title={
-                                dayEvs.length > 0
-                                  ? `${formatGermanDate(day)} · KW ${kw} · ${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
-                                  : `${formatGermanDate(day)} · KW ${kw}`
-                              }
-                              onClick={() => {
-                                onSelectDate(day);
-                                onChangeView('day');
-                              }}
-                              className={`relative h-full w-full min-h-[24px] rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
-                                isToday
-                                  ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
-                                  : isSelected
-                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
-                                  : isWeekend
-                                  ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                                  : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <span className="leading-none">{day.getDate()}</span>
-                              {dotColor && (
-                                <span
-                                  className="w-1 h-1 rounded-full mt-0.5"
-                                  style={{
-                                    backgroundColor: isToday ? '#ffffff' : dotColor,
-                                  }}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
+                        {wd}
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
+                    ))}
+                  </div>
+
+                  <div
+                    className="flex-1 grid gap-0.5"
+                    style={{ gridTemplateRows: `repeat(${weekCount}, minmax(24px, 1fr))` }}
+                  >
+                    {Array.from({ length: weekCount }, (_, weekRowIdx) => {
+                      const rowCells = cells.slice(weekRowIdx * 7, weekRowIdx * 7 + 7);
+                      const firstValidDay = rowCells.find((c): c is Date => c !== null);
+                      const kw = firstValidDay ? getIsoWeekNumber(firstValidDay) : '';
+                      return (
+                        <div
+                          key={`w_${weekRowIdx}`}
+                          className={`grid gap-0.5 h-full ${
+                            showWeekNumbers
+                              ? 'grid-cols-[22px_repeat(7,minmax(0,1fr))]'
+                              : 'grid-cols-7'
+                          }`}
+                        >
+                          {showWeekNumbers && (
+                            <div className="h-full flex items-center justify-center text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200/70 dark:border-slate-800/70 pr-0.5">
+                              {kw}
+                            </div>
+                          )}
+                          {rowCells.map((day, idx) => {
+                            if (!day) {
+                              return <div key={`empty_${weekRowIdx}_${idx}`} className="h-full" />;
+                            }
+                            const key = toDateKey(day);
+                            const dayEvs = eventsByDateKey.get(key) || [];
+                            const daySpecials = specialMarkersByDateKey.get(key) || [];
+                            const isToday = isSameDay(day, now);
+                            const isSelected = isSameDay(day, selectedDate);
+                            const isWeekend = idx >= 5;
+                            const dotColor =
+                              dayEvs.length > 0
+                                ? getColor(dayEvs[0].calendarId)
+                                : daySpecials.length > 0
+                                ? daySpecials[0].color
+                                : undefined;
+
+                            const tooltipParts = [`${formatGermanDate(day)} · KW ${kw}`];
+                            if (dayEvs.length > 0) {
+                              tooltipParts.push(
+                                `${dayEvs.length} ${dayEvs.length === 1 ? 'Termin' : 'Termine'}`
+                              );
+                            }
+                            for (const sp of daySpecials) {
+                              tooltipParts.push(sp.detail);
+                            }
+
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                title={tooltipParts.join('\n')}
+                                onClick={() => {
+                                  onSelectDate(day);
+                                  onChangeView('day');
+                                }}
+                                style={
+                                  !isToday && !isSelected && daySpecials.length > 0
+                                    ? {
+                                        backgroundColor: `color-mix(in srgb, ${daySpecials[0].color} 16%, transparent)`,
+                                        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${daySpecials[0].color} 45%, transparent)`,
+                                      }
+                                    : undefined
+                                }
+                                className={`relative h-full w-full min-h-[24px] rounded text-[11px] font-mono tabular-nums flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                                  isToday
+                                    ? 'bg-emerald-700 dark:bg-emerald-600 text-white font-semibold'
+                                    : isSelected
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-600/50 font-semibold'
+                                    : daySpecials.length > 0
+                                    ? 'text-slate-900 dark:text-slate-100 font-semibold hover:brightness-95 dark:hover:brightness-110'
+                                    : isWeekend
+                                    ? 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                                    : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <span className="leading-none">{day.getDate()}</span>
+                                {dotColor && (
+                                  <span
+                                    className="w-1 h-1 rounded-full mt-0.5"
+                                    style={{
+                                      backgroundColor: isToday ? '#ffffff' : dotColor,
+                                    }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {monthSpecials.length > 0 && (
+                    <div className="mt-1.5 pt-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-0.5 shrink-0">
+                      {monthSpecials.map(({ day: mDay, marker }, spIdx) => (
+                        <button
+                          key={`${marker.dateKey}_${marker.subkind}_${spIdx}`}
+                          type="button"
+                          title={marker.detail}
+                          onClick={() => {
+                            onSelectDate(mDay);
+                            onChangeView('day');
+                          }}
+                          className="w-full flex items-center gap-1.5 px-1 py-0.5 rounded text-left text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+                        >
+                          {renderSpecialMarkerIcon(marker, 'w-3 h-3 shrink-0')}
+                          <span className="font-mono tabular-nums font-semibold shrink-0">
+                            {pad2(mDay.getDate())}.
+                          </span>
+                          <span className="truncate">{marker.shortLabel}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
         </div>
       </div>
     );
@@ -880,6 +1001,27 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                       </div>
 
                       <div className="space-y-1 flex-1 min-w-0">
+                        {(specialMarkersByDateKey.get(dayKey) || []).map((marker, mIdx) => (
+                          <div
+                            key={`${marker.dateKey}_${marker.subkind}_${mIdx}`}
+                            title={marker.detail}
+                            className={`w-full px-1.5 py-0.5 rounded text-[11px] flex items-center gap-1 truncate border ${
+                              inMonth ? 'opacity-100' : 'opacity-60'
+                            }`}
+                            style={{
+                              backgroundColor: `color-mix(in srgb, ${marker.color} 15%, var(--cn-surface))`,
+                              borderColor: `color-mix(in srgb, ${marker.color} 45%, var(--cn-surface))`,
+                              borderLeftWidth: '3px',
+                              borderLeftColor: marker.color,
+                            }}
+                          >
+                            {renderSpecialMarkerIcon(marker, 'w-3 h-3 shrink-0')}
+                            <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                              {marker.shortLabel}
+                            </span>
+                          </div>
+                        ))}
+
                         {dayEvents.slice(0, maxVisible).map((inst) => {
                           const color = getColor(inst.calendarId);
                           const locked = isEventLocked(inst.calendarId);
@@ -1261,6 +1403,30 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   isDropTarget ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35' : ''
                 }`}
               >
+                {(specialMarkersByDateKey.get(dayKey) || []).map((marker, mIdx) => (
+                  <div
+                    key={`${marker.dateKey}_${marker.subkind}_${mIdx}`}
+                    title={marker.detail}
+                    className="w-full px-2 py-0.5 rounded text-xs flex items-center gap-1.5 truncate border"
+                    style={{
+                      backgroundColor: `color-mix(in srgb, ${marker.color} 16%, var(--cn-surface))`,
+                      borderColor: `color-mix(in srgb, ${marker.color} 45%, var(--cn-surface))`,
+                      borderLeftWidth: '3px',
+                      borderLeftColor: marker.color,
+                    }}
+                  >
+                    {renderSpecialMarkerIcon(marker, 'w-3.5 h-3.5 shrink-0')}
+                    <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {viewMode === 'day' ? marker.label : marker.shortLabel}
+                    </span>
+                    {viewMode === 'day' && marker.timeStr && (
+                      <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
+                        · {marker.timeStr}
+                      </span>
+                    )}
+                  </div>
+                ))}
+
                 {allDays.map((inst) => {
                   const color = getColor(inst.calendarId);
                   const descText = inst.description?.trim();
@@ -1666,6 +1832,17 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
     );
 
     if (viewMode === 'week') {
+      const weekendSpecials = weekendDays.flatMap(
+        (d) => specialMarkersByDateKey.get(toDateKey(d)) || []
+      );
+      const weekendTitle =
+        weekendDays.length === 2
+          ? [
+              `Samstag (${weekendDays[0].getDate()}.) & Sonntag (${weekendDays[1].getDate()}.) aufklappen`,
+              ...weekendSpecials.map((m) => m.detail),
+            ].join('\n')
+          : 'Wochenende aufklappen';
+
       return (
         <div className="flex h-full min-h-0">
           <div className="flex-1 min-w-0 h-full">{timeline}</div>
@@ -1673,7 +1850,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
             <button
               type="button"
               onClick={() => setWeekendCollapsed(false)}
-              title={`Samstag (${weekendDays[0].getDate()}.) & Sonntag (${weekendDays[1].getDate()}.) aufklappen`}
+              title={weekendTitle}
               aria-label="Samstag und Sonntag aufklappen"
               className={`w-11 shrink-0 border-l border-slate-200 dark:border-slate-800 flex flex-col items-center py-3.5 gap-3 transition-colors cursor-pointer ${
                 isWeekendSelected
@@ -1696,6 +1873,18 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   {weekendEventCount}
                 </span>
               )}
+              {weekendSpecials.length > 0 && (
+                <span
+                  title={weekendSpecials.map((m) => m.detail).join('\n')}
+                  className="flex flex-col items-center gap-1 px-1 py-1 rounded bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/70"
+                >
+                  {weekendSpecials.slice(0, 2).map((m, i) => (
+                    <span key={`${m.dateKey}_${m.subkind}_${i}`}>
+                      {renderSpecialMarkerIcon(m, 'w-3.5 h-3.5')}
+                    </span>
+                  ))}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -1704,18 +1893,45 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
 
     // Day view: Timeline + Right Free-Slot & Summary Rail
     const selectedDayEvents = instances;
+    const selectedDaySpecials = specialMarkersByDateKey.get(toDateKey(selectedDate)) || [];
     return (
       <div className="flex flex-col xl:flex-row h-full min-h-0">
         <div className="flex-1 min-w-0 h-full">{timeline}</div>
         <aside className="w-full xl:w-[320px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#111821] p-5 overflow-y-auto space-y-6">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Tagesübersicht
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {formatGermanDate(selectedDate)} · {selectedDayEvents.length}{' '}
-              {selectedDayEvents.length === 1 ? 'Termin' : 'Termine'}
-            </p>
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Tagesübersicht
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {formatGermanDate(selectedDate)} · {selectedDayEvents.length}{' '}
+                {selectedDayEvents.length === 1 ? 'Termin' : 'Termine'}
+              </p>
+            </div>
+            {selectedDaySpecials.length > 0 && (
+              <div className="space-y-2">
+                {selectedDaySpecials.map((marker, idx) => (
+                  <div
+                    key={`${marker.dateKey}_${marker.subkind}_${idx}`}
+                    className="rounded-lg border px-3 py-2 text-xs space-y-0.5"
+                    style={{
+                      backgroundColor: `color-mix(in srgb, ${marker.color} 14%, var(--cn-surface))`,
+                      borderColor: `color-mix(in srgb, ${marker.color} 45%, var(--cn-surface))`,
+                      borderLeftWidth: '3px',
+                      borderLeftColor: marker.color,
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                      {renderSpecialMarkerIcon(marker, 'w-3.5 h-3.5 shrink-0')}
+                      <span>{marker.label}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {marker.detail}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Free Slot Finder */}
@@ -1775,23 +1991,66 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
   }
 
   /* ==================== AGENDA VIEW ==================== */
+  const agendaSearch = agendaQuery.trim().toLowerCase();
   const filteredInstances = instances.filter((inst) => {
-    if (!agendaQuery.trim()) return true;
-    const q = agendaQuery.toLowerCase();
+    if (!agendaSearch) return true;
     return (
-      inst.title.toLowerCase().includes(q) ||
-      (inst.location || '').toLowerCase().includes(q) ||
-      (inst.description || '').toLowerCase().includes(q)
+      inst.title.toLowerCase().includes(agendaSearch) ||
+      (inst.location || '').toLowerCase().includes(agendaSearch) ||
+      (inst.description || '').toLowerCase().includes(agendaSearch)
     );
   });
 
-  const groupedByDay = new Map<string, ExpandedEventInstance[]>();
+  const groupedByDay = new Map<
+    string,
+    { date: Date; events: ExpandedEventInstance[]; markers: CalendarSpecialMarker[] }
+  >();
+
   for (const inst of filteredInstances) {
     const k = toDateKey(inst.start);
-    const list = groupedByDay.get(k) || [];
-    list.push(inst);
-    groupedByDay.set(k, list);
+    const entry = groupedByDay.get(k) || {
+      date: startOfDay(inst.start),
+      events: [],
+      markers: [],
+    };
+    entry.events.push(inst);
+    groupedByDay.set(k, entry);
   }
+
+  let matchingMarkersCount = 0;
+  if (specialMarkersByDateKey.size > 0) {
+    for (let offset = 0; offset <= 45; offset += 1) {
+      const d = addDays(rangeStart, offset);
+      const k = toDateKey(d);
+      const rawMarkers = specialMarkersByDateKey.get(k);
+      if (!rawMarkers || rawMarkers.length === 0) continue;
+      const matched = agendaSearch
+        ? rawMarkers.filter(
+            (m) =>
+              m.label.toLowerCase().includes(agendaSearch) ||
+              m.shortLabel.toLowerCase().includes(agendaSearch) ||
+              m.detail.toLowerCase().includes(agendaSearch) ||
+              (m.kind === 'dst' && 'zeitumstellung sommerzeit winterzeit'.includes(agendaSearch)) ||
+              (m.kind === 'season' &&
+                'jahreszeit jahreszeiten tagundnachtgleiche sonnenwende'.includes(agendaSearch))
+          )
+        : rawMarkers;
+      if (matched.length === 0) continue;
+      matchingMarkersCount += matched.length;
+      const entry = groupedByDay.get(k) || {
+        date: d,
+        events: [],
+        markers: [],
+      };
+      entry.markers = matched;
+      groupedByDay.set(k, entry);
+    }
+  }
+
+  const sortedAgendaEntries = Array.from(groupedByDay.entries()).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
+  const totalAgendaItems = filteredInstances.length + matchingMarkersCount;
 
   return (
     <div
@@ -1806,7 +2065,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
               Agenda der nächsten 45 Tage
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Ab {formatGermanDate(selectedDate, false)} · {filteredInstances.length} sichtbare Einträge
+              Ab {formatGermanDate(selectedDate, false)} · {totalAgendaItems} sichtbare Einträge
             </p>
           </div>
           <div className="relative w-full sm:w-72">
@@ -1821,7 +2080,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           </div>
         </div>
 
-        {groupedByDay.size === 0 ? (
+        {sortedAgendaEntries.length === 0 ? (
           <div className="py-16 text-center space-y-3">
             <CalendarIcon className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -1845,8 +2104,7 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
           </div>
         ) : (
           <div className="space-y-6">
-            {Array.from(groupedByDay.entries()).map(([dateKey, dayList]) => {
-              const firstDate = dayList[0].start;
+            {sortedAgendaEntries.map(([dateKey, { date: firstDate, events: dayList, markers: dayMarkers }]) => {
               const isToday = isSameDay(firstDate, now);
               return (
                 <section
@@ -1890,6 +2148,34 @@ export const CalendarViews: React.FC<CalendarViewsProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
+                    {dayMarkers.map((marker, mIdx) => (
+                      <div
+                        key={`${marker.dateKey}_${marker.subkind}_${mIdx}`}
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${marker.color} 14%, var(--cn-surface))`,
+                          borderColor: `color-mix(in srgb, ${marker.color} 45%, var(--cn-surface))`,
+                          borderLeftWidth: '3px',
+                          borderLeftColor: marker.color,
+                        }}
+                        className="w-full py-2.5 px-3 rounded-lg border flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 text-left"
+                      >
+                        <div className="w-32 shrink-0 flex items-center gap-2 sm:pt-0.5">
+                          {renderSpecialMarkerIcon(marker, 'w-3.5 h-3.5 shrink-0')}
+                          <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {marker.timeStr || 'Hinweis'}
+                          </span>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {marker.label}
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            {marker.kind === 'dst' ? 'Zeitumstellung' : 'Jahreszeit'} · {marker.detail}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
                     {dayList.map((inst) => {
                       const src = sourceMap.get(inst.calendarId);
                       const color = src?.color || '#1E8E5A';

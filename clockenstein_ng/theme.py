@@ -439,6 +439,58 @@ _GTK3_APP_CSS = b"""
     min-height: 24px;
     min-width: 26px;
 }
+
+.cn-leap-year-banner {
+    background-color: mix(@theme_base_color, #1E8E5A, 0.14);
+    border-bottom: 1px solid alpha(#1E8E5A, 0.40);
+    padding: 6px 14px;
+}
+
+.cn-leap-year-jump-btn {
+    padding: 2px 8px;
+    min-height: 22px;
+    border-radius: 4px;
+    font-size: 92%;
+}
+
+.cn-special-marker {
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 90%;
+}
+
+.cn-year-day-special {
+    background-color: alpha(#6366F1, 0.16);
+    border: 1px solid alpha(#6366F1, 0.45);
+    font-weight: 600;
+}
+
+.cn-year-month-markers {
+    border-top: 1px solid alpha(@borders, 0.65);
+    padding-top: 4px;
+    margin-top: 2px;
+}
+
+.cn-year-month-marker-btn {
+    padding: 1px 4px;
+    min-height: 18px;
+    border-radius: 4px;
+    font-size: 86%;
+}
+
+.cn-agenda-special-row {
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+
+.cn-weekend-special-badge {
+    background-color: alpha(#6366F1, 0.22);
+    color: #4F46E5;
+    border-radius: 4px;
+    padding: 1px 4px;
+    font-size: 85%;
+    font-weight: 600;
+}
 """
 
 

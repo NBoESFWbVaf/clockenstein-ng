@@ -800,6 +800,24 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                         checked: Boolean(settings.showMoonPhasesInMonth),
                       },
                       {
+                        key: 'showLeapYearInYear' as const,
+                        title: 'Schaltjahr-Hinweis im Jahreskalender anzeigen',
+                        sub: 'Zeile über dem Jahreskalender einblenden, wenn das angezeigte Jahr ein Schaltjahr ist',
+                        checked: Boolean(settings.showLeapYearInYear),
+                      },
+                      {
+                        key: 'showDstChanges' as const,
+                        title: 'Zeitumstellungen im Kalender anzeigen',
+                        sub: 'Hinweis für Sommer- und Winterzeit in allen Kalenderansichten einblenden',
+                        checked: Boolean(settings.showDstChanges),
+                      },
+                      {
+                        key: 'showSeasons' as const,
+                        title: 'Jahreszeiten im Kalender anzeigen',
+                        sub: 'Frühlings-, Sommer-, Herbst- und Winteranfang in allen Kalenderansichten einblenden',
+                        checked: Boolean(settings.showSeasons),
+                      },
+                      {
                         key: 'soundEnabled' as const,
                         title: 'Hinweistöne aktivieren',
                         sub: 'Akustische Signale für Erinnerungen, Wecker, Timer und Warnungen abspielen',

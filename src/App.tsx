@@ -1090,6 +1090,9 @@ export default function App() {
               sources={sources}
               showWeekNumbers={settings.showWeekNumbers}
               showMoonPhasesInMonth={Boolean(settings.showMoonPhasesInMonth)}
+              showLeapYearInYear={Boolean(settings.showLeapYearInYear)}
+              showDstChanges={Boolean(settings.showDstChanges)}
+              showSeasons={Boolean(settings.showSeasons)}
               moonLatitude={defaultWeatherLocation?.latitude}
               workdayStartHour={settings.workdayStartHour}
               workdayEndHour={settings.workdayEndHour}

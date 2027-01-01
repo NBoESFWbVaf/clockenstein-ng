@@ -427,7 +427,7 @@ function daysInMonth(year: number, month1: number): number {
   return new Date(year, month1, 0).getDate();
 }
 
-function isLeapYear(year: number): boolean {
+export function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
@@ -1344,3 +1344,252 @@ export function advanceRecurringTask(
 
   return { advanced: true, nextDate: nextIso, updatedTask };
 }
+
+/* ==================== LEAP YEAR, DST & ASTRONOMICAL SEASONS ==================== */
+
+export interface CalendarSpecialMarker {
+  dateKey: string;
+  date: Date;
+  kind: 'dst' | 'season';
+  subkind: 'dst_summer' | 'dst_winter' | 'spring' | 'summer' | 'autumn' | 'winter';
+  shortLabel: string;
+  label: string;
+  timeStr: string;
+  detail: string;
+  color: string;
+}
+
+const MEEUS_SEASON_PERIODIC: ReadonlyArray<readonly [number, number, number]> = [
+  [485, 324.96, 1934.136],
+  [203, 337.23, 32964.467],
+  [199, 342.08, 20.186],
+  [182, 27.85, 445267.112],
+  [156, 73.14, 45036.886],
+  [136, 171.52, 22518.443],
+  [77, 222.54, 65928.934],
+  [74, 296.72, 3034.906],
+  [70, 243.58, 9037.513],
+  [58, 119.81, 33718.147],
+  [52, 297.17, 150.678],
+  [50, 21.02, 2281.226],
+  [45, 247.54, 29929.562],
+  [44, 325.15, 31555.956],
+  [29, 60.93, 4443.417],
+  [18, 155.12, 67555.328],
+  [17, 288.79, 4562.452],
+  [16, 198.04, 62894.029],
+  [14, 199.76, 31436.921],
+  [12, 95.39, 14577.848],
+  [12, 287.11, 31931.756],
+  [12, 320.81, 34777.259],
+  [9, 227.73, 1222.114],
+  [8, 15.45, 16859.074],
+];
+
+const seasonMarkerCache = new Map<string, CalendarSpecialMarker[]>();
+const dstMarkerCache = new Map<number, CalendarSpecialMarker[]>();
+
+function computeMeeusSeasonUtcDate(year: number, seasonIdx: number): Date {
+  const y = (year - 2000) / 1000;
+  let jde0: number;
+  if (seasonIdx === 0) {
+    jde0 = 2451623.80984 + 365242.37404 * y + 0.05169 * y ** 2 - 0.00411 * y ** 3 - 0.00057 * y ** 4;
+  } else if (seasonIdx === 1) {
+    jde0 = 2451716.56767 + 365241.62603 * y + 0.00325 * y ** 2 + 0.00888 * y ** 3 - 0.0003 * y ** 4;
+  } else if (seasonIdx === 2) {
+    jde0 = 2451810.21715 + 365242.01767 * y - 0.11575 * y ** 2 + 0.00337 * y ** 3 + 0.00078 * y ** 4;
+  } else {
+    jde0 = 2451900.05952 + 365242.74049 * y - 0.06223 * y ** 2 - 0.00823 * y ** 3 + 0.00032 * y ** 4;
+  }
+  const t = (jde0 - 2451545.0) / 36525.0;
+  const w = 35999.373 * t - 2.47;
+  const toRad = Math.PI / 180;
+  const deltaL = 1 + 0.0334 * Math.cos(w * toRad) + 0.0007 * Math.cos(2 * w * toRad);
+  let sSum = 0;
+  for (const [amp, bDeg, cDeg] of MEEUS_SEASON_PERIODIC) {
+    sSum += amp * Math.cos((bDeg + cDeg * t) * toRad);
+  }
+  const jde = jde0 + (0.00001 * sSum) / deltaL;
+  const unixMs = ((jde - 2440587.5) * 86400 - 69.2) * 1000;
+  return new Date(unixMs);
+}
+
+export function getSeasonsForYear(
+  year: number,
+  southernHemisphere = false
+): CalendarSpecialMarker[] {
+  const cacheKey = `${year}_${southernHemisphere ? 'S' : 'N'}`;
+  const cached = seasonMarkerCache.get(cacheKey);
+  if (cached) return cached;
+
+  const defs: Array<{
+    subkind: 'spring' | 'summer' | 'autumn' | 'winter';
+    shortLabel: string;
+    label: string;
+    color: string;
+  }> = southernHemisphere
+    ? [
+        { subkind: 'autumn', shortLabel: 'Herbst', label: 'Herbstanfang', color: '#EA580C' },
+        { subkind: 'winter', shortLabel: 'Winter', label: 'Winteranfang', color: '#0284C7' },
+        { subkind: 'spring', shortLabel: 'Frühling', label: 'Frühlingsanfang', color: '#16A34A' },
+        { subkind: 'summer', shortLabel: 'Sommer', label: 'Sommeranfang', color: '#D97706' },
+      ]
+    : [
+        { subkind: 'spring', shortLabel: 'Frühling', label: 'Frühlingsanfang', color: '#16A34A' },
+        { subkind: 'summer', shortLabel: 'Sommer', label: 'Sommeranfang', color: '#D97706' },
+        { subkind: 'autumn', shortLabel: 'Herbst', label: 'Herbstanfang', color: '#EA580C' },
+        { subkind: 'winter', shortLabel: 'Winter', label: 'Winteranfang', color: '#0284C7' },
+      ];
+
+  const out: CalendarSpecialMarker[] = defs.map((def, idx) => {
+    const dt = computeMeeusSeasonUtcDate(year, idx);
+    const localDay = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    const hhmm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+    return {
+      dateKey: toDateKey(localDay),
+      date: localDay,
+      kind: 'season',
+      subkind: def.subkind,
+      shortLabel: def.shortLabel,
+      label: def.label,
+      timeStr: `${hhmm} Uhr`,
+      detail: `Astronomischer ${def.label} (${hhmm} Uhr)`,
+      color: def.color,
+    };
+  });
+
+  seasonMarkerCache.set(cacheKey, out);
+  return out;
+}
+
+function getLastSundayOfMonth(year: number, monthIndex: number): Date {
+  const lastDay = new Date(year, monthIndex + 1, 0);
+  const diff = lastDay.getDay(); // 0 = Sunday
+  return new Date(year, monthIndex, lastDay.getDate() - diff);
+}
+
+export function getDstTransitionsForYear(year: number): CalendarSpecialMarker[] {
+  const cached = dstMarkerCache.get(year);
+  if (cached) return cached;
+
+  const out: CalendarSpecialMarker[] = [];
+  const totalDays = isLeapYear(year) ? 366 : 365;
+  let prevOffset = new Date(year, 0, 1, 0, 0, 0, 0).getTimezoneOffset();
+
+  for (let i = 0; i < totalDays; i++) {
+    const curDay = new Date(year, 0, 1 + i, 0, 0, 0, 0);
+    const nextDay = new Date(year, 0, 2 + i, 0, 0, 0, 0);
+    const nextOffset = nextDay.getTimezoneOffset();
+    if (nextOffset !== prevOffset) {
+      // Positive deltaMin = clocks moved forward (Sommerzeit)
+      const deltaMin = prevOffset - nextOffset;
+      const startMs = curDay.getTime();
+      let beforeHhmm = '';
+      let afterHhmm = '';
+      for (let m = 0; m <= 26 * 60; m += 15) {
+        const probe = new Date(startMs + m * 60000);
+        if (probe.getTimezoneOffset() === nextOffset) {
+          const prev = new Date(probe.getTime() - 60000);
+          const beforeMin = (prev.getHours() * 60 + prev.getMinutes() + 1) % (24 * 60);
+          beforeHhmm = `${pad2(Math.floor(beforeMin / 60))}:${pad2(beforeMin % 60)}`;
+          afterHhmm = `${pad2(probe.getHours())}:${pad2(probe.getMinutes())}`;
+          break;
+        }
+      }
+      const absMin = Math.abs(deltaMin);
+      const hrs = Math.floor(absMin / 60);
+      const rem = absMin % 60;
+      const shiftTxt = rem === 0 ? `${hrs} Std.` : `${hrs} Std. ${rem} Min.`;
+      const timeSpan = beforeHhmm && afterHhmm ? `${beforeHhmm} → ${afterHhmm} Uhr, ` : '';
+
+      if (deltaMin > 0) {
+        out.push({
+          dateKey: toDateKey(curDay),
+          date: curDay,
+          kind: 'dst',
+          subkind: 'dst_summer',
+          shortLabel: 'Sommerzeit',
+          label: `Zeitumstellung · Sommerzeit (+${shiftTxt})`,
+          timeStr: `+${shiftTxt}`,
+          detail: `Zeitumstellung auf Sommerzeit (${timeSpan}+${shiftTxt} vorstellen)`,
+          color: '#6366F1',
+        });
+      } else {
+        out.push({
+          dateKey: toDateKey(curDay),
+          date: curDay,
+          kind: 'dst',
+          subkind: 'dst_winter',
+          shortLabel: 'Winterzeit',
+          label: `Zeitumstellung · Winterzeit (−${shiftTxt})`,
+          timeStr: `−${shiftTxt}`,
+          detail: `Zeitumstellung auf Winterzeit (${timeSpan}−${shiftTxt} zurückstellen)`,
+          color: '#6366F1',
+        });
+      }
+    }
+    prevOffset = nextOffset;
+  }
+
+  // Fallback fuer UTC/Zeitzonen ohne DST: EU/MEZ-MESZ-Regel (letzter Sonntag im Maerz/Oktober)
+  if (out.length === 0) {
+    const springDay = getLastSundayOfMonth(year, 2);
+    const autumnDay = getLastSundayOfMonth(year, 9);
+    out.push(
+      {
+        dateKey: toDateKey(springDay),
+        date: springDay,
+        kind: 'dst',
+        subkind: 'dst_summer',
+        shortLabel: 'Sommerzeit',
+        label: 'Zeitumstellung · Sommerzeit (+1 Std.)',
+        timeStr: '+1 Std.',
+        detail: 'Zeitumstellung auf Sommerzeit (02:00 → 03:00 Uhr, +1 Std. vorstellen)',
+        color: '#6366F1',
+      },
+      {
+        dateKey: toDateKey(autumnDay),
+        date: autumnDay,
+        kind: 'dst',
+        subkind: 'dst_winter',
+        shortLabel: 'Winterzeit',
+        label: 'Zeitumstellung · Winterzeit (−1 Std.)',
+        timeStr: '−1 Std.',
+        detail: 'Zeitumstellung auf Winterzeit (03:00 → 02:00 Uhr, −1 Std. zurückstellen)',
+        color: '#6366F1',
+      }
+    );
+  }
+
+  dstMarkerCache.set(year, out);
+  return out;
+}
+
+export function getCalendarMarkersByDateKey(
+  years: number[],
+  showDst: boolean,
+  showSeasons: boolean,
+  southernHemisphere = false
+): Map<string, CalendarSpecialMarker[]> {
+  const byKey = new Map<string, CalendarSpecialMarker[]>();
+  if (!showDst && !showSeasons) return byKey;
+  const uniqueYears = Array.from(new Set(years)).sort((a, b) => a - b);
+  for (const yr of uniqueYears) {
+    if (showDst) {
+      for (const m of getDstTransitionsForYear(yr)) {
+        const list = byKey.get(m.dateKey) || [];
+        list.push(m);
+        byKey.set(m.dateKey, list);
+      }
+    }
+    if (showSeasons) {
+      for (const m of getSeasonsForYear(yr, southernHemisphere)) {
+        const list = byKey.get(m.dateKey) || [];
+        list.push(m);
+        byKey.set(m.dateKey, list);
+      }
+    }
+  }
+  return byKey;
+}
+
