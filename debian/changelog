@@ -1,3 +1,21 @@
+clockenstein-ng (1.26.2-1) unstable; urgency=medium
+
+  * Sicherheit (GTK3 & Web-Vorschau): Strikte HTTPS-URL-Validierung,
+    RainViewer-Host-/Pfad-Allowlist und Byte-Limits bei Wetter-/Radar-Abrufen
+    sowie Rechte-, Eigentuemer- und Symlink-Pruefung (0o700) fuer externe
+    Deck-Benutzer-Plugins.
+  * Stabilitaet & Datenintegritaet (GTK3 & Web-Vorschau): Interprozess-Locking
+    (fcntl.flock) und gezielter Merge im Hintergrund-Daemon, verlustfreier
+    Delta-Abgleich beim parallelen CalDAV-Sync, echte SQLite-Transaktionen mit
+    Geister-Board-Bereinigung im Deck-Cache, vollstaendiges GLib-Timer- und
+    CSS-Provider-Cleanup sowie absturzsichere localStorage-Zugriffe im Web.
+  * Performance (GTK3 & Web-Vorschau): Nicht-blockierendes notify-send mit
+    Timeout, leichter Kalender-Minutentakt ohne Full-Rebuild und gebuendelte
+    Jahresansicht, RRULE-Iterationsgrenzen gegen teure .ics-Regeln sowie
+    30s-Retry-Cooldown, 4-Worker-Pool und rAF-gebuendelte Radar-Redraws.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 08:41:00 +0100
+
 clockenstein-ng (1.26.1-1) unstable; urgency=medium
 
   * GTK3-Kalenderansicht: Idle-Callbacks fuer Scroll-Position, Jahreslayout

@@ -7,6 +7,25 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.26.2] - 2027-01-01
+
+### Sicherheit
+- **Wetter- & Radar-Netzwerkclient (GTK3 & Web-Vorschau):** Strikte HTTPS-URL-Validierung, RainViewer-Host-Allowlist (`*.rainviewer.com`) und Pfadprüfung gegen Traversal sowie feste Byte-Obergrenzen beim blockweisen Auslesen aller HTTP-Antworten (`weather.py`, `WeatherRadarCard.tsx`).
+- **Deck-Plugin-Manager (GTK3):** Benutzer-Plugin-Ordner wird restriktiv (`0o700`) angelegt; externe `.py`-Plugins werden vor dem Laden auf Eigentümerschaft, Gruppen-/Welt-Schreibrechte und ausbrechende Symlinks geprüft (`deck_workspace.py`, `deck_kanban/plugins/manager.py`).
+
+### Behoben
+- **Hintergrund-Daemon & `store.json` (GTK3):** Interprozess-Dateisperre (`fcntl.flock`) + atomares Aktualisieren (`update_store_atomic`), gezieltes Zusammenführen von `weather_seen_alerts` ohne Verlust paralleler GUI-Änderungen, Fehler-Abfangen in der Daemon-Schleife und 48-Stunden-Bereinigung der `fired`-Erinnerungsmenge (`storage.py`, `daemon.py`).
+- **CalDAV-Hintergrund-Sync (GTK3):** Verlustfreier Delta-Abgleich schützt während des Syncs lokal erstellte/geänderte Termine, Aufgaben (`sync_dirty`) und `pending_deletes` vor Überschreiben (`sync.py`, `app.py`).
+- **Deck-Offline-Cache (GTK3):** Echte SQLite-Transaktionen (`BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK`) inkl. `busy_timeout`, atomare Spaltengruppen-Speicherung und Bereinigung serverseitig gelöschter Geister-Boards (`deck_kanban/core/cache.py`, `sync_engine.py`).
+- **Timer-, Callback- & CSS-Lifecycle (GTK3):** Zuverlässiges Entfernen aller `GLib`-Timer, `_alive`-Schutz für asynchrone Callbacks, referenzgezählte `Gtk.CssProvider`-Deregistrierung und Drag-Timer-Cleanup beim Zerstören von Fenstern/Widgets (`app.py`, `deck_workspace.py`, `board_view.py`, `workspaces.py`).
+- **Absturzsichere `localStorage`-Zugriffe (Web-Vorschau):** Zentrale Storage-Helfer (`storageUtils.ts`) mit Fehlerbehandlung und automatischer Wetter-Cache-Freigabe bei `QuotaExceededError`.
+
+### Verbessert (Performance)
+- **Asynchrone Desktop-Benachrichtigungen (GTK3 & Daemon):** Nicht-blockierender Versand von `notify-send` in begrenzten Hintergrund-Threads mit 3-Sekunden-Timeout und sauberem Prozess-Cleanup (`daemon.py`).
+- **Kalender-Minutentakt & Jahresansicht (GTK3):** Leichter Minutentakt (`tick_minute()`) ohne unnötigen Full-Rebuild (nur `queue_draw()` der Zeitlinie bzw. Neurendern bei Mitternacht) sowie Einmal-Expansion der Jahresansicht über `get_range_instances()` (`ics.py`, `storage.py`, `calendar_views.py`, `app.py`).
+- **RRULE-Iterationsgrenzen (GTK3 & Web-Vorschau):** Sicherheits-Obergrenzen für Schleifen-Iterationen, `COUNT`, extreme Intervalle und Jahresüberläufe schützen vor Blockaden durch pathologische `.ics`-Regeln (`ics.py`, `dateUtils.ts`).
+- **Wetterradar-Kacheln & Redraws (GTK3 & Web-Vorschau):** 30-Sekunden-Cooldown mit automatischem Nachladen statt dauerhafter Negativ-Cache-Einträge, begrenzter 4-Worker-`ThreadPoolExecutor` in GTK3 und `requestAnimationFrame`-gebündeltes Canvas-Neuzeichnen im Web-Client (`weather.py`, `WeatherRadarCard.tsx`).
+
 ## [1.26.1] - 2026-12-31
 
 ### Behoben
