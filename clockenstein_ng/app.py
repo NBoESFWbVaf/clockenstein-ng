@@ -38,6 +38,8 @@ from .sync import (
     delete_caldav_event,
     delete_caldav_task,
     is_demo_placeholder_source,
+    merge_background_sync_items,
+    merge_pending_deletes,
     push_caldav_event,
     push_caldav_task,
     sync_source,
@@ -778,6 +780,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                 src["sync_status"] = "syncing"
         events_snapshot = copy.deepcopy(self.store.get("events", []))
         tasks_snapshot = copy.deepcopy(self.store.get("tasks", []))
+        pending_deletes_snapshot = {
+            s["id"]: copy.deepcopy(s.get("pending_deletes") or []) for s in target_sources
+        }
 
         def _worker() -> None:
             synced_count = 0
@@ -819,8 +824,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
             def _apply_on_main() -> bool:
                 self._remote_sync_running = False
+                active_source_ids: set[str] = set()
                 for idx, cur_src in enumerate(self.store.get("sources", [])):
                     sid = cur_src["id"]
+                    active_source_ids.add(sid)
                     if sid in updated_sources:
                         new_src = updated_sources[sid]
                         cur_src["sync_status"] = new_src.get("sync_status", "synced")
@@ -830,25 +837,45 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
                             cur_src["error_message"] = new_src["error_message"]
                         else:
                             cur_src.pop("error_message", None)
-                        cur_src["pending_deletes"] = new_src.get("pending_deletes", [])
+                        cur_src["pending_deletes"] = merge_pending_deletes(
+                            pending_deletes_snapshot.get(sid, []),
+                            list(cur_src.get("pending_deletes") or []),
+                            list(new_src.get("pending_deletes") or []),
+                        )
                         self.store["sources"][idx] = cur_src
 
                 if updated_events_by_source:
-                    synced_ids = set(updated_events_by_source.keys())
+                    synced_ids = set(updated_events_by_source.keys()) & active_source_ids
+                    current_events = self.store.get("events", [])
                     kept_events = [
-                        e for e in self.store.get("events", []) if e.get("calendar_id") not in synced_ids
+                        e for e in current_events if e.get("calendar_id") not in synced_ids
                     ]
                     for sid in synced_ids:
-                        kept_events.extend(updated_events_by_source[sid])
+                        kept_events.extend(
+                            merge_background_sync_items(
+                                sid,
+                                events_snapshot,
+                                current_events,
+                                updated_events_by_source[sid],
+                            )
+                        )
                     self.store["events"] = kept_events
 
                 if updated_tasks_by_source:
-                    synced_task_ids = set(updated_tasks_by_source.keys())
+                    synced_task_ids = set(updated_tasks_by_source.keys()) & active_source_ids
+                    current_tasks = self.store.get("tasks", [])
                     kept_tasks = [
-                        t for t in self.store.get("tasks", []) if t.get("calendar_id") not in synced_task_ids
+                        t for t in current_tasks if t.get("calendar_id") not in synced_task_ids
                     ]
                     for sid in synced_task_ids:
-                        kept_tasks.extend(updated_tasks_by_source[sid])
+                        kept_tasks.extend(
+                            merge_background_sync_items(
+                                sid,
+                                tasks_snapshot,
+                                current_tasks,
+                                updated_tasks_by_source[sid],
+                            )
+                        )
                     self.store["tasks"] = kept_tasks
 
                 self.persist_and_refresh()

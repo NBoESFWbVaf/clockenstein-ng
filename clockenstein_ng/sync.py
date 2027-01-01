@@ -1559,3 +1559,95 @@ def sync_source(
     if provider == "caldav":
         return sync_caldav_source(source, existing_events, tasks_in)
     return existing_events, tasks_in, 0, 0
+
+
+def _sync_item_identity_keys(item: dict[str, Any]) -> set[tuple[str, str]]:
+    keys: set[tuple[str, str]] = set()
+    item_id = str(item.get("id") or "").strip()
+    if item_id:
+        keys.add(("id", item_id))
+    rec_id = str(item.get("recurrence_id") or "").strip()
+    remote_href = str(item.get("remote_href") or "").strip()
+    if remote_href:
+        keys.add(("href", f"{remote_href}::{rec_id}"))
+    remote_uid = str(item.get("remote_uid") or "").strip()
+    if remote_uid:
+        keys.add(("uid", f"{remote_uid}::{rec_id}"))
+    return keys
+
+
+def merge_background_sync_items(
+    source_id: str,
+    snapshot_items: list[dict[str, Any]],
+    current_items: list[dict[str, Any]],
+    synced_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Fuehrt Hintergrund-Sync-Ergebnisse verlustfrei mit waehrend des Syncs erfolgten lokalen Aenderungen zusammen."""
+    snap_src = [i for i in snapshot_items if i.get("calendar_id") == source_id]
+    cur_src = [i for i in current_items if i.get("calendar_id") == source_id]
+
+    snap_by_id = {str(i["id"]): i for i in snap_src if i.get("id")}
+    cur_by_id = {str(i["id"]): i for i in cur_src if i.get("id")}
+
+    removed_keys: set[tuple[str, str]] = set()
+    for item_id, snap_item in snap_by_id.items():
+        if item_id not in cur_by_id:
+            removed_keys.update(_sync_item_identity_keys(snap_item))
+
+    local_overrides: list[dict[str, Any]] = []
+    override_keys: set[tuple[str, str]] = set()
+    for cur_item in cur_src:
+        item_id = str(cur_item.get("id") or "")
+        snap_item = snap_by_id.get(item_id) if item_id else None
+        if snap_item is None or cur_item != snap_item:
+            local_overrides.append(cur_item)
+            override_keys.update(_sync_item_identity_keys(cur_item))
+            if snap_item is not None:
+                override_keys.update(_sync_item_identity_keys(snap_item))
+
+    merged: list[dict[str, Any]] = []
+    for s_item in synced_items:
+        if s_item.get("calendar_id") != source_id:
+            continue
+        s_keys = _sync_item_identity_keys(s_item)
+        if s_keys & removed_keys:
+            continue
+        if s_keys & override_keys:
+            continue
+        merged.append(s_item)
+
+    merged.extend(local_overrides)
+    return merged
+
+
+def _pending_delete_key(item: dict[str, Any]) -> tuple[str, str]:
+    return (
+        str(item.get("remote_href") or "").strip(),
+        str(item.get("remote_uid") or "").strip(),
+    )
+
+
+def merge_pending_deletes(
+    snapshot_deletes: list[dict[str, Any]],
+    current_deletes: list[dict[str, Any]],
+    synced_deletes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Erhaelt waehrend eines laufenden Syncs lokal neu eingereihte pending_deletes."""
+    snap_keys = {_pending_delete_key(d) for d in snapshot_deletes if isinstance(d, dict)}
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in synced_deletes:
+        if not isinstance(item, dict):
+            continue
+        k = _pending_delete_key(item)
+        if k != ("", "") and k not in seen:
+            seen.add(k)
+            merged.append(item)
+    for item in current_deletes:
+        if not isinstance(item, dict):
+            continue
+        k = _pending_delete_key(item)
+        if k != ("", "") and k not in snap_keys and k not in seen:
+            seen.add(k)
+            merged.append(item)
+    return merged
