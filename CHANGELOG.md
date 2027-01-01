@@ -7,6 +7,11 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-31
+
+### Behoben
+- **GTK3-Absturz/Warnung beim Ansichts- oder Einstellungswechsel (`calendar_views.py`):** Der `GLib.idle_add`-Scroll-Callback in der Wochen-/Tagesansicht (sowie die Idle-Callbacks für Jahresansicht und Dialog-Revealer) werden beim Zerstören des Widgets nun sauber per `GLib.source_remove` abgebrochen und prüfen `in_destruction()` sowie `vadj is not None`, sodass `gtk_range_get_adjustment: assertion 'GTK_IS_RANGE (range)' failed` und `AttributeError: 'NoneType' object has no attribute 'set_value'` nicht mehr auftreten.
+
 ## [1.26.0] - 2026-12-31
 
 ### Hinzugefügt

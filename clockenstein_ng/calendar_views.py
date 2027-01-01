@@ -428,7 +428,15 @@ class TimelineCanvas(Gtk.DrawingArea):
 
         start_t = time.monotonic()
         duration_s = max(0.05, duration_ms / 1000.0)
-        vadj = self.scrolled_window.get_vadjustment() if self.scrolled_window is not None else None
+        vadj = (
+            self.scrolled_window.get_vadjustment()
+            if (
+                self.scrolled_window is not None
+                and not self.scrolled_window.in_destruction()
+                and self.scrolled_window.get_parent() is not None
+            )
+            else None
+        )
         start_scroll = vadj.get_value() if vadj is not None else 0.0
         if collapse:
             target_scroll = 0.0
@@ -1275,11 +1283,17 @@ class CalendarViewsWidget(Gtk.Box):
             month_cards.append(card)
             grid.attach(card, month_idx % initial_cols, month_idx // initial_cols, 1, 1)
 
-        layout_state = {"cols": initial_cols, "queued": 0}
+        layout_state = {"cols": initial_cols, "queued": 0, "idle_id": 0, "alive": True}
 
         def apply_year_columns(new_cols: int) -> bool:
             layout_state["queued"] = 0
-            if grid.get_parent() is None or layout_state["cols"] == new_cols:
+            layout_state["idle_id"] = 0
+            if (
+                not layout_state["alive"]
+                or grid.in_destruction()
+                or grid.get_parent() is None
+                or layout_state["cols"] == new_cols
+            ):
                 return False
             layout_state["cols"] = new_cols
             for c in month_cards:
@@ -1292,14 +1306,24 @@ class CalendarViewsWidget(Gtk.Box):
             return False
 
         def on_year_size_allocate(_widget: Gtk.Widget, alloc: Gdk.Rectangle) -> None:
-            if alloc.width <= 1:
+            if not layout_state["alive"] or alloc.width <= 1:
                 return
             avail_w = max(0, alloc.width - 18)
             new_cols = calc_cols(avail_w)
             if new_cols != layout_state["cols"] and layout_state["queued"] != new_cols:
+                if layout_state["idle_id"]:
+                    GLib.source_remove(layout_state["idle_id"])
+                    layout_state["idle_id"] = 0
                 layout_state["queued"] = new_cols
-                GLib.idle_add(apply_year_columns, new_cols)
+                layout_state["idle_id"] = GLib.idle_add(apply_year_columns, new_cols)
 
+        def on_year_destroy(*_args: Any) -> None:
+            layout_state["alive"] = False
+            if layout_state["idle_id"]:
+                GLib.source_remove(layout_state["idle_id"])
+                layout_state["idle_id"] = 0
+
+        scrolled.connect("destroy", on_year_destroy)
         scrolled.connect("size-allocate", on_year_size_allocate)
         scrolled.add(grid)
         return scrolled
@@ -1805,9 +1829,33 @@ class CalendarViewsWidget(Gtk.Box):
         scrolled.add(scroll_body)
         timeline_col.pack_start(scrolled, True, True, 0)
 
-        # Automatisch zur Arbeitszeit scrollen (oder ganz oben, wenn eingeklappt)
+        # Automatisch zur Arbeitszeit scrollen (oder ganz oben, wenn eingeklappt);
+        # Idle-Quelle bei Zerstoerung des ScrolledWindow sauber abbrechen.
         target_y = 0 if collapsed else max(0, (work_start - 1) * HOUR_HEIGHT)
-        GLib.idle_add(lambda: scrolled.get_vadjustment().set_value(target_y) or False)
+        scroll_alive = [True]
+        scroll_idle_id = [0]
+
+        def _apply_initial_scroll() -> bool:
+            scroll_idle_id[0] = 0
+            if (
+                not scroll_alive[0]
+                or scrolled.in_destruction()
+                or scrolled.get_parent() is None
+            ):
+                return False
+            vadj = scrolled.get_vadjustment()
+            if vadj is not None:
+                vadj.set_value(target_y)
+            return False
+
+        def _cancel_initial_scroll(*_args: Any) -> None:
+            scroll_alive[0] = False
+            if scroll_idle_id[0]:
+                GLib.source_remove(scroll_idle_id[0])
+                scroll_idle_id[0] = 0
+
+        scrolled.connect("destroy", _cancel_initial_scroll)
+        scroll_idle_id[0] = GLib.idle_add(_apply_initial_scroll)
 
         main_box.pack_start(timeline_col, True, True, 0)
 

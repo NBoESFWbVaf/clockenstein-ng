@@ -1,3 +1,12 @@
+clockenstein-ng (1.26.1-1) unstable; urgency=medium
+
+  * GTK3-Kalenderansicht: Idle-Callbacks fuer Scroll-Position, Jahreslayout
+    und Dialog-Revealer werden bei Widget-Zerstoerung sauber per
+    GLib.source_remove abgebrochen (behebt Gtk-CRITICAL gtk_range_get_adjustment
+    und AttributeError auf NoneType.set_value beim Ansichts-/Einstellungswechsel).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 01:05:00 +0100
+
 clockenstein-ng (1.26.0-1) unstable; urgency=medium
 
   * Monatskalender (GTK3 & Web-Vorschau): Optionale Mondphasen-Symbole in der

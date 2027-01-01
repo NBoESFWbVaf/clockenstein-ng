@@ -868,7 +868,21 @@ def _mount_slide_revealer(dialog: Gtk.Dialog, inner_box: Gtk.Widget, duration_ms
     revealer.set_reveal_child(False)
     revealer.add(inner_box)
     content.pack_start(revealer, True, True, 0)
-    GLib.idle_add(lambda: revealer.set_reveal_child(True) or False)
+    idle_id = [0]
+
+    def _reveal_on_idle() -> bool:
+        idle_id[0] = 0
+        if not revealer.in_destruction() and revealer.get_parent() is not None:
+            revealer.set_reveal_child(True)
+        return False
+
+    def _cancel_reveal(*_args: Any) -> None:
+        if idle_id[0]:
+            GLib.source_remove(idle_id[0])
+            idle_id[0] = 0
+
+    revealer.connect("destroy", _cancel_reveal)
+    idle_id[0] = GLib.idle_add(_reveal_on_idle)
     return revealer
 
 
