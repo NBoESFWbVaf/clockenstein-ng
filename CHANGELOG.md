@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.28.0] - 2027-01-01
+
+### Hinzugefügt
+- **Adressbuch-Modul (GTK3 & Web-Vorschau, standardmäßig aus):** Eigenständige Kontaktverwaltung mit Master-Detail-Ansicht, Gruppen/Kategorien, Favoriten, A–Z-Sortierung, Mehrfach-E-Mail-/Telefon-/Adressfeldern, Geburtstag, Webseite, Notizen, 1-Klick-Kopieren, **vCard 3.0/4.0 (`.vcf`)-Import/Export** sowie **Nextcloud-CardDAV-Zwei-Wege-Synchronisation** (inkl. automatischer Adressbuch-Erkennung und Passwort-Ablage im Linux-Schlüsselbund). Über die Einstellungen unabhängig zuschaltbar.
+- **Notizen- & Tagesjournal-Modul (GTK3 & Web-Vorschau, standardmäßig aus):** Kombiniertes Markdown-Notizmodul mit Kategorien, Tags, Anheften/Favoriten, Volltextsuche, sicherer Live-Vorschau mit direkt anklickbaren Checklisten (`- [ ]` / `- [x]`), umschaltbarem **Tagesjournal** inkl. *Heutige Tagesnotiz*, **Markdown (`.md`) + YAML-Frontmatter Import/Export** sowie **Nextcloud Notes REST API v1 Zwei-Wege-Synchronisation**. Über die Einstellungen unabhängig zuschaltbar.
+
 ## [1.27.0] - 2027-01-01
 
 ### Hinzugefügt

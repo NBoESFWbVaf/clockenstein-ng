@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   AlarmClock,
+  BookUser,
   Calendar as CalendarIcon,
   CheckSquare,
   ChevronLeft,
@@ -9,6 +10,7 @@ import {
   Download,
   Globe,
   LayoutGrid,
+  NotebookPen,
 } from 'lucide-react';
 import { ModuleSettings, WorkspaceSection } from '../types/clockenstein';
 import { APP_VERSION } from '../version';
@@ -29,6 +31,8 @@ interface SidebarProps {
   modules: ModuleSettings;
   openTasksCount: number;
   openDeckCardsCount: number;
+  contactsCount: number;
+  notesCount: number;
   activeAlarmsCount: number;
   weatherCurrentTemp?: string;
   eventDateKeys: Set<string>;
@@ -49,6 +53,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   modules,
   openTasksCount,
   openDeckCardsCount,
+  contactsCount,
+  notesCount,
   activeAlarmsCount,
   weatherCurrentTemp,
   eventDateKeys,
@@ -111,6 +117,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
             label: 'Deck Kanban',
             icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
             meta: openDeckCardsCount > 0 ? String(openDeckCardsCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.contacts
+      ? [
+          {
+            id: 'contacts' as WorkspaceSection,
+            label: 'Adressbuch',
+            icon: <BookUser className="w-4 h-4 shrink-0" />,
+            meta: contactsCount > 0 ? String(contactsCount) : undefined,
+          },
+        ]
+      : []),
+    ...(modules.notes
+      ? [
+          {
+            id: 'notes' as WorkspaceSection,
+            label: 'Notizen',
+            icon: <NotebookPen className="w-4 h-4 shrink-0" />,
+            meta: notesCount > 0 ? String(notesCount) : undefined,
           },
         ]
       : []),

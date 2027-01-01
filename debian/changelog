@@ -1,3 +1,16 @@
+clockenstein-ng (1.28.0-1) unstable; urgency=medium
+
+  * Adressbuch-Modul (GTK3 & Web-Vorschau, standardmaessig aus):
+    Master-Detail-Kontaktverwaltung mit Gruppen, Favoriten, 1-Klick-Kopieren,
+    vCard-3.0/4.0-Import/Export (.vcf) und Nextcloud-CardDAV-Zwei-Wege-Sync
+    (Passwort-Speicherung im Linux-Schluesselbund).
+  * Notizen- & Tagesjournal-Modul (GTK3 & Web-Vorschau, standardmaessig aus):
+    Markdown-Notizen mit Kategorien, Tags, Anheften, sicherer Live-Vorschau,
+    direkt anklickbaren Checklisten, Tagesjournal, .md-Import/Export mit
+    Frontmatter sowie Nextcloud-Notes-REST-API-v1-Zwei-Wege-Sync.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 11:30:00 +0100
+
 clockenstein-ng (1.27.0-1) unstable; urgency=medium
 
   * Schaltjahr-Hinweis im Jahreskalender (GTK3 & Web-Vorschau): Optionale

@@ -3,6 +3,10 @@ import {
   AppSettings,
   CalendarEvent,
   CalendarSource,
+  ContactItem,
+  ContactSource,
+  NoteItem,
+  NoteSource,
   TaskItem,
   WeatherLocation,
   WorldClockCity,
@@ -581,6 +585,151 @@ export function createInitialWeatherLocations(): WeatherLocation[] {
   ];
 }
 
+export function createInitialContactSources(): ContactSource[] {
+  return [
+    {
+      id: 'csrc_local',
+      name: 'Lokales Adressbuch',
+      provider: 'local',
+      syncStatus: 'local',
+    },
+  ];
+}
+
+export function createInitialContacts(): ContactItem[] {
+  const nowIso = new Date().toISOString();
+  return [
+    {
+      id: 'cnt_anna_bergmann',
+      sourceId: 'csrc_local',
+      uid: 'clockenstein-cnt-anna-bergmann@local',
+      firstName: 'Anna',
+      lastName: 'Bergmann',
+      displayName: 'Anna Bergmann',
+      organization: 'Nordlicht Werkstätten GmbH',
+      jobTitle: 'Projektleitung',
+      emails: [{ type: 'work', value: 'a.bergmann@nordlicht-werkstaetten.de' }],
+      phones: [
+        { type: 'mobile', value: '+49 170 4829103' },
+        { type: 'work', value: '+49 30 9018240' },
+      ],
+      addresses: [
+        {
+          type: 'work',
+          street: 'Torstraße 118',
+          postalCode: '10119',
+          city: 'Berlin',
+          country: 'Deutschland',
+        },
+      ],
+      birthday: '1988-05-14',
+      website: 'https://nordlicht-werkstaetten.de',
+      groups: ['Arbeit', 'Projekt'],
+      notes: 'Bevorzugt kurze Abstimmungen am Vormittag.',
+      favorite: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'cnt_lukas_weber',
+      sourceId: 'csrc_local',
+      uid: 'clockenstein-cnt-lukas-weber@local',
+      firstName: 'Lukas',
+      lastName: 'Weber',
+      displayName: 'Lukas Weber',
+      organization: 'Praxis am Park',
+      jobTitle: 'Hausarzt',
+      emails: [{ type: 'work', value: 'termin@praxis-am-park.example' }],
+      phones: [{ type: 'work', value: '+49 40 2841900' }],
+      addresses: [
+        {
+          type: 'work',
+          street: 'Parkallee 22',
+          postalCode: '20144',
+          city: 'Hamburg',
+          country: 'Deutschland',
+        },
+      ],
+      groups: ['Gesundheit'],
+      notes: 'Sprechzeiten Mo–Fr 08:00–12:30 Uhr, Di & Do auch nachmittags.',
+      favorite: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'cnt_clara_hoffmann',
+      sourceId: 'csrc_local',
+      uid: 'clockenstein-cnt-clara-hoffmann@local',
+      firstName: 'Clara',
+      lastName: 'Hoffmann',
+      displayName: 'Clara Hoffmann',
+      emails: [{ type: 'home', value: 'clara.hoffmann@posteo.example' }],
+      phones: [{ type: 'mobile', value: '+49 151 77420911' }],
+      addresses: [
+        {
+          type: 'home',
+          street: 'Lindenweg 7',
+          postalCode: '04109',
+          city: 'Leipzig',
+          country: 'Deutschland',
+        },
+      ],
+      birthday: '1991-11-03',
+      groups: ['Familie & Freunde'],
+      notes: 'Gemeinsame Wanderung im Herbst planen.',
+      favorite: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+}
+
+export function createInitialNoteSources(): NoteSource[] {
+  return [
+    {
+      id: 'nsrc_local',
+      name: 'Lokale Notizen',
+      provider: 'local',
+      syncStatus: 'local',
+    },
+  ];
+}
+
+export function createInitialNotes(): NoteItem[] {
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const nowIso = now.toISOString();
+  return [
+    {
+      id: 'note_welcome_checklist',
+      sourceId: 'nsrc_local',
+      title: 'Willkommen in den Notizen',
+      content:
+        '# Schnellstart\n\nHier lassen sich **Markdown-Notizen**, Kategorien, Tags und anklickbare Checklisten lokal verwalten – oder direkt mit **Nextcloud Notes** abgleichen.\n\n- [x] Notizen-Modul in den Einstellungen aktiviert\n- [ ] Erste eigene Kategorie anlegen\n- [ ] Checklisten-Eintrag direkt in der Vorschau abhaken\n- [ ] Bei Bedarf als `.md`-Datei exportieren\n\n> Tipp: Über den Umschalter oben links lässt sich jederzeit zwischen *Notizen* und *Tagesjournal* wechseln.',
+      category: 'Allgemein',
+      tags: ['einstieg', 'checkliste'],
+      pinned: true,
+      favorite: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'note_journal_today',
+      sourceId: 'nsrc_local',
+      title: `Tagesnotiz ${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()}`,
+      content:
+        '## Fokus heute\n\n- [ ] Wichtigste Aufgabe des Tages festlegen\n- [ ] Offene Rückmeldungen prüfen\n- [ ] Kurze Notizen zum Tagesabschluss festhalten\n\n## Gedanken & Notizen\n\nRuhiger Start in den Tag.',
+      category: 'Tagesjournal',
+      tags: ['journal', 'fokus'],
+      pinned: false,
+      favorite: false,
+      journalDate: todayKey,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   preferGtk3Theme: true,
@@ -607,6 +756,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modules: {
     tasks: true,
     deck: true,
+    contacts: false,
+    notes: false,
     weather: false,
     clocks: true,
     worldclock: true,

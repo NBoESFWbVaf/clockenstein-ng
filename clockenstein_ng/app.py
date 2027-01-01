@@ -20,10 +20,12 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import __app_id__, __app_name__, __version__
 from .calendar_views import CalendarViewsWidget, SidebarMiniCalendar
+from .contacts_workspace import ContactsPage
 from .daemon import send_desktop_notification
 from .deck_workspace import DeckKanbanPage
 from .dialogs import SettingsPage, open_event_editor_dialog, open_quick_add_dialog
 from .ics import touch_sync_metadata
+from .notes_workspace import NotesPage
 from .storage import (
     GERMAN_MONTHS,
     default_store,
@@ -53,6 +55,8 @@ SECTION_TITLES = {
     "calendar": "Kalender",
     "tasks": "Aufgaben & Zeitblockung",
     "deck": "Deck Kanban",
+    "contacts": "Adressbuch",
+    "notes": "Notizen & Tagesjournal",
     "clocks": "Wecker & Fokus-Timer",
     "worldclock": "Weltzeituhr & Zeitzonen-Planer",
     "weather": "Wetter & Vorhersage",
@@ -250,6 +254,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             ("calendar", "Kalender", "x-office-calendar-symbolic"),
             ("tasks", "Aufgaben", "emblem-ok-symbolic"),
             ("deck", "Deck Kanban", "view-grid-symbolic"),
+            ("contacts", "Adressbuch", "x-office-address-book-symbolic"),
+            ("notes", "Notizen", "accessories-text-editor-symbolic"),
             ("clocks", "Wecker & Timer", "alarm-symbolic"),
             ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
             ("weather", "Wetter", "weather-few-clouds-symbolic"),
@@ -384,6 +390,16 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.deck_boards_slot.pack_start(
             self.deck_page.get_boards_sidebar_widget(), True, True, 0
         )
+        self.contacts_page = ContactsPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_open_settings=self._open_settings_tab,
+        )
+        self.notes_page = NotesPage(
+            get_store=lambda: self.store,
+            on_mutate=self.persist_and_refresh,
+            on_open_settings=self._open_settings_tab,
+        )
         self.clocks_page = ClocksPage(
             get_store=lambda: self.store,
             on_mutate=self.persist_and_refresh,
@@ -415,6 +431,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.stack.add_named(self.calendar_views, "calendar")
         self.stack.add_named(self.tasks_page, "tasks")
         self.stack.add_named(self.deck_page, "deck")
+        self.stack.add_named(self.contacts_page, "contacts")
+        self.stack.add_named(self.notes_page, "notes")
         self.stack.add_named(self.clocks_page, "clocks")
         self.stack.add_named(self.world_clock_page, "worldclock")
         self.stack.add_named(self.weather_page, "weather")
@@ -493,13 +511,15 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
     def _sync_module_visibility(self) -> None:
         mods = self.store["settings"].get("modules", {})
-        for mod_key in ("tasks", "deck", "clocks", "worldclock", "weather"):
-            enabled = bool(mods.get(mod_key, mod_key != "weather"))
+        optional_default_off = ("weather", "contacts", "notes")
+        all_mods = ("tasks", "deck", "contacts", "notes", "clocks", "worldclock", "weather")
+        for mod_key in all_mods:
+            enabled = bool(mods.get(mod_key, mod_key not in optional_default_off))
             row = self.nav_rows.get(mod_key)
             if row is not None:
                 row.set_visible(enabled)
-        if self.active_section in ("tasks", "deck", "clocks", "worldclock", "weather") and not bool(
-            mods.get(self.active_section, self.active_section != "weather")
+        if self.active_section in all_mods and not bool(
+            mods.get(self.active_section, self.active_section not in optional_default_off)
         ):
             self.switch_section("calendar")
 
@@ -517,6 +537,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         for offset, cal in self.mini_calendars:
             cal.set_visible(cal_count == 3 or offset == 0)
 
+    def _open_settings_tab(self, tab_id: str) -> None:
+        self.switch_section("settings")
+        self.settings_page.select_tab(tab_id)
+
     def open_settings(self) -> None:
         if self.active_section == "settings":
             self.switch_section("calendar")
@@ -533,6 +557,10 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.active_section = section_id
         if section_id == "settings":
             self.settings_page.refresh()
+        elif section_id == "contacts":
+            self.contacts_page.refresh()
+        elif section_id == "notes":
+            self.notes_page.refresh()
         elif section_id == "weather":
             self.weather_page.refresh()
             self.weather_page.refresh_active_location(force=False)
@@ -716,10 +744,16 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         open_tasks = sum(1 for t in self.store.get("tasks", []) if not t.get("completed"))
         active_alarms = sum(1 for a in self.store.get("alarms", []) if a.get("enabled"))
         open_deck_cards = self.deck_page.get_open_card_count() if hasattr(self, "deck_page") else 0
+        contacts_count = len(self.store.get("contacts") or [])
+        notes_count = len(self.store.get("notes") or [])
 
         self.nav_badges["tasks"].set_text(str(open_tasks) if open_tasks else "")
         if "deck" in self.nav_badges:
             self.nav_badges["deck"].set_text(str(open_deck_cards) if open_deck_cards else "")
+        if "contacts" in self.nav_badges:
+            self.nav_badges["contacts"].set_text(str(contacts_count) if contacts_count else "")
+        if "notes" in self.nav_badges:
+            self.nav_badges["notes"].set_text(str(notes_count) if notes_count else "")
         self.nav_badges["clocks"].set_text(str(active_alarms) if active_alarms else "")
         if "weather" in self.nav_badges and hasattr(self, "weather_page"):
             snap = self.weather_page.get_default_snapshot()
@@ -1425,6 +1459,8 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
         self.calendar_views.set_weather_snapshot(self.weather_page.get_default_snapshot())
         self.calendar_views.render(self.store, self.view_mode, self.selected_date)
         self.tasks_page.refresh()
+        self.contacts_page.refresh()
+        self.notes_page.refresh()
         self.clocks_page.refresh()
         self.world_clock_page.refresh()
         self.weather_page.refresh()

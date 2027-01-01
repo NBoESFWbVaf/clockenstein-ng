@@ -11,7 +11,8 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from .ics import (
     derive_attachment_label,
@@ -37,6 +38,12 @@ from .storage import (
     generate_random_test_events,
     parse_dt,
     parse_german_quick_add,
+)
+from .contacts_notes_io import (
+    discover_carddav_addressbooks,
+    sync_carddav_source,
+    sync_nextcloud_notes_source,
+    test_nextcloud_notes_connection,
 )
 from .sync import (
     SyncError,
@@ -1650,7 +1657,7 @@ class SettingsPage(Gtk.Box):
         self._tab_rows: dict[str, Gtk.ListBoxRow] = {}
 
         tab_defs = [
-            ("modules", "Module", "Aufgaben, Deck, Wecker, Weltzeit, Wetter", "preferences-other-symbolic"),
+            ("modules", "Module", "Aufgaben, Deck, Adressbuch, Notizen, Wetter", "preferences-other-symbolic"),
             (
                 "appearance",
                 "Theme & Darstellung",
@@ -1658,12 +1665,15 @@ class SettingsPage(Gtk.Box):
                 "preferences-desktop-theme-symbolic",
             ),
             ("calendars", "Kalenderauswahl", "Quellen, Nextcloud, .ics", "x-office-calendar-symbolic"),
+            ("contacts_sync", "Adressbuch & CardDAV", "Nextcloud CardDAV, Konten", "x-office-address-book-symbolic"),
+            ("notes_sync", "Notizen & Nextcloud", "Nextcloud Notes REST API", "accessories-text-editor-symbolic"),
             ("weather", "Wetter", "Orte, Warnungen, Einheit", "weather-few-clouds-symbolic"),
         ]
+        optional_tabs = {"weather", "contacts_sync", "notes_sync"}
         for tab_id, label, sub, icon_name in tab_defs:
             row = Gtk.ListBoxRow()
             row.tab_id = tab_id  # type: ignore[attr-defined]
-            if tab_id == "weather":
+            if tab_id in optional_tabs:
                 row.set_no_show_all(True)
             hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             hbox.set_margin_top(4)
@@ -1684,7 +1694,7 @@ class SettingsPage(Gtk.Box):
             hbox.pack_start(ic, False, False, 0)
             hbox.pack_start(tbox, True, True, 0)
             row.add(hbox)
-            if tab_id == "weather":
+            if tab_id in optional_tabs:
                 hbox.show_all()
             self._tab_rows[tab_id] = row
             self._tab_list.add(row)
@@ -1704,6 +1714,8 @@ class SettingsPage(Gtk.Box):
         self._build_modules_tab()
         self._build_appearance_tab()
         self._build_calendars_tab()
+        self._build_contacts_sync_tab()
+        self._build_notes_sync_tab()
         self._build_weather_tab()
 
         self._tab_list.select_row(self._tab_rows["modules"])
@@ -1713,14 +1725,27 @@ class SettingsPage(Gtk.Box):
     def _on_destroy(self, *_args: Any) -> None:
         self._alive = False
 
+    def select_tab(self, tab_id: str) -> None:
+        row = self._tab_rows.get(tab_id)
+        if row is not None and row.get_visible():
+            self._tab_list.select_row(row)
+            self._stack.set_visible_child_name(tab_id)
+
     def _sync_weather_tab_visibility(self) -> None:
-        weather_enabled = bool(self._get_store()["settings"].get("modules", {}).get("weather", False))
-        w_row = self._tab_rows.get("weather")
-        if w_row is not None:
-            w_row.set_visible(weather_enabled)
-        if not weather_enabled and self._stack.get_visible_child_name() == "weather":
-            self._tab_list.select_row(self._tab_rows["modules"])
-            self._stack.set_visible_child_name("modules")
+        mods = self._get_store()["settings"].get("modules", {})
+        tab_flags = {
+            "weather": bool(mods.get("weather", False)),
+            "contacts_sync": bool(mods.get("contacts", False)),
+            "notes_sync": bool(mods.get("notes", False)),
+        }
+        active_tab = self._stack.get_visible_child_name()
+        for tab_id, enabled in tab_flags.items():
+            row = self._tab_rows.get(tab_id)
+            if row is not None:
+                row.set_visible(enabled)
+            if not enabled and active_tab == tab_id:
+                self._tab_list.select_row(self._tab_rows["modules"])
+                self._stack.set_visible_child_name("modules")
 
     def _on_tab_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row is None:
@@ -1751,7 +1776,7 @@ class SettingsPage(Gtk.Box):
         m_hdr.set_markup("<big><b>Zuschaltbare Module</b></big>")
         m_hdr.set_xalign(0.0)
         m_sub = Gtk.Label(
-            label="Das Wettermodul ist standardmäßig deaktiviert und blendet bei Aktivierung einen eigenen Einstellungsreiter ein. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten."
+            label="Adressbuch, Notizen und Wetter sind standardmäßig deaktiviert und blenden bei Aktivierung eigene Einstellungsreiter ein. Deaktivierte Module werden aus der Seitenleiste ausgeblendet; bestehende Einträge bleiben erhalten."
         )
         m_sub.set_xalign(0.0)
         m_sub.set_line_wrap(True)
@@ -1775,6 +1800,16 @@ class SettingsPage(Gtk.Box):
                 "deck",
                 "Deck Kanban (Nextcloud Deck)",
                 "Kanban-Boards mit Spalten, WIP-Splits („Zu klären“), Spaltengruppe, Markdown-Editor, Suche & GOA-Sync.",
+            ),
+            (
+                "contacts",
+                "Adressbuch",
+                "Kontaktverwaltung mit Gruppen, Favoriten, vCard-Import/Export (.vcf) und Nextcloud-CardDAV-Abgleich (standardmäßig aus).",
+            ),
+            (
+                "notes",
+                "Notizen & Tagesjournal",
+                "Markdown-Notizen mit Kategorien, Tags, anklickbaren Checklisten, Tagesjournal, .md-Export und Nextcloud-Notes-Abgleich (standardmäßig aus).",
             ),
             (
                 "clocks",
@@ -1819,7 +1854,7 @@ class SettingsPage(Gtk.Box):
 
             sw = Gtk.Switch()
             sw.set_valign(Gtk.Align.CENTER)
-            sw.set_active(bool(cur_modules.get(mod_key, mod_key != "weather")))
+            sw.set_active(bool(cur_modules.get(mod_key, mod_key not in ("weather", "contacts", "notes"))))
             sw.connect("notify::active", on_module_switched, mod_key)
             self._mod_switches[mod_key] = sw
             row.pack_end(sw, False, False, 0)
@@ -3063,7 +3098,7 @@ class SettingsPage(Gtk.Box):
             settings = store["settings"]
             mods = settings.get("modules", {})
             for mk, sw in self._mod_switches.items():
-                sw.set_active(bool(mods.get(mk, mk != "weather")))
+                sw.set_active(bool(mods.get(mk, mk not in ("weather", "contacts", "notes"))))
             self._theme_combo.set_active_id(settings.get("theme", "system"))
             self._gtk3_prio_switch.set_active(bool(settings.get("prefer_gtk3_theme", True)))
             cnt = 1 if int(settings.get("sidebar_calendar_count", 3)) == 1 else 3
@@ -3204,9 +3239,416 @@ class SettingsPage(Gtk.Box):
 
                 self._sources_list.add(row)
             self._sources_list.show_all()
+            self._refresh_contacts_sources_list()
+            self._refresh_notes_sources_list()
             self.sync_form_visibility()
         finally:
             self._updating = False
+
+    # ------------------------------------------------------------------
+    # REITER: ADRESSBUCH & CARDDAV
+    # ------------------------------------------------------------------
+    def _build_contacts_sync_tab(self) -> None:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        hdr = Gtk.Label()
+        hdr.set_markup("<big><b>Adressbuch &amp; CardDAV</b></big>")
+        hdr.set_xalign(0.0)
+        sub = Gtk.Label(
+            label=f"Verbinden Sie Nextcloud- oder Standard-CardDAV-Adressbücher für Zwei-Wege-Synchronisation. Passwörter werden sicher gespeichert ({get_secret_backend_label()})."
+        )
+        sub.set_xalign(0.0)
+        sub.set_line_wrap(True)
+        sub.get_style_context().add_class("dim-label")
+        page.pack_start(hdr, False, False, 0)
+        page.pack_start(sub, False, False, 0)
+
+        self._contacts_sync_status = Gtk.Label(label="")
+        self._contacts_sync_status.set_xalign(0.0)
+        self._contacts_sync_status.set_line_wrap(True)
+        page.pack_start(self._contacts_sync_status, False, False, 0)
+
+        src_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        src_panel.get_style_context().add_class("cn-panel")
+        slbl = Gtk.Label()
+        slbl.set_markup("<b>Konfigurierte Adressbücher</b>")
+        slbl.set_xalign(0.0)
+        src_panel.pack_start(slbl, False, False, 0)
+        self._contact_sources_list = Gtk.ListBox()
+        self._contact_sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        src_panel.pack_start(self._contact_sources_list, False, False, 0)
+        page.pack_start(src_panel, False, False, 0)
+
+        form_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        form_panel.get_style_context().add_class("cn-panel")
+        flbl = Gtk.Label()
+        flbl.set_markup("<b>CardDAV-Konto hinzufügen (z. B. Nextcloud)</b>")
+        flbl.set_xalign(0.0)
+        form_panel.pack_start(flbl, False, False, 0)
+
+        grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        self._cdav_url_entry = Gtk.Entry()
+        self._cdav_url_entry.set_placeholder_text("https://cloud.beispiel.de")
+        self._cdav_url_entry.set_hexpand(True)
+        self._cdav_user_entry = Gtk.Entry()
+        self._cdav_user_entry.set_placeholder_text("Benutzername")
+        self._cdav_user_entry.set_hexpand(True)
+        self._cdav_pass_entry = Gtk.Entry()
+        self._cdav_pass_entry.set_visibility(False)
+        self._cdav_pass_entry.set_placeholder_text("App-Passwort")
+        self._cdav_pass_entry.set_hexpand(True)
+
+        for idx, (label_txt, widget) in enumerate(
+            [
+                ("Server-URL", self._cdav_url_entry),
+                ("Benutzername", self._cdav_user_entry),
+                ("App-Passwort", self._cdav_pass_entry),
+            ]
+        ):
+            l = Gtk.Label(label=label_txt)
+            l.set_xalign(0.0)
+            grid.attach(l, 0, idx, 1, 1)
+            grid.attach(widget, 1, idx, 1, 1)
+        form_panel.pack_start(grid, False, False, 0)
+
+        self._cdav_add_btn = Gtk.Button.new_with_label("Adressbücher suchen & verbinden")
+        self._cdav_add_btn.get_style_context().add_class("cn-primary-btn")
+        self._cdav_add_btn.set_halign(Gtk.Align.START)
+        self._cdav_add_btn.connect("clicked", self._on_add_carddav_clicked)
+        form_panel.pack_start(self._cdav_add_btn, False, False, 0)
+
+        page.pack_start(form_panel, False, False, 0)
+        self._stack.add_named(self._wrap_scrollable_page(page), "contacts_sync")
+
+    def _refresh_contacts_sources_list(self) -> None:
+        if not hasattr(self, "_contact_sources_list"):
+            return
+        for child in self._contact_sources_list.get_children():
+            self._contact_sources_list.remove(child)
+        store = self._get_store()
+        sources = store.get("contact_sources") or []
+        contacts = store.get("contacts") or []
+        for src in sources:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.set_border_width(8)
+            cnt = sum(1 for c in contacts if c.get("source_id") == src.get("id"))
+            prov = "CardDAV" if src.get("provider") == "carddav" else "Lokal"
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tl = Gtk.Label()
+            tl.set_markup(f"<b>{GLib.markup_escape_text(str(src.get('name', 'Adressbuch')))}</b>")
+            tl.set_xalign(0.0)
+            ml = Gtk.Label(label=f"{prov} · {cnt} Kontakte" + (f" · {src.get('remote_url')}" if src.get("remote_url") else ""))
+            ml.set_xalign(0.0)
+            ml.set_ellipsize(Pango.EllipsizeMode.END)
+            ml.get_style_context().add_class("dim-label")
+            info.pack_start(tl, False, False, 0)
+            info.pack_start(ml, False, False, 0)
+            row.pack_start(info, True, True, 0)
+            if src.get("provider") == "carddav":
+                sync_b = Gtk.Button.new_with_label("Abgleichen")
+                sync_b.connect("clicked", self._on_sync_single_carddav, str(src["id"]))
+                rm_b = Gtk.Button.new_with_label("Entfernen")
+                rm_b.connect("clicked", self._on_remove_contact_source, str(src["id"]))
+                row.pack_end(rm_b, False, False, 0)
+                row.pack_end(sync_b, False, False, 0)
+            self._contact_sources_list.add(row)
+        self._contact_sources_list.show_all()
+
+    def _on_add_carddav_clicked(self, *_args: Any) -> None:
+        raw_url = self._cdav_url_entry.get_text().strip()
+        username = self._cdav_user_entry.get_text().strip()
+        password = self._cdav_pass_entry.get_text()
+        try:
+            clean_url = validate_remote_url(raw_url)
+        except SyncError as exc:
+            self._contacts_sync_status.set_text(str(exc))
+            return
+        self._cdav_add_btn.set_sensitive(False)
+        self._contacts_sync_status.set_text("Suche CardDAV-Adressbücher…")
+
+        def worker() -> None:
+            try:
+                found = discover_carddav_addressbooks(clean_url, username, password)
+
+                def finish() -> bool:
+                    if not self._alive:
+                        return False
+                    self._cdav_add_btn.set_sensitive(True)
+                    store = self._get_store()
+                    sources = store.setdefault("contact_sources", [])
+                    existing_urls = {str(s.get("remote_url") or "").rstrip("/") for s in sources}
+                    added = 0
+                    for book in found:
+                        b_url = str(book["remote_url"]).rstrip("/")
+                        if b_url in existing_urls:
+                            continue
+                        sid = f"csrc_{uuid.uuid4().hex[:8]}"
+                        sources.append(
+                            {
+                                "id": sid,
+                                "name": str(book.get("name") or "CardDAV-Kontakte"),
+                                "provider": "carddav",
+                                "remote_url": book["remote_url"],
+                                "username": username,
+                                "read_only": False,
+                                "sync_status": "synced",
+                                "ctag": str(book.get("ctag") or ""),
+                            }
+                        )
+                        store_source_password(sid, password, str(book.get("name") or sid))
+                        existing_urls.add(b_url)
+                        added += 1
+                    self._cdav_pass_entry.set_text("")
+                    self._on_settings_changed()
+                    self._refresh_contacts_sources_list()
+                    self._contacts_sync_status.set_text(f"{added} CardDAV-Adressbuch(er) verbunden.")
+                    return False
+
+                GLib.idle_add(finish)
+            except Exception as exc:
+                err = str(exc)
+
+                def fail() -> bool:
+                    if not self._alive:
+                        return False
+                    self._cdav_add_btn.set_sensitive(True)
+                    self._contacts_sync_status.set_text(f"Fehler: {err}")
+                    return False
+
+                GLib.idle_add(fail)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_sync_single_carddav(self, _btn: Gtk.Button, source_id: str) -> None:
+        self._contacts_sync_status.set_text("Synchronisiere CardDAV…")
+
+        def worker() -> None:
+            try:
+                res = sync_carddav_source(self._get_store(), source_id)
+                msg = f"Abgeglichen: {res['pulled']} empfangen, {res['pushed']} gesendet."
+            except Exception as exc:
+                msg = f"Fehler: {exc}"
+
+            def done() -> bool:
+                if not self._alive:
+                    return False
+                self._on_settings_changed()
+                self._refresh_contacts_sources_list()
+                self._contacts_sync_status.set_text(msg)
+                return False
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_remove_contact_source(self, _btn: Gtk.Button, source_id: str) -> None:
+        store = self._get_store()
+        store["contact_sources"] = [s for s in store.get("contact_sources", []) if s.get("id") != source_id]
+        store["contacts"] = [c for c in store.get("contacts", []) if c.get("source_id") != source_id]
+        delete_source_password(source_id)
+        self._on_settings_changed()
+        self._refresh_contacts_sources_list()
+        self._contacts_sync_status.set_text("CardDAV-Adressbuch entfernt.")
+
+    # ------------------------------------------------------------------
+    # REITER: NOTIZEN & NEXTCLOUD NOTES
+    # ------------------------------------------------------------------
+    def _build_notes_sync_tab(self) -> None:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        hdr = Gtk.Label()
+        hdr.set_markup("<big><b>Notizen &amp; Nextcloud Notes</b></big>")
+        hdr.set_xalign(0.0)
+        sub = Gtk.Label(
+            label=f"Synchronisieren Sie Markdown-Notizen direkt mit der Nextcloud-Notes-App (REST API v1). Passwörter werden sicher gespeichert ({get_secret_backend_label()})."
+        )
+        sub.set_xalign(0.0)
+        sub.set_line_wrap(True)
+        sub.get_style_context().add_class("dim-label")
+        page.pack_start(hdr, False, False, 0)
+        page.pack_start(sub, False, False, 0)
+
+        self._notes_sync_status = Gtk.Label(label="")
+        self._notes_sync_status.set_xalign(0.0)
+        self._notes_sync_status.set_line_wrap(True)
+        page.pack_start(self._notes_sync_status, False, False, 0)
+
+        src_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        src_panel.get_style_context().add_class("cn-panel")
+        slbl = Gtk.Label()
+        slbl.set_markup("<b>Konfigurierte Notizquellen</b>")
+        slbl.set_xalign(0.0)
+        src_panel.pack_start(slbl, False, False, 0)
+        self._note_sources_list = Gtk.ListBox()
+        self._note_sources_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        src_panel.pack_start(self._note_sources_list, False, False, 0)
+        page.pack_start(src_panel, False, False, 0)
+
+        form_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        form_panel.get_style_context().add_class("cn-panel")
+        flbl = Gtk.Label()
+        flbl.set_markup("<b>Nextcloud-Notes-Konto hinzufügen</b>")
+        flbl.set_xalign(0.0)
+        form_panel.pack_start(flbl, False, False, 0)
+
+        grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        self._ncn_name_entry = Gtk.Entry()
+        self._ncn_name_entry.set_placeholder_text("Nextcloud Notizen")
+        self._ncn_name_entry.set_hexpand(True)
+        self._ncn_url_entry = Gtk.Entry()
+        self._ncn_url_entry.set_placeholder_text("https://cloud.beispiel.de")
+        self._ncn_url_entry.set_hexpand(True)
+        self._ncn_user_entry = Gtk.Entry()
+        self._ncn_user_entry.set_placeholder_text("Benutzername")
+        self._ncn_user_entry.set_hexpand(True)
+        self._ncn_pass_entry = Gtk.Entry()
+        self._ncn_pass_entry.set_visibility(False)
+        self._ncn_pass_entry.set_placeholder_text("App-Passwort")
+        self._ncn_pass_entry.set_hexpand(True)
+
+        for idx, (label_txt, widget) in enumerate(
+            [
+                ("Bezeichnung", self._ncn_name_entry),
+                ("Nextcloud-URL", self._ncn_url_entry),
+                ("Benutzername", self._ncn_user_entry),
+                ("App-Passwort", self._ncn_pass_entry),
+            ]
+        ):
+            l = Gtk.Label(label=label_txt)
+            l.set_xalign(0.0)
+            grid.attach(l, 0, idx, 1, 1)
+            grid.attach(widget, 1, idx, 1, 1)
+        form_panel.pack_start(grid, False, False, 0)
+
+        self._ncn_add_btn = Gtk.Button.new_with_label("Verbindung prüfen & hinzufügen")
+        self._ncn_add_btn.get_style_context().add_class("cn-primary-btn")
+        self._ncn_add_btn.set_halign(Gtk.Align.START)
+        self._ncn_add_btn.connect("clicked", self._on_add_nextcloud_notes_clicked)
+        form_panel.pack_start(self._ncn_add_btn, False, False, 0)
+
+        page.pack_start(form_panel, False, False, 0)
+        self._stack.add_named(self._wrap_scrollable_page(page), "notes_sync")
+
+    def _refresh_notes_sources_list(self) -> None:
+        if not hasattr(self, "_note_sources_list"):
+            return
+        for child in self._note_sources_list.get_children():
+            self._note_sources_list.remove(child)
+        store = self._get_store()
+        sources = store.get("note_sources") or []
+        notes = store.get("notes") or []
+        for src in sources:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.set_border_width(8)
+            cnt = sum(1 for n in notes if n.get("source_id") == src.get("id"))
+            prov = "Nextcloud Notes" if src.get("provider") == "nextcloud_notes" else "Lokal"
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tl = Gtk.Label()
+            tl.set_markup(f"<b>{GLib.markup_escape_text(str(src.get('name', 'Notizen')))}</b>")
+            tl.set_xalign(0.0)
+            ml = Gtk.Label(label=f"{prov} · {cnt} Notizen" + (f" · {src.get('server_url')}" if src.get("server_url") else ""))
+            ml.set_xalign(0.0)
+            ml.get_style_context().add_class("dim-label")
+            info.pack_start(tl, False, False, 0)
+            info.pack_start(ml, False, False, 0)
+            row.pack_start(info, True, True, 0)
+            if src.get("provider") == "nextcloud_notes":
+                sync_b = Gtk.Button.new_with_label("Abgleichen")
+                sync_b.connect("clicked", self._on_sync_single_notes, str(src["id"]))
+                rm_b = Gtk.Button.new_with_label("Entfernen")
+                rm_b.connect("clicked", self._on_remove_note_source, str(src["id"]))
+                row.pack_end(rm_b, False, False, 0)
+                row.pack_end(sync_b, False, False, 0)
+            self._note_sources_list.add(row)
+        self._note_sources_list.show_all()
+
+    def _on_add_nextcloud_notes_clicked(self, *_args: Any) -> None:
+        name = self._ncn_name_entry.get_text().strip() or "Nextcloud Notizen"
+        raw_url = self._ncn_url_entry.get_text().strip()
+        username = self._ncn_user_entry.get_text().strip()
+        password = self._ncn_pass_entry.get_text()
+        try:
+            clean_url = validate_remote_url(raw_url)
+        except SyncError as exc:
+            self._notes_sync_status.set_text(str(exc))
+            return
+        self._ncn_add_btn.set_sensitive(False)
+        self._notes_sync_status.set_text("Prüfe Nextcloud Notes API v1…")
+
+        def worker() -> None:
+            try:
+                info = test_nextcloud_notes_connection(clean_url, username, password)
+
+                def finish() -> bool:
+                    if not self._alive:
+                        return False
+                    self._ncn_add_btn.set_sensitive(True)
+                    store = self._get_store()
+                    sid = f"nsrc_{uuid.uuid4().hex[:8]}"
+                    store.setdefault("note_sources", []).append(
+                        {
+                            "id": sid,
+                            "name": name,
+                            "provider": "nextcloud_notes",
+                            "server_url": clean_url,
+                            "username": username,
+                            "sync_status": "synced",
+                        }
+                    )
+                    store_source_password(sid, password, name)
+                    self._ncn_pass_entry.set_text("")
+                    self._on_settings_changed()
+                    self._refresh_notes_sources_list()
+                    self._notes_sync_status.set_text(
+                        f"Verbunden ({info['count']} Notizen auf dem Server gefunden). Klicken Sie auf „Abgleichen“ zum Laden."
+                    )
+                    return False
+
+                GLib.idle_add(finish)
+            except Exception as exc:
+                err = str(exc)
+
+                def fail() -> bool:
+                    if not self._alive:
+                        return False
+                    self._ncn_add_btn.set_sensitive(True)
+                    self._notes_sync_status.set_text(f"Fehler: {err}")
+                    return False
+
+                GLib.idle_add(fail)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_sync_single_notes(self, _btn: Gtk.Button, source_id: str) -> None:
+        self._notes_sync_status.set_text("Synchronisiere Nextcloud Notes…")
+
+        def worker() -> None:
+            try:
+                res = sync_nextcloud_notes_source(self._get_store(), source_id)
+                msg = f"Abgeglichen: {res['pulled']} empfangen, {res['pushed']} gesendet."
+            except Exception as exc:
+                msg = f"Fehler: {exc}"
+
+            def done() -> bool:
+                if not self._alive:
+                    return False
+                self._on_settings_changed()
+                self._refresh_notes_sources_list()
+                self._notes_sync_status.set_text(msg)
+                return False
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_remove_note_source(self, _btn: Gtk.Button, source_id: str) -> None:
+        store = self._get_store()
+        store["note_sources"] = [s for s in store.get("note_sources", []) if s.get("id") != source_id]
+        store["notes"] = [n for n in store.get("notes", []) if n.get("source_id") != source_id]
+        delete_source_password(source_id)
+        self._on_settings_changed()
+        self._refresh_notes_sources_list()
+        self._notes_sync_status.set_text("Nextcloud-Notes-Konto entfernt.")
 
 
 

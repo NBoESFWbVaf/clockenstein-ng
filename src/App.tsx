@@ -10,19 +10,25 @@ import {
 } from 'lucide-react';
 import { CalendarViews } from './components/CalendarViews';
 import { ClocksWorkspace } from './components/ClocksWorkspace';
+import { ContactsWorkspace } from './components/ContactsWorkspace';
 import { DeckWorkspace } from './components/DeckWorkspace';
 import { EventModal } from './components/EventModal';
 import { InstallWorkspace } from './components/InstallWorkspace';
+import { NotesWorkspace } from './components/NotesWorkspace';
 import { NotificationBanner } from './components/NotificationBanner';
 import { QuickAddModal } from './components/QuickAddModal';
-import { SettingsWorkspace } from './components/SettingsWorkspace';
+import { SettingsTab, SettingsWorkspace } from './components/SettingsWorkspace';
 import { Sidebar } from './components/Sidebar';
 import { TasksWorkspace } from './components/TasksWorkspace';
 import { WeatherWorkspace } from './components/WeatherWorkspace';
 import { WorldClockWorkspace } from './components/WorldClockWorkspace';
 import {
   createInitialAlarms,
+  createInitialContacts,
+  createInitialContactSources,
   createInitialEvents,
+  createInitialNotes,
+  createInitialNoteSources,
   createInitialSources,
   createInitialTasks,
   createInitialWeatherLocations,
@@ -39,6 +45,10 @@ import {
   CalendarEvent,
   CalendarSource,
   CalendarViewMode,
+  ContactItem,
+  ContactSource,
+  NoteItem,
+  NoteSource,
   TaskItem,
   WeatherAlert,
   WeatherDailyForecast,
@@ -75,6 +85,10 @@ import {
   safeSetStorage,
 } from './utils/storageUtils';
 import {
+  syncCardDavSourceWeb,
+  syncNextcloudNotesSourceWeb,
+} from './utils/contactsNotesUtils';
+import {
   alertMeetsMinSeverity,
   fetchWeatherSnapshot,
   formatTemp,
@@ -88,6 +102,10 @@ const STORAGE_KEYS = {
   alarms: 'clockenstein_alarms_v1',
   worldClocks: 'clockenstein_worldclocks_v1',
   deckBoards: 'clockenstein_deck_boards_v1',
+  contactSources: 'clockenstein_contact_sources_v1',
+  contacts: 'clockenstein_contacts_v1',
+  noteSources: 'clockenstein_note_sources_v1',
+  notes: 'clockenstein_notes_v1',
   weatherLocations: 'clockenstein_weather_locations_v1',
   weatherCache: 'clockenstein_weather_cache_v1',
   weatherSeenAlerts: 'clockenstein_weather_seen_alerts_v1',
@@ -126,6 +144,21 @@ export default function App() {
   const [deckBoards, setDeckBoards] = useState<DeckBoard[]>(() =>
     safeLoadJson(STORAGE_KEYS.deckBoards, () => INITIAL_BOARDS)
   );
+  const [contactSources, setContactSources] = useState<ContactSource[]>(() =>
+    safeLoadJson(STORAGE_KEYS.contactSources, createInitialContactSources)
+  );
+  const [contacts, setContacts] = useState<ContactItem[]>(() =>
+    safeLoadJson(STORAGE_KEYS.contacts, createInitialContacts)
+  );
+  const [noteSources, setNoteSources] = useState<NoteSource[]>(() =>
+    safeLoadJson(STORAGE_KEYS.noteSources, createInitialNoteSources)
+  );
+  const [notes, setNotes] = useState<NoteItem[]>(() =>
+    safeLoadJson(STORAGE_KEYS.notes, createInitialNotes)
+  );
+  // Sitzungs-Passwörter für CardDAV / Nextcloud Notes (niemals in localStorage!)
+  const sessionPasswordsRef = useRef<Record<string, string>>({});
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [weatherLocations, setWeatherLocations] = useState<WeatherLocation[]>(() =>
     safeLoadJson(STORAGE_KEYS.weatherLocations, createInitialWeatherLocations)
   );
@@ -201,6 +234,18 @@ export default function App() {
     safeSaveJson(STORAGE_KEYS.deckBoards, deckBoards);
   }, [deckBoards]);
   useEffect(() => {
+    safeSaveJson(STORAGE_KEYS.contactSources, contactSources);
+  }, [contactSources]);
+  useEffect(() => {
+    safeSaveJson(STORAGE_KEYS.contacts, contacts);
+  }, [contacts]);
+  useEffect(() => {
+    safeSaveJson(STORAGE_KEYS.noteSources, noteSources);
+  }, [noteSources]);
+  useEffect(() => {
+    safeSaveJson(STORAGE_KEYS.notes, notes);
+  }, [notes]);
+  useEffect(() => {
     safeSaveJson(STORAGE_KEYS.weatherLocations, weatherLocations);
   }, [weatherLocations]);
   useEffect(() => {
@@ -238,6 +283,8 @@ export default function App() {
     if (
       (activeSection === 'tasks' && !settings.modules.tasks) ||
       (activeSection === 'deck' && !settings.modules.deck) ||
+      (activeSection === 'contacts' && !settings.modules.contacts) ||
+      (activeSection === 'notes' && !settings.modules.notes) ||
       (activeSection === 'weather' && !settings.modules.weather) ||
       (activeSection === 'clocks' && !settings.modules.clocks) ||
       (activeSection === 'worldclock' && !settings.modules.worldclock)
@@ -821,9 +868,88 @@ export default function App() {
     setAlarms(createInitialAlarms());
     setWorldClocks(createInitialWorldClocks());
     setDeckBoards(INITIAL_BOARDS);
+    setContactSources(createInitialContactSources());
+    setContacts(createInitialContacts());
+    setNoteSources(createInitialNoteSources());
+    setNotes(createInitialNotes());
+    sessionPasswordsRef.current = {};
     setWeatherLocations(createInitialWeatherLocations());
     setWeatherSnapshots({});
     setSettings(DEFAULT_SETTINGS);
+  };
+
+  const contactsCountBySource = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of contacts) counts[c.sourceId] = (counts[c.sourceId] ?? 0) + 1;
+    return counts;
+  }, [contacts]);
+
+  const notesCountBySource = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const n of notes) counts[n.sourceId] = (counts[n.sourceId] ?? 0) + 1;
+    return counts;
+  }, [notes]);
+
+  const handleSyncSingleContactSource = async (sourceId: string): Promise<string> => {
+    const src = contactSources.find((s) => s.id === sourceId);
+    if (!src || src.provider !== 'carddav') return 'Kein CardDAV-Adressbuch.';
+    const pwd = sessionPasswordsRef.current[sourceId] ?? '';
+    const res = await syncCardDavSourceWeb(src, pwd, contacts);
+    setContacts(res.contacts);
+    setContactSources((prev) =>
+      prev.map((s) =>
+        s.id === sourceId
+          ? { ...s, syncStatus: 'synced', lastSyncedAt: new Date().toISOString(), errorMessage: undefined }
+          : s
+      )
+    );
+    return `CardDAV abgeglichen: ${res.pulled} Kontakt(e) geladen.`;
+  };
+
+  const handleSyncAllCardDav = async (): Promise<string> => {
+    const cdav = contactSources.filter((s) => s.provider === 'carddav');
+    if (cdav.length === 0) return 'Noch kein CardDAV-Konto konfiguriert.';
+    let totalPulled = 0;
+    let working = contacts;
+    for (const src of cdav) {
+      const res = await syncCardDavSourceWeb(src, sessionPasswordsRef.current[src.id] ?? '', working);
+      working = res.contacts;
+      totalPulled += res.pulled;
+    }
+    setContacts(working);
+    return `CardDAV abgeglichen: ${totalPulled} Kontakt(e) geladen.`;
+  };
+
+  const handleSyncSingleNoteSource = async (sourceId: string): Promise<string> => {
+    const src = noteSources.find((s) => s.id === sourceId);
+    if (!src || src.provider !== 'nextcloud_notes') return 'Kein Nextcloud-Notes-Konto.';
+    const pwd = sessionPasswordsRef.current[sourceId] ?? '';
+    const res = await syncNextcloudNotesSourceWeb(src, pwd, notes);
+    setNotes(res.notes);
+    setNoteSources((prev) =>
+      prev.map((s) =>
+        s.id === sourceId
+          ? { ...s, syncStatus: 'synced', lastSyncedAt: new Date().toISOString(), errorMessage: undefined }
+          : s
+      )
+    );
+    return `Nextcloud Notes abgeglichen: ${res.pulled} empfangen, ${res.pushed} gesendet.`;
+  };
+
+  const handleSyncAllNextcloudNotes = async (): Promise<string> => {
+    const nc = noteSources.filter((s) => s.provider === 'nextcloud_notes');
+    if (nc.length === 0) return 'Noch kein Nextcloud-Notes-Konto konfiguriert.';
+    let totalPulled = 0;
+    let totalPushed = 0;
+    let working = notes;
+    for (const src of nc) {
+      const res = await syncNextcloudNotesSourceWeb(src, sessionPasswordsRef.current[src.id] ?? '', working);
+      working = res.notes;
+      totalPulled += res.pulled;
+      totalPushed += res.pushed;
+    }
+    setNotes(working);
+    return `Nextcloud Notes abgeglichen: ${totalPulled} empfangen, ${totalPushed} gesendet.`;
   };
 
   // Current period title for Calendar Top Bar
@@ -964,6 +1090,8 @@ export default function App() {
           <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
             {activeSection === 'tasks' && 'Aufgaben & Zeitblockung'}
             {activeSection === 'deck' && 'Deck Kanban'}
+            {activeSection === 'contacts' && 'Adressbuch'}
+            {activeSection === 'notes' && 'Notizen & Tagesjournal'}
             {activeSection === 'weather' && 'Wetter & Vorhersage'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
             {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
@@ -1009,9 +1137,10 @@ export default function App() {
                 : 'Einstellungen öffnen'
             }
             aria-pressed={activeSection === 'settings'}
-            onClick={() =>
-              setActiveSection((prev) => (prev === 'settings' ? 'calendar' : 'settings'))
-            }
+            onClick={() => {
+              setSettingsInitialTab(undefined);
+              setActiveSection((prev) => (prev === 'settings' ? 'calendar' : 'settings'));
+            }}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               activeSection === 'settings'
                 ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
@@ -1068,6 +1197,8 @@ export default function App() {
             modules={settings.modules}
             openTasksCount={openTasksCount}
             openDeckCardsCount={openDeckCardsCount}
+            contactsCount={contacts.length}
+            notesCount={notes.length}
             activeAlarmsCount={activeAlarmsCount}
             weatherCurrentTemp={sidebarWeatherTemp}
             eventDateKeys={eventDateKeys}
@@ -1191,6 +1322,84 @@ export default function App() {
             />
           )}
 
+          {activeSection === 'contacts' && (
+            <ContactsWorkspace
+              contacts={contacts}
+              sources={contactSources}
+              onSaveContact={(contact, isNew) => {
+                setContacts((prev) =>
+                  isNew ? [contact, ...prev] : prev.map((c) => (c.id === contact.id ? contact : c))
+                );
+              }}
+              onDeleteContact={(contactId) =>
+                setContacts((prev) => prev.filter((c) => c.id !== contactId))
+              }
+              onToggleFavorite={(contactId) =>
+                setContacts((prev) =>
+                  prev.map((c) =>
+                    c.id === contactId
+                      ? { ...c, favorite: !c.favorite, updatedAt: new Date().toISOString() }
+                      : c
+                  )
+                )
+              }
+              onImportContacts={(imported) => {
+                const next = [...contacts];
+                const indexByUid = new Map(next.map((c, idx) => [c.uid, idx]));
+                let added = 0;
+                let updated = 0;
+                for (const item of imported) {
+                  const existingIdx = indexByUid.get(item.uid);
+                  if (existingIdx !== undefined) {
+                    next[existingIdx] = { ...item, id: next[existingIdx].id };
+                    updated++;
+                  } else {
+                    next.push(item);
+                    indexByUid.set(item.uid, next.length - 1);
+                    added++;
+                  }
+                }
+                setContacts(next);
+                return { added, updated };
+              }}
+              onSyncCardDav={handleSyncAllCardDav}
+              onOpenSyncSettings={() => {
+                setSettingsInitialTab('contacts_sync');
+                setActiveSection('settings');
+              }}
+            />
+          )}
+
+          {activeSection === 'notes' && (
+            <NotesWorkspace
+              notes={notes}
+              sources={noteSources}
+              onCreateNote={(note) => setNotes((prev) => [note, ...prev])}
+              onUpdateNote={(noteId, patch) => {
+                setNotes((prev) =>
+                  prev.map((n) => {
+                    if (n.id !== noteId) return n;
+                    const src = noteSources.find((s) => s.id === (patch.sourceId ?? n.sourceId));
+                    return {
+                      ...n,
+                      ...patch,
+                      updatedAt: new Date().toISOString(),
+                      syncDirty: src?.provider === 'nextcloud_notes' ? true : n.syncDirty,
+                    };
+                  })
+                );
+              }}
+              onDeleteNote={(noteId) =>
+                setNotes((prev) => prev.filter((n) => n.id !== noteId))
+              }
+              onSyncNextcloudNotes={handleSyncAllNextcloudNotes}
+              onOpenSyncSettings={() => {
+                setSettingsInitialTab('notes_sync');
+                setActiveSection('settings');
+              }}
+            />
+          )}
+
           {activeSection === 'weather' && (
             <WeatherWorkspace
               locations={weatherLocations}
@@ -1286,6 +1495,7 @@ export default function App() {
 
           {activeSection === 'settings' && (
             <SettingsWorkspace
+              initialTab={settingsInitialTab}
               settings={settings}
               systemPrefersDark={systemPrefersDark}
               sources={sources}
@@ -1293,6 +1503,30 @@ export default function App() {
               tasks={tasks}
               isSyncingAll={isSyncingAll}
               weatherLocations={weatherLocations}
+              contactSources={contactSources}
+              noteSources={noteSources}
+              contactsCountBySource={contactsCountBySource}
+              notesCountBySource={notesCountBySource}
+              onAddContactSource={(src, pwd) => {
+                sessionPasswordsRef.current[src.id] = pwd;
+                setContactSources((prev) => [...prev, src]);
+              }}
+              onRemoveContactSource={(id) => {
+                delete sessionPasswordsRef.current[id];
+                setContactSources((prev) => prev.filter((s) => s.id !== id));
+                setContacts((prev) => prev.filter((c) => c.sourceId !== id));
+              }}
+              onSyncContactSource={handleSyncSingleContactSource}
+              onAddNoteSource={(src, pwd) => {
+                sessionPasswordsRef.current[src.id] = pwd;
+                setNoteSources((prev) => [...prev, src]);
+              }}
+              onRemoveNoteSource={(id) => {
+                delete sessionPasswordsRef.current[id];
+                setNoteSources((prev) => prev.filter((s) => s.id !== id));
+                setNotes((prev) => prev.filter((n) => n.sourceId !== id));
+              }}
+              onSyncNoteSource={handleSyncSingleNoteSource}
               onAddWeatherLocation={handleAddWeatherLocation}
               onRemoveWeatherLocation={handleRemoveWeatherLocation}
               onSetDefaultWeatherLocation={handleSetDefaultWeatherLocation}

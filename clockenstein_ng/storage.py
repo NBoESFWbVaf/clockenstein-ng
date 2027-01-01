@@ -468,6 +468,8 @@ def default_store() -> dict[str, Any]:
             "modules": {
                 "tasks": True,
                 "deck": True,
+                "contacts": False,
+                "notes": False,
                 "clocks": True,
                 "worldclock": True,
                 "weather": False,
@@ -619,6 +621,160 @@ def default_store() -> dict[str, Any]:
             {"city": "New York", "country": "USA", "time_zone": "America/New_York"},
             {"city": "Tokio", "country": "Japan", "time_zone": "Asia/Tokyo"},
         ],
+        "contact_sources": [
+            {
+                "id": "csrc_local",
+                "name": "Lokales Adressbuch",
+                "provider": "local",
+                "sync_status": "local",
+                "read_only": False,
+            }
+        ],
+        "contacts": [
+            {
+                "id": "cnt_anna_bergmann",
+                "source_id": "csrc_local",
+                "uid": "clockenstein-cnt-anna-bergmann@local",
+                "first_name": "Anna",
+                "last_name": "Bergmann",
+                "display_name": "Anna Bergmann",
+                "organization": "Nordlicht Werkstätten GmbH",
+                "job_title": "Projektleitung",
+                "emails": [{"type": "work", "value": "a.bergmann@nordlicht-werkstaetten.de"}],
+                "phones": [
+                    {"type": "mobile", "value": "+49 170 4829103"},
+                    {"type": "work", "value": "+49 30 9018240"},
+                ],
+                "addresses": [
+                    {
+                        "type": "work",
+                        "street": "Torstraße 118",
+                        "postal_code": "10119",
+                        "city": "Berlin",
+                        "country": "Deutschland",
+                    }
+                ],
+                "birthday": "1988-05-14",
+                "website": "https://nordlicht-werkstaetten.de",
+                "groups": ["Arbeit", "Projekt"],
+                "notes": "Bevorzugt kurze Abstimmungen am Vormittag.",
+                "favorite": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            {
+                "id": "cnt_lukas_weber",
+                "source_id": "csrc_local",
+                "uid": "clockenstein-cnt-lukas-weber@local",
+                "first_name": "Lukas",
+                "last_name": "Weber",
+                "display_name": "Lukas Weber",
+                "organization": "Praxis am Park",
+                "job_title": "Hausarzt",
+                "emails": [{"type": "work", "value": "termin@praxis-am-park.example"}],
+                "phones": [{"type": "work", "value": "+49 40 2841900"}],
+                "addresses": [
+                    {
+                        "type": "work",
+                        "street": "Parkallee 22",
+                        "postal_code": "20144",
+                        "city": "Hamburg",
+                        "country": "Deutschland",
+                    }
+                ],
+                "birthday": "",
+                "website": "",
+                "groups": ["Gesundheit"],
+                "notes": "Sprechzeiten Mo–Fr 08:00–12:30 Uhr, Di & Do auch nachmittags.",
+                "favorite": False,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            {
+                "id": "cnt_clara_hoffmann",
+                "source_id": "csrc_local",
+                "uid": "clockenstein-cnt-clara-hoffmann@local",
+                "first_name": "Clara",
+                "last_name": "Hoffmann",
+                "display_name": "Clara Hoffmann",
+                "organization": "",
+                "job_title": "",
+                "emails": [{"type": "home", "value": "clara.hoffmann@posteo.example"}],
+                "phones": [{"type": "mobile", "value": "+49 151 77420911"}],
+                "addresses": [
+                    {
+                        "type": "home",
+                        "street": "Lindenweg 7",
+                        "postal_code": "04109",
+                        "city": "Leipzig",
+                        "country": "Deutschland",
+                    }
+                ],
+                "birthday": "1991-11-03",
+                "website": "",
+                "groups": ["Familie & Freunde"],
+                "notes": "Gemeinsame Wanderung im Herbst planen.",
+                "favorite": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+        ],
+        "contact_pending_deletes": [],
+        "note_sources": [
+            {
+                "id": "nsrc_local",
+                "name": "Lokale Notizen",
+                "provider": "local",
+                "sync_status": "local",
+            }
+        ],
+        "notes": [
+            {
+                "id": "note_welcome_checklist",
+                "source_id": "nsrc_local",
+                "title": "Willkommen in den Notizen",
+                "content": (
+                    "# Schnellstart\n\n"
+                    "Hier lassen sich **Markdown-Notizen**, Kategorien, Tags und anklickbare Checklisten "
+                    "lokal verwalten – oder direkt mit **Nextcloud Notes** abgleichen.\n\n"
+                    "- [x] Notizen-Modul in den Einstellungen aktiviert\n"
+                    "- [ ] Erste eigene Kategorie anlegen\n"
+                    "- [ ] Checklisten-Eintrag direkt in der Vorschau abhaken\n"
+                    "- [ ] Bei Bedarf als `.md`-Datei exportieren\n\n"
+                    "> Tipp: Über den Umschalter oben links lässt sich jederzeit zwischen *Notizen* und *Tagesjournal* wechseln."
+                ),
+                "category": "Allgemein",
+                "tags": ["einstieg", "checkliste"],
+                "pinned": True,
+                "favorite": True,
+                "journal_date": "",
+                "linked_event_id": "",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            {
+                "id": "note_journal_today",
+                "source_id": "nsrc_local",
+                "title": f"Tagesnotiz {today.strftime('%d.%m.%Y')}",
+                "content": (
+                    "## Fokus heute\n\n"
+                    "- [ ] Wichtigste Aufgabe des Tages festlegen\n"
+                    "- [ ] Offene Rückmeldungen prüfen\n"
+                    "- [ ] Kurze Notizen zum Tagesabschluss festhalten\n\n"
+                    "## Gedanken & Notizen\n\n"
+                    "Ruhiger Start in den Tag."
+                ),
+                "category": "Tagesjournal",
+                "tags": ["journal", "fokus"],
+                "pinned": False,
+                "favorite": False,
+                "journal_date": today_iso,
+                "linked_event_id": "",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+        ],
+        "note_pending_deletes": [],
     }
 
 
@@ -664,6 +820,18 @@ def _normalize_loaded_store(raw: Any) -> dict[str, Any]:
         modules.setdefault(m_key, m_val)
     if not isinstance(data.get("weather_locations"), list) or not data["weather_locations"]:
         data["weather_locations"] = defaults["weather_locations"]
+    if not isinstance(data.get("contact_sources"), list) or not data["contact_sources"]:
+        data["contact_sources"] = defaults["contact_sources"]
+    if not isinstance(data.get("contacts"), list):
+        data["contacts"] = defaults["contacts"]
+    if not isinstance(data.get("contact_pending_deletes"), list):
+        data["contact_pending_deletes"] = []
+    if not isinstance(data.get("note_sources"), list) or not data["note_sources"]:
+        data["note_sources"] = defaults["note_sources"]
+    if not isinstance(data.get("notes"), list):
+        data["notes"] = defaults["notes"]
+    if not isinstance(data.get("note_pending_deletes"), list):
+        data["note_pending_deletes"] = []
     return data
 
 

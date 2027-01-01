@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
+  BookUser,
   Calendar as CalendarIcon,
   CheckSquare,
   CloudOff,
@@ -13,6 +14,7 @@ import {
   MapPin,
   Monitor,
   Moon,
+  NotebookPen,
   Palette,
   Plus,
   RefreshCw,
@@ -31,13 +33,16 @@ import {
   CalendarEvent,
   CalendarProviderType,
   CalendarSource,
+  ContactSource,
   ModuleSettings,
+  NoteSource,
   TaskItem,
   ThemeMode,
   WeatherAlertSeverity,
   WeatherLocation,
   WeatherUnit,
 } from '../types/clockenstein';
+import { sanitizeSafeUrl } from '../utils/contactsNotesUtils';
 import {
   exportEventsToIcs,
   parseIcsComponents,
@@ -48,7 +53,13 @@ import {
   type WeatherGeocodingResult,
 } from '../utils/weatherService';
 
-type SettingsTab = 'modules' | 'appearance' | 'calendars' | 'weather';
+export type SettingsTab =
+  | 'modules'
+  | 'appearance'
+  | 'calendars'
+  | 'contacts_sync'
+  | 'notes_sync'
+  | 'weather';
 
 interface ToggleSwitchProps {
   checked: boolean;
@@ -78,6 +89,7 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onToggle, ariaLabe
 );
 
 interface SettingsWorkspaceProps {
+  initialTab?: SettingsTab;
   settings: AppSettings;
   systemPrefersDark: boolean;
   sources: CalendarSource[];
@@ -85,6 +97,16 @@ interface SettingsWorkspaceProps {
   tasks: TaskItem[];
   isSyncingAll: boolean;
   weatherLocations: WeatherLocation[];
+  contactSources: ContactSource[];
+  noteSources: NoteSource[];
+  contactsCountBySource: Record<string, number>;
+  notesCountBySource: Record<string, number>;
+  onAddContactSource: (source: ContactSource, password: string) => void;
+  onRemoveContactSource: (sourceId: string) => void;
+  onSyncContactSource: (sourceId: string) => Promise<string>;
+  onAddNoteSource: (source: NoteSource, password: string) => void;
+  onRemoveNoteSource: (sourceId: string) => void;
+  onSyncNoteSource: (sourceId: string) => Promise<string>;
   onAddWeatherLocation: (loc: Omit<WeatherLocation, 'isDefault'>) => void;
   onRemoveWeatherLocation: (locationId: string) => void;
   onSetDefaultWeatherLocation: (locationId: string) => void;
@@ -108,6 +130,7 @@ const PROVIDER_LABELS: Record<CalendarProviderType, string> = {
 };
 
 export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
+  initialTab,
   settings,
   systemPrefersDark,
   sources,
@@ -115,6 +138,16 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   tasks,
   isSyncingAll,
   weatherLocations,
+  contactSources,
+  noteSources,
+  contactsCountBySource,
+  notesCountBySource,
+  onAddContactSource,
+  onRemoveContactSource,
+  onSyncContactSource,
+  onAddNoteSource,
+  onRemoveNoteSource,
+  onSyncNoteSource,
   onAddWeatherLocation,
   onRemoveWeatherLocation,
   onSetDefaultWeatherLocation,
@@ -129,7 +162,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   onGenerateTestEvents,
   onResetDemoData,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('modules');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'modules');
   const [newName, setNewName] = useState('');
   const [newProvider, setNewProvider] = useState<CalendarProviderType>('caldav');
   const [newColor, setNewColor] = useState(CALENDAR_COLOR_PALETTE[0].hex);
@@ -147,12 +180,33 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // If Weather module is turned off while viewing the Weather settings tab, fall back cleanly
+  // CardDAV & Nextcloud Notes Form-States
+  const [cdavName, setCdavName] = useState('');
+  const [cdavUrl, setCdavUrl] = useState('');
+  const [cdavUser, setCdavUser] = useState('');
+  const [cdavPass, setCdavPass] = useState('');
+  const [syncingContactSourceId, setSyncingContactSourceId] = useState<string | null>(null);
+
+  const [ncNotesName, setNcNotesName] = useState('');
+  const [ncNotesUrl, setNcNotesUrl] = useState('');
+  const [ncNotesUser, setNcNotesUser] = useState('');
+  const [ncNotesPass, setNcNotesPass] = useState('');
+  const [syncingNoteSourceId, setSyncingNoteSourceId] = useState<string | null>(null);
+
   useEffect(() => {
-    if (activeTab === 'weather' && !settings.modules.weather) {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // If an optional module is turned off while viewing its settings tab, fall back cleanly
+  useEffect(() => {
+    if (
+      (activeTab === 'weather' && !settings.modules.weather) ||
+      (activeTab === 'contacts_sync' && !settings.modules.contacts) ||
+      (activeTab === 'notes_sync' && !settings.modules.notes)
+    ) {
       setActiveTab('modules');
     }
-  }, [activeTab, settings.modules.weather]);
+  }, [activeTab, settings.modules.contacts, settings.modules.notes, settings.modules.weather]);
 
   // Debounced geocoding search inside Weather settings tab
   useEffect(() => {
@@ -373,6 +427,26 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
       subtitle: 'Quellen, Nextcloud, .ics',
       icon: <CalendarIcon className="w-4 h-4 shrink-0" />,
     },
+    ...(settings.modules.contacts
+      ? [
+          {
+            id: 'contacts_sync' as SettingsTab,
+            label: 'Adressbuch & CardDAV',
+            subtitle: 'Nextcloud CardDAV, Konten',
+            icon: <BookUser className="w-4 h-4 shrink-0" />,
+          },
+        ]
+      : []),
+    ...(settings.modules.notes
+      ? [
+          {
+            id: 'notes_sync' as SettingsTab,
+            label: 'Notizen & Nextcloud',
+            subtitle: 'Nextcloud Notes REST API',
+            icon: <NotebookPen className="w-4 h-4 shrink-0" />,
+          },
+        ]
+      : []),
     ...(settings.modules.weather
       ? [
           {
@@ -402,6 +476,18 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
       title: 'Deck Kanban (Nextcloud Deck)',
       description: 'Kanban-Boards mit Spalten, WIP-Splits („Zu klären“), Spaltengruppe, Markdown-Editor, Suche & GOA-Sync.',
       icon: <LayoutGrid className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
+    },
+    {
+      key: 'contacts',
+      title: 'Adressbuch',
+      description: 'Kontaktverwaltung mit Gruppen, Favoriten, vCard-Import/Export (.vcf) und Nextcloud-CardDAV-Sync. Standardmäßig deaktiviert.',
+      icon: <BookUser className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
+    },
+    {
+      key: 'notes',
+      title: 'Notizen & Tagesjournal',
+      description: 'Markdown-Notizen mit Kategorien, Tags, anklickbaren Checklisten, Tagesjournal, .md-Export und Nextcloud-Notes-Sync. Standardmäßig deaktiviert.',
+      icon: <NotebookPen className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />,
     },
     {
       key: 'weather',
@@ -1514,6 +1600,287 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   )}
                 </div>
               </section>
+            </div>
+          )}
+
+          {/* TAB: ADRESSBUCH & CARDDAV */}
+          {activeTab === 'contacts_sync' && settings.modules.contacts && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                  Adressbuch &amp; CardDAV
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  Verbinde Nextcloud- oder Standard-CardDAV-Adressbücher. Im Browser werden App-Passwörter nur für die aktuelle Sitzung im Arbeitsspeicher gehalten (niemals im Browser-Speicher); im nativen Linux-Client erfolgt die Ablage im System-Schlüsselbund.
+                </p>
+              </div>
+
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Konfigurierte Adressbücher
+                </div>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {contactSources.map((src) => {
+                    const count = contactsCountBySource[src.id] ?? 0;
+                    const busy = syncingContactSourceId === src.id;
+                    return (
+                      <div key={src.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            {src.name}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            {src.provider === 'carddav' ? 'CardDAV' : 'Lokal'} · {count} Kontakte
+                            {src.remoteUrl ? ` · ${src.remoteUrl}` : ''}
+                          </div>
+                        </div>
+                        {src.provider === 'carddav' && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setSyncingContactSourceId(src.id);
+                                try {
+                                  const msg = await onSyncContactSource(src.id);
+                                  showStatus(msg);
+                                } catch (err) {
+                                  showStatus(err instanceof Error ? err.message : 'CardDAV-Fehler.');
+                                } finally {
+                                  setSyncingContactSourceId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                              Abgleichen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveContactSource(src.id);
+                                showStatus(`Adressbuch „${src.name}“ entfernt.`);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Entfernen
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const safeUrl = sanitizeSafeUrl(cdavUrl);
+                  if (!safeUrl || safeUrl.startsWith('mailto:')) {
+                    showStatus('Bitte eine gültige https://- oder http://-CardDAV-URL angeben.');
+                    return;
+                  }
+                  const src: ContactSource = {
+                    id: `csrc_${Math.random().toString(36).slice(2, 10)}`,
+                    name: cdavName.trim() || 'Nextcloud Kontakte',
+                    provider: 'carddav',
+                    remoteUrl: safeUrl,
+                    username: cdavUser.trim(),
+                    readOnly: false,
+                    syncStatus: 'synced',
+                  };
+                  onAddContactSource(src, cdavPass);
+                  setCdavName('');
+                  setCdavUrl('');
+                  setCdavUser('');
+                  setCdavPass('');
+                  showStatus(`CardDAV-Adressbuch „${src.name}“ hinzugefügt.`);
+                }}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] p-5 space-y-4"
+              >
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  CardDAV-Adressbuch hinzufügen
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={cdavName}
+                    onChange={(e) => setCdavName(e.target.value)}
+                    placeholder="Bezeichnung (z. B. Nextcloud Kontakte)"
+                    className={inputClass}
+                  />
+                  <input
+                    type="url"
+                    value={cdavUrl}
+                    onChange={(e) => setCdavUrl(e.target.value)}
+                    placeholder="https://cloud.beispiel.de/remote.php/dav/addressbooks/users/name/contacts/"
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    value={cdavUser}
+                    onChange={(e) => setCdavUser(e.target.value)}
+                    placeholder="Benutzername"
+                    className={inputClass}
+                  />
+                  <input
+                    type="password"
+                    value={cdavPass}
+                    onChange={(e) => setCdavPass(e.target.value)}
+                    placeholder="App-Passwort"
+                    className={inputClass}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E8E5A] px-4 py-2 text-xs font-medium text-white hover:bg-[#18754A]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  CardDAV-Quelle verbinden
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* TAB: NOTIZEN & NEXTCLOUD NOTES */}
+          {activeTab === 'notes_sync' && settings.modules.notes && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                  Notizen &amp; Nextcloud Notes
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  Synchronisiere Markdown-Notizen über die Nextcloud Notes REST API v1. Passwörter bleiben im Browser auf die aktive Sitzung begrenzt und liegen im nativen Linux-Client im System-Schlüsselbund.
+                </p>
+              </div>
+
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Konfigurierte Notizquellen
+                </div>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {noteSources.map((src) => {
+                    const count = notesCountBySource[src.id] ?? 0;
+                    const busy = syncingNoteSourceId === src.id;
+                    return (
+                      <div key={src.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            {src.name}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            {src.provider === 'nextcloud_notes' ? 'Nextcloud Notes' : 'Lokal'} · {count} Notizen
+                            {src.serverUrl ? ` · ${src.serverUrl}` : ''}
+                          </div>
+                        </div>
+                        {src.provider === 'nextcloud_notes' && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setSyncingNoteSourceId(src.id);
+                                try {
+                                  const msg = await onSyncNoteSource(src.id);
+                                  showStatus(msg);
+                                } catch (err) {
+                                  showStatus(err instanceof Error ? err.message : 'Nextcloud-Notes-Fehler.');
+                                } finally {
+                                  setSyncingNoteSourceId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                              Abgleichen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveNoteSource(src.id);
+                                showStatus(`Notizquelle „${src.name}“ entfernt.`);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Entfernen
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const safeUrl = sanitizeSafeUrl(ncNotesUrl);
+                  if (!safeUrl || safeUrl.startsWith('mailto:')) {
+                    showStatus('Bitte eine gültige https://- oder http://-Nextcloud-URL angeben.');
+                    return;
+                  }
+                  const src: NoteSource = {
+                    id: `nsrc_${Math.random().toString(36).slice(2, 10)}`,
+                    name: ncNotesName.trim() || 'Nextcloud Notizen',
+                    provider: 'nextcloud_notes',
+                    serverUrl: safeUrl,
+                    username: ncNotesUser.trim(),
+                    syncStatus: 'synced',
+                  };
+                  onAddNoteSource(src, ncNotesPass);
+                  setNcNotesName('');
+                  setNcNotesUrl('');
+                  setNcNotesUser('');
+                  setNcNotesPass('');
+                  showStatus(`Nextcloud-Notes-Konto „${src.name}“ hinzugefügt.`);
+                }}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111821] p-5 space-y-4"
+              >
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Nextcloud-Notes-Konto hinzufügen
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={ncNotesName}
+                    onChange={(e) => setNcNotesName(e.target.value)}
+                    placeholder="Bezeichnung (z. B. Nextcloud Notizen)"
+                    className={inputClass}
+                  />
+                  <input
+                    type="url"
+                    value={ncNotesUrl}
+                    onChange={(e) => setNcNotesUrl(e.target.value)}
+                    placeholder="https://cloud.beispiel.de"
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    value={ncNotesUser}
+                    onChange={(e) => setNcNotesUser(e.target.value)}
+                    placeholder="Benutzername"
+                    className={inputClass}
+                  />
+                  <input
+                    type="password"
+                    value={ncNotesPass}
+                    onChange={(e) => setNcNotesPass(e.target.value)}
+                    placeholder="App-Passwort"
+                    className={inputClass}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E8E5A] px-4 py-2 text-xs font-medium text-white hover:bg-[#18754A]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Nextcloud-Notes verbinden
+                </button>
+              </form>
             </div>
           )}
         </div>

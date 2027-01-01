@@ -1,5 +1,5 @@
 project('clockenstein-ng',
-  version: '1.27.0',
+  version: '1.28.0',
   meson_version: '>= 0.59.0',
 )
 
@@ -12,10 +12,13 @@ py_inst.install_sources(
     'clockenstein_ng/__main__.py',
     'clockenstein_ng/app.py',
     'clockenstein_ng/calendar_views.py',
+    'clockenstein_ng/contacts_notes_io.py',
+    'clockenstein_ng/contacts_workspace.py',
     'clockenstein_ng/daemon.py',
     'clockenstein_ng/deck_workspace.py',
     'clockenstein_ng/dialogs.py',
     'clockenstein_ng/ics.py',
+    'clockenstein_ng/notes_workspace.py',
     'clockenstein_ng/storage.py',
     'clockenstein_ng/sync.py',
     'clockenstein_ng/theme.py',

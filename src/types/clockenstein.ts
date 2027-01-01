@@ -2,6 +2,8 @@ export type WorkspaceSection =
   | 'calendar'
   | 'tasks'
   | 'deck'
+  | 'contacts'
+  | 'notes'
   | 'weather'
   | 'clocks'
   | 'worldclock'
@@ -326,9 +328,99 @@ export interface WeatherSnapshot {
   alerts: WeatherAlert[];
 }
 
+export type ContactProviderType = 'local' | 'carddav';
+
+export interface ContactSource {
+  id: string;
+  name: string;
+  provider: ContactProviderType;
+  remoteUrl?: string;
+  username?: string;
+  readOnly?: boolean;
+  syncStatus: SyncStatus;
+  lastSyncedAt?: string;
+  ctag?: string;
+  errorMessage?: string;
+}
+
+export interface ContactEmail {
+  type: 'work' | 'home' | 'other';
+  value: string;
+}
+
+export interface ContactPhone {
+  type: 'mobile' | 'work' | 'home' | 'other';
+  value: string;
+}
+
+export interface ContactAddress {
+  type: 'home' | 'work' | 'other';
+  street: string;
+  postalCode: string;
+  city: string;
+  country: string;
+}
+
+export interface ContactItem {
+  id: string;
+  sourceId: string;
+  uid: string;
+  firstName: string;
+  lastName: string;
+  displayName: string;
+  organization?: string;
+  jobTitle?: string;
+  emails: ContactEmail[];
+  phones: ContactPhone[];
+  addresses: ContactAddress[];
+  birthday?: string; // ISO YYYY-MM-DD (hook-ready for later calendar integration)
+  website?: string;
+  groups: string[];
+  notes?: string;
+  favorite: boolean;
+  createdAt: string;
+  updatedAt: string;
+  remoteHref?: string;
+  etag?: string;
+  syncDirty?: boolean;
+}
+
+export type NoteProviderType = 'local' | 'nextcloud_notes';
+
+export interface NoteSource {
+  id: string;
+  name: string;
+  provider: NoteProviderType;
+  serverUrl?: string;
+  username?: string;
+  syncStatus: SyncStatus;
+  lastSyncedAt?: string;
+  errorMessage?: string;
+}
+
+export interface NoteItem {
+  id: string;
+  sourceId: string;
+  remoteId?: number;
+  title: string;
+  content: string; // Markdown
+  category: string;
+  tags: string[];
+  pinned: boolean;
+  favorite: boolean;
+  journalDate?: string; // Optional ISO YYYY-MM-DD for Daily Journal view
+  linkedEventId?: string; // Reserved hook for future calendar integration
+  createdAt: string;
+  updatedAt: string;
+  etag?: string;
+  syncDirty?: boolean;
+}
+
 export interface ModuleSettings {
   tasks: boolean;
   deck: boolean;
+  contacts: boolean;
+  notes: boolean;
   weather: boolean;
   clocks: boolean;
   worldclock: boolean;

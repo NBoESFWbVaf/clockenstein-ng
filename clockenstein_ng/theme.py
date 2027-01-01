@@ -491,6 +491,73 @@ _GTK3_APP_CSS = b"""
     font-size: 85%;
     font-weight: 600;
 }
+
+.cn-cn-status-bar {
+    border: 1px solid @borders;
+    border-radius: 6px;
+    padding: 6px 10px;
+    background-color: alpha(#1E8E5A, 0.10);
+}
+
+.cn-cn-listbox {
+    background-color: transparent;
+}
+
+.cn-cn-listbox row {
+    border-radius: 6px;
+    margin: 2px 0;
+}
+
+.cn-cn-alpha-header {
+    font-weight: 700;
+    font-size: 11px;
+    padding: 6px 8px 2px 8px;
+    color: alpha(@theme_fg_color, 0.58);
+}
+
+.cn-cn-avatar-sm {
+    border-radius: 999px;
+    background-color: alpha(#1E8E5A, 0.14);
+    color: #1E8E5A;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+.cn-cn-avatar-lg {
+    border-radius: 999px;
+    background-color: alpha(#1E8E5A, 0.16);
+    color: #1E8E5A;
+    font-weight: 700;
+    font-size: 18px;
+}
+
+.cn-cn-item-title {
+    font-weight: 600;
+}
+
+.cn-cn-star {
+    color: #D97706;
+    font-size: 13px;
+}
+
+.cn-cn-note-title-entry {
+    font-weight: 700;
+    font-size: 15px;
+}
+
+.cn-cn-md-code {
+    font-family: monospace;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid @borders;
+    background-color: alpha(@theme_bg_color, 0.85);
+}
+
+.cn-cn-md-quote {
+    padding: 6px 10px;
+    border-left: 2px solid #1E8E5A;
+    background-color: alpha(@theme_bg_color, 0.55);
+}
 """
 
 
