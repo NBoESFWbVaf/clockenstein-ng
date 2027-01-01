@@ -25,6 +25,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 from .storage import GERMAN_MONTHS, GERMAN_WEEKDAYS_FULL
+from .theme import is_dark_theme as _theme_is_dark, theme_accent_hex as _theme_accent_hex
 
 USER_AGENT = "clockenstein-ng/1.0 (+https://clockenstein.local)"
 
@@ -2835,30 +2836,17 @@ class WeatherPage(Gtk.Box):
         return False
 
     def _is_dark_theme(self) -> bool:
-        ctx = self.get_style_context()
-        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
-        lum = 0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue
-        return lum > 0.5
+        return _theme_is_dark(self)
 
     def _accent_hex(self, token: str) -> str:
-        dark = self._is_dark_theme()
-        palette = {
-            "emerald": "#34D399" if dark else "#1E8E5A",
-            "sky": "#38BDF8" if dark else "#0284C7",
-            "lime": "#A3E635" if dark else "#65A30D",
-            "amber": "#FBBF24" if dark else "#D97706",
-            "orange": "#FB923C" if dark else "#EA580C",
-            "red": "#F87171" if dark else "#DC2626",
-            "violet": "#A78BFA" if dark else "#7C3AED",
-            "muted": "#9CA3AF" if dark else "#6B7280",
-        }
-        return palette.get(token, palette["emerald"])
+        return _theme_accent_hex(token, self)
 
     def _theme_adjust_color(self, hex_color: str) -> str:
         mapping = {
             "#1E8E5A": "emerald",
             "#10B981": "emerald",
             "#0284C7": "sky",
+            "#2563EB": "blue",
             "#65A30D": "lime",
             "#D97706": "amber",
             "#EA580C": "orange",
@@ -3328,7 +3316,7 @@ class WeatherPage(Gtk.Box):
             (
                 "Wind & Böen",
                 f"{round(cur['wind_speed'])} km/h",
-                f" {format_wind_dir(cur.get('wind_direction'))} · {round(cur['wind_gusts'])}",
+                f" {format_wind_dir(cur.get('wind_direction'))} · Böen {round(cur['wind_gusts'])} km/h",
                 WEATHER_ABBR_HELP["WIND"],
             ),
             (
@@ -3653,23 +3641,23 @@ class WeatherPage(Gtk.Box):
 
         poll_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         poll_row.set_homogeneous(True)
-        for p_label, p_val in [
-            ("PM2.5", aq.get("pm2_5")),
-            ("PM10", aq.get("pm10")),
-            ("O₃", aq.get("ozone")),
-            ("NO₂", aq.get("nitrogen_dioxide")),
+        for p_key, p_markup, p_val in [
+            ("PM2.5", "PM2.5", aq.get("pm2_5")),
+            ("PM10", "PM10", aq.get("pm10")),
+            ("O₃", "O<sub>3</sub>", aq.get("ozone")),
+            ("NO₂", "NO<sub>2</sub>", aq.get("nitrogen_dioxide")),
         ]:
             p_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             p_card.get_style_context().add_class("cn-weather-subcard")
             pl_t = Gtk.Label()
-            pl_t.set_markup(f"<span size='x-small'>{GLib.markup_escape_text(p_label)}</span>")
+            pl_t.set_markup(f"<span size='x-small'>{p_markup}</span>")
             pl_t.get_style_context().add_class("dim-label")
             val_s = f"{float(p_val):.0f}" if p_val is not None else "—"
             pl_v = Gtk.Label()
             pl_v.set_markup(f"<small><b><tt>{GLib.markup_escape_text(val_s)}</tt></b></small>")
             p_card.pack_start(pl_t, False, False, 0)
             p_card.pack_start(pl_v, False, False, 0)
-            p_tip = WEATHER_ABBR_HELP.get(p_label, p_label)
+            p_tip = WEATHER_ABBR_HELP.get(p_key, p_key)
             if p_val is not None:
                 p_tip = f"{p_tip}\nAktuell: {float(p_val):.1f} µg/m³"
             poll_row.pack_start(_with_tooltip(p_card, p_tip), True, True, 0)
@@ -3756,15 +3744,20 @@ class WeatherPage(Gtk.Box):
             reset_h_btn.set_tooltip_text("Zurück zu den nächsten 24 Stunden")
             reset_h_btn.connect("clicked", self._on_clear_focus_date)
             h_top.pack_end(reset_h_btn, False, False, 0)
+        if len(hourly_slice) > 6:
+            scroll_hint = Gtk.Label()
+            scroll_hint.set_markup("<span size='x-small'>← → scrollen</span>")
+            scroll_hint.get_style_context().add_class("dim-label")
+            h_top.pack_end(scroll_hint, False, False, 4)
         h_panel.pack_start(h_top, False, False, 0)
 
         h_scroll = Gtk.ScrolledWindow()
         h_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        h_scroll.set_overlay_scrolling(True)
+        h_scroll.set_overlay_scrolling(False)
         h_scroll.set_propagate_natural_width(False)
         h_scroll.set_min_content_width(140)
         h_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        h_strip.set_margin_bottom(10)
+        h_strip.set_margin_bottom(6)
         for idx, h in enumerate(hourly_slice):
             is_now = (not self._focus_date_iso) and idx == 0
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
@@ -4031,7 +4024,7 @@ class WeatherPage(Gtk.Box):
 
             right_parts: list[str] = []
             if has_alerts:
-                right_parts.append("<span foreground='#D97706'>⚠</span>")
+                right_parts.append(f"<span foreground='{self._accent_hex('amber')}'>⚠</span>")
             if loc_snap and loc_snap.get("current"):
                 right_parts.append(
                     f"<span alpha='75%'><tt>{GLib.markup_escape_text(format_temp(loc_snap['current']['temperature'], unit, with_unit=False))}</tt></span>"
@@ -4130,13 +4123,23 @@ class WeatherPage(Gtk.Box):
         alerts = snap.get("alerts") or []
         if alerts:
             for al in alerts:
-                sev_lbl, sev_color = get_alert_severity_meta(al.get("severity", "moderate"))
+                raw_sev = str(al.get("severity", "moderate") or "moderate").lower()
+                sev_lbl, _sev_color_raw = get_alert_severity_meta(raw_sev)
+                if raw_sev in ("severe", "extreme"):
+                    banner_cls = "cn-weather-alert-severe"
+                    badge_col = self._accent_hex("red")
+                elif raw_sev == "moderate":
+                    banner_cls = "cn-weather-alert-moderate"
+                    badge_col = self._accent_hex("orange")
+                else:
+                    banner_cls = "cn-weather-alert-info"
+                    badge_col = self._accent_hex("amber")
                 exp = Gtk.Expander()
-                exp.get_style_context().add_class("cn-panel")
+                exp.get_style_context().add_class(banner_cls)
                 hdr = Gtk.Label()
                 hdr.set_markup(
-                    f"<span foreground='{sev_color}'><b>⚠ [{GLib.markup_escape_text(sev_lbl)}] "
-                    f"{GLib.markup_escape_text(str(al.get('headline') or 'Wetterwarnung'))}</b></span>"
+                    f"<span foreground='{badge_col}'><b>⚠ [{GLib.markup_escape_text(sev_lbl)}]</b></span> "
+                    f"<b>{GLib.markup_escape_text(str(al.get('headline') or 'Wetterwarnung'))}</b>"
                 )
                 hdr.set_xalign(0.0)
                 hdr.set_line_wrap(True)

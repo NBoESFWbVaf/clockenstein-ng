@@ -94,11 +94,8 @@ export const ClocksWorkspace: React.FC<ClocksWorkspaceProps> = ({
       <div className="max-w-5xl mx-auto space-y-8">
         {/* Header */}
         <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-            Wecker & Fokus-Timer
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Wiederkehrende Desktop-Wecker (inspiriert von Clockenstein Clocks) kombiniert mit einem Hintergrund-Fokustimer.
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Wiederkehrende Desktop-Wecker (Mo–So) kombiniert mit einem Hintergrund-Fokustimer.
           </p>
         </div>
 

@@ -16,6 +16,7 @@ import {
 import type { NoteItem, NoteSource } from '../types/clockenstein';
 import {
   countMarkdownChecklist,
+  countMarkdownWords,
   exportMarkdownNote,
   parseInlineTokens,
   parseMarkdownBlocks,
@@ -890,11 +891,7 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       : 'Markdown-Notiz';
                   })()}
                 </span>
-                <span>
-                  {activeNote.content.trim()
-                    ? `${activeNote.content.trim().split(/\s+/).length} Wörter`
-                    : '0 Wörter'}
-                </span>
+                <span>{`${countMarkdownWords(activeNote.content)} Wörter`}</span>
               </div>
             </>
           )}

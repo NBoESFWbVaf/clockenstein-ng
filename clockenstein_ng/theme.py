@@ -29,10 +29,91 @@ _GTK3_APP_CSS = b"""
     background-color: @theme_base_color;
 }
 
+.cn-sidebar-nav {
+    background-color: transparent;
+}
+
 .cn-sidebar-nav row {
     border-radius: 6px;
     margin: 1px 6px;
     padding: 6px 10px;
+    border-left: 3px solid transparent;
+    transition: background-color 120ms ease;
+}
+
+.cn-sidebar-nav row:hover {
+    background-color: alpha(@theme_fg_color, 0.05);
+}
+
+.cn-sidebar-nav row:selected,
+.cn-sidebar-nav row:selected:hover {
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.22);
+    color: @theme_fg_color;
+    border-left: 3px solid #1E8E5A;
+    font-weight: 600;
+}
+
+.cn-sidebar-nav row:selected .dim-label {
+    color: alpha(@theme_fg_color, 0.78);
+}
+
+.cn-segmented button:checked,
+.cn-segmented button:checked:hover,
+.cn-toggle-btn:checked,
+.cn-toggle-btn:checked:hover {
+    background-image: none;
+    background-color: alpha(#1E8E5A, 0.24);
+    border-color: #1E8E5A;
+    color: @theme_fg_color;
+    font-weight: 600;
+}
+
+.cn-scale trough {
+    background-color: alpha(@theme_fg_color, 0.16);
+    border-radius: 999px;
+    min-height: 6px;
+}
+
+.cn-scale highlight {
+    background-image: none;
+    background-color: #1E8E5A;
+    border-color: #1E8E5A;
+    border-radius: 999px;
+}
+
+.cn-scale slider {
+    background-image: none;
+    background-color: #1E8E5A;
+    border: 2px solid @theme_base_color;
+    border-radius: 999px;
+    min-width: 14px;
+    min-height: 14px;
+}
+
+.cn-timer-progress trough {
+    background-color: alpha(@theme_fg_color, 0.14);
+    border-radius: 999px;
+    min-height: 7px;
+}
+
+.cn-timer-progress progress {
+    background-image: none;
+    background-color: #1E8E5A;
+    border-radius: 999px;
+    min-height: 7px;
+}
+
+.cn-list-divider {
+    background-color: transparent;
+}
+
+.cn-list-divider row {
+    border-bottom: 1px solid alpha(@borders, 0.45);
+}
+
+.cn-list-divider row:last-child {
+    border-bottom: none;
 }
 
 .cn-brand {
@@ -165,6 +246,10 @@ _GTK3_APP_CSS = b"""
 
 .cn-primary-btn:hover {
     background-color: #18754A;
+}
+
+.cn-primary-btn:disabled {
+    opacity: 0.45;
 }
 
 .cn-warn-banner {
@@ -440,6 +525,30 @@ _GTK3_APP_CSS = b"""
     min-width: 26px;
 }
 
+.cn-weather-alert-info {
+    border: 1px solid alpha(#F59E0B, 0.65);
+    border-left: 4px solid #F59E0B;
+    border-radius: 6px;
+    padding: 6px 10px;
+    background-color: alpha(#F59E0B, 0.14);
+}
+
+.cn-weather-alert-moderate {
+    border: 1px solid alpha(#F97316, 0.70);
+    border-left: 4px solid #F97316;
+    border-radius: 6px;
+    padding: 6px 10px;
+    background-color: alpha(#F97316, 0.16);
+}
+
+.cn-weather-alert-severe {
+    border: 1px solid alpha(#EF4444, 0.75);
+    border-left: 4px solid #EF4444;
+    border-radius: 6px;
+    padding: 6px 10px;
+    background-color: alpha(#EF4444, 0.18);
+}
+
 .cn-leap-year-banner {
     background-color: mix(@theme_base_color, #1E8E5A, 0.14);
     border-bottom: 1px solid alpha(#1E8E5A, 0.40);
@@ -564,7 +673,11 @@ _GTK3_APP_CSS = b"""
 
 .cn-cn-field-row {
     border-bottom: 1px solid alpha(@borders, 0.45);
-    padding: 6px 6px;
+    padding: 7px 0;
+}
+
+.cn-cn-field-row:last-child {
+    border-bottom: none;
 }
 
 .cn-cn-field-row:hover {
@@ -582,8 +695,23 @@ _GTK3_APP_CSS = b"""
 }
 
 .cn-cn-note-footer {
-    padding-top: 6px;
+    padding: 8px 4px 2px 4px;
     font-size: 11px;
+}
+
+.cn-cn-checkbox check {
+    border: 1.5px solid alpha(@theme_fg_color, 0.50);
+    border-radius: 3px;
+    background-image: none;
+    background-color: alpha(@theme_bg_color, 0.70);
+    min-width: 15px;
+    min-height: 15px;
+}
+
+.cn-cn-checkbox check:checked {
+    border-color: #1E8E5A;
+    background-color: #1E8E5A;
+    color: #ffffff;
 }
 
 .cn-cn-md-code {
@@ -710,6 +838,101 @@ def apply_preferred_gtk3_theme(mode: str = "system", prefer_gtk3: bool = True) -
     is_dark = portal_scheme == "prefer-dark"
     settings.set_property("gtk-application-prefer-dark-theme", is_dark)
     return {"applied": True, "source": "org.gnome.desktop.interface", "dark": is_dark}
+
+
+_THEME_ACCENT_PALETTE: dict[str, tuple[str, str]] = {
+    # token: (light_hex, dark_hex)
+    "emerald": ("#15803D", "#34D399"),
+    "green": ("#16A34A", "#4ADE80"),
+    "lime": ("#65A30D", "#A3E635"),
+    "sky": ("#0284C7", "#38BDF8"),
+    "blue": ("#2563EB", "#60A5FA"),
+    "amber": ("#D97706", "#FBBF24"),
+    "orange": ("#EA580C", "#FB923C"),
+    "red": ("#DC2626", "#F87171"),
+    "violet": ("#7C3AED", "#A78BFA"),
+    "muted": ("#64748B", "#94A3B8"),
+}
+
+_LIGHT_TO_ACCENT_TOKEN: dict[str, str] = {
+    "#15803D": "emerald",
+    "#1E8E5A": "emerald",
+    "#16A34A": "green",
+    "#65A30D": "lime",
+    "#0284C7": "sky",
+    "#2563EB": "blue",
+    "#D97706": "amber",
+    "#EA580C": "orange",
+    "#DC2626": "red",
+    "#7C3AED": "violet",
+    "#64748B": "muted",
+}
+
+
+def is_dark_theme(widget: Gtk.Widget | None = None) -> bool:
+    """Erkennt Dark-Themes zuverlaessig — auch fuer noch nicht realisierte Widgets."""
+    if widget is not None:
+        try:
+            ctx = widget.get_style_context()
+            found, bg = ctx.lookup_color("theme_bg_color")
+            if found:
+                lum = 0.2126 * bg.red + 0.7152 * bg.green + 0.0722 * bg.blue
+                return lum < 0.5
+        except Exception:
+            pass
+        try:
+            if widget.get_realized():
+                fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+                if getattr(fg, "alpha", 1.0) > 0:
+                    fg_lum = 0.2126 * fg.red + 0.7152 * fg.green + 0.0722 * fg.blue
+                    return fg_lum > 0.55
+        except Exception:
+            pass
+
+    try:
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            if bool(settings.get_property("gtk-application-prefer-dark-theme")):
+                return True
+            theme_name = str(settings.get_property("gtk-theme-name") or "")
+            if theme_name:
+                if "dark" in theme_name.lower():
+                    return True
+                # Explizites helles Theme (z. B. Mint-Y, Adwaita ohne dark) und prefer-dark=False
+                if not bool(settings.get_property("gtk-application-prefer-dark-theme")):
+                    env_theme = os.environ.get("GTK_THEME", "")
+                    if env_theme and "dark" in env_theme.lower():
+                        return True
+                    return False
+    except Exception:
+        pass
+
+    env_gtk_theme = os.environ.get("GTK_THEME", "")
+    if env_gtk_theme:
+        return "dark" in env_gtk_theme.lower()
+
+    ini_theme, ini_prefer_dark = _read_gtk3_settings_ini()
+    if ini_prefer_dark is not None:
+        return bool(ini_prefer_dark)
+    if ini_theme:
+        return "dark" in ini_theme.lower()
+
+    return _read_portal_color_scheme() == "prefer-dark"
+
+
+def theme_accent_hex(token: str, widget: Gtk.Widget | None = None) -> str:
+    """Liefert kontraststarke Akzentfarben passend zum aktiven Light-/Dark-GTK3-Theme."""
+    dark = is_dark_theme(widget)
+    raw = (token or "").strip()
+    key = raw.lower()
+    if key in _THEME_ACCENT_PALETTE:
+        light_val, dark_val = _THEME_ACCENT_PALETTE[key]
+        return dark_val if dark else light_val
+    mapped = _LIGHT_TO_ACCENT_TOKEN.get(raw.upper())
+    if mapped is not None:
+        light_val, dark_val = _THEME_ACCENT_PALETTE[mapped]
+        return dark_val if dark else light_val
+    return raw or ("#34D399" if dark else "#15803D")
 
 
 def hex_to_rgba_tuple(hex_color: str) -> tuple[float, float, float]:

@@ -176,6 +176,7 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
 
         view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         view_box.get_style_context().add_class("linked")
+        view_box.get_style_context().add_class("cn-segmented")
         self.view_buttons: dict[str, Gtk.ToggleButton] = {}
         for mode_id, mode_lbl, shortcut in [
             ("day", "Tag", "D"),
@@ -256,9 +257,9 @@ class ClockensteinWindow(Gtk.ApplicationWindow):
             ("deck", "Deck Kanban", "view-grid-symbolic"),
             ("contacts", "Adressbuch", "x-office-address-book-symbolic"),
             ("notes", "Notizen", "accessories-text-editor-symbolic"),
+            ("weather", "Wetter", "weather-few-clouds-symbolic"),
             ("clocks", "Wecker & Timer", "alarm-symbolic"),
             ("worldclock", "Weltzeit", "preferences-system-time-symbolic"),
-            ("weather", "Wetter", "weather-few-clouds-symbolic"),
         ]
         for sec_id, label, icon_name in nav_items:
             row = Gtk.ListBoxRow()

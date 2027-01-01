@@ -10,11 +10,13 @@ from zoneinfo import ZoneInfo
 
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .daemon import send_desktop_notification
 from .dialogs import open_task_editor_dialog
+from .theme import theme_accent_hex
 from .ics import (
     advance_recurring_task,
     export_ics,
@@ -55,21 +57,17 @@ class TasksPage(Gtk.Box):
         self.filter_mode = "open"
         self._updating_filter = False
 
-        # Kopfzeile + Filter-Tabs
+        # Kompakte Unterzeile + Filter-Tabs (Modultitel steht bereits in der Topbar)
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        t_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        t_lbl = Gtk.Label(label="Aufgaben & Zeitblockung")
-        t_lbl.set_xalign(0.0)
-        t_lbl.get_style_context().add_class("cn-section-title")
         s_lbl = Gtk.Label(label="Planen Sie offene Aufgaben per Klick direkt in den nächsten freien Kalenderslot.")
         s_lbl.set_xalign(0.0)
+        s_lbl.set_valign(Gtk.Align.CENTER)
         s_lbl.get_style_context().add_class("dim-label")
-        t_box.pack_start(t_lbl, False, False, 0)
-        t_box.pack_start(s_lbl, False, False, 0)
-        hdr.pack_start(t_box, True, True, 0)
+        hdr.pack_start(s_lbl, True, True, 0)
 
         self.filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.filter_box.get_style_context().add_class("linked")
+        self.filter_box.get_style_context().add_class("cn-segmented")
         self.filter_btns: dict[str, Gtk.ToggleButton] = {}
         for key, lbl in [("open", "Offen"), ("done", "Erledigt"), ("all", "Alle")]:
             b = Gtk.ToggleButton(label=lbl)
@@ -88,34 +86,53 @@ class TasksPage(Gtk.Box):
         self.title_entry = Gtk.Entry(placeholder_text="Neue Aufgabe hinzufügen…")
         self.title_entry.set_hexpand(True)
         self.title_entry.connect("activate", self.on_add_task)
-        add_btn = Gtk.Button.new_with_label("+ Aufgabe erstellen")
-        add_btn.get_style_context().add_class("cn-primary-btn")
-        add_btn.connect("clicked", self.on_add_task)
+        self.title_entry.connect("changed", self._sync_add_button_state)
+        self.add_btn = Gtk.Button.new_with_label("+ Aufgabe erstellen")
+        self.add_btn.get_style_context().add_class("cn-primary-btn")
+        self.add_btn.set_sensitive(False)
+        self.add_btn.connect("clicked", self.on_add_task)
         row1.pack_start(self.title_entry, True, True, 0)
-        row1.pack_start(add_btn, False, False, 0)
+        row1.pack_start(self.add_btn, False, False, 0)
         form_panel.pack_start(row1, False, False, 0)
 
-        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Ausgewogenes 4-Spalten-Grid (Priorität, Zeitblock, Fälligkeitsdatum mit Popover, Kalender)
+        row2 = Gtk.Grid(column_spacing=8, row_spacing=4)
+        row2.set_column_homogeneous(True)
+        row2.set_hexpand(True)
+
         self.prio_combo = Gtk.ComboBoxText()
+        self.prio_combo.set_hexpand(True)
         self.prio_combo.append("high", "Priorität: Hoch")
         self.prio_combo.append("medium", "Priorität: Mittel")
         self.prio_combo.append("low", "Priorität: Niedrig")
         self.prio_combo.set_active_id("medium")
 
         self.dur_combo = Gtk.ComboBoxText()
+        self.dur_combo.set_hexpand(True)
         for mins in (15, 30, 45, 60, 90, 120):
             self.dur_combo.append(str(mins), f"{mins} Min. Zeitblock")
         self.dur_combo.set_active_id("45")
 
+        due_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        due_box.get_style_context().add_class("linked")
+        due_box.set_hexpand(True)
         self.due_entry = Gtk.Entry(text=date.today().isoformat())
-        self.due_entry.set_width_chars(11)
+        self.due_entry.set_width_chars(10)
+        self.due_entry.set_hexpand(True)
+        self.due_entry.set_tooltip_text("Fälligkeitsdatum (JJJJ-MM-TT)")
+        self.due_picker_btn = Gtk.Button.new_from_icon_name("x-office-calendar-symbolic", Gtk.IconSize.BUTTON)
+        self.due_picker_btn.set_tooltip_text("Datum im Kalender wählen")
+        self.due_picker_btn.connect("clicked", self._open_due_popover)
+        due_box.pack_start(self.due_entry, True, True, 0)
+        due_box.pack_start(self.due_picker_btn, False, False, 0)
 
         self.cal_combo = Gtk.ComboBoxText()
+        self.cal_combo.set_hexpand(True)
 
-        row2.pack_start(self.prio_combo, False, False, 0)
-        row2.pack_start(self.dur_combo, False, False, 0)
-        row2.pack_start(self.due_entry, False, False, 0)
-        row2.pack_start(self.cal_combo, True, True, 0)
+        row2.attach(self.prio_combo, 0, 0, 1, 1)
+        row2.attach(self.dur_combo, 1, 0, 1, 1)
+        row2.attach(due_box, 2, 0, 1, 1)
+        row2.attach(self.cal_combo, 3, 0, 1, 1)
         form_panel.pack_start(row2, False, False, 0)
 
         self.notes_entry = Gtk.Entry(placeholder_text="Optionale Notiz zur Aufgabe…")
@@ -126,8 +143,39 @@ class TasksPage(Gtk.Box):
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.list_box = Gtk.ListBox()
         self.list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.list_box.get_style_context().add_class("cn-list-divider")
         scrolled.add(self.list_box)
         self.pack_start(scrolled, True, True, 0)
+
+    def _sync_add_button_state(self, *_args: Any) -> None:
+        self.add_btn.set_sensitive(bool(self.title_entry.get_text().strip()))
+
+    def _open_due_popover(self, btn: Gtk.Button) -> None:
+        pop = Gtk.Popover.new(btn)
+        cal = Gtk.Calendar()
+        try:
+            d = date.fromisoformat(self.due_entry.get_text().strip())
+            cal.select_month(d.month - 1, d.year)
+            cal.select_day(d.day)
+        except ValueError:
+            pass
+
+        def _on_pick(c: Gtk.Calendar) -> None:
+            y, m, day_num = c.get_date()
+            self.due_entry.set_text(f"{y:04d}-{m + 1:02d}-{day_num:02d}")
+            pop.popdown()
+
+        cal.connect("day-selected-double-click", _on_pick)
+        cal.connect("day-selected", lambda c: self.due_entry.set_text(f"{c.get_date()[0]:04d}-{c.get_date()[1] + 1:02d}-{c.get_date()[2]:02d}"))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(8)
+        box.pack_start(cal, False, False, 0)
+        today_btn = Gtk.Button(label="Heute")
+        today_btn.connect("clicked", lambda _b: (self.due_entry.set_text(date.today().isoformat()), pop.popdown()))
+        box.pack_start(today_btn, False, False, 0)
+        pop.add(box)
+        pop.show_all()
+        pop.popup()
 
     def _on_filter_toggled(self, btn: Gtk.ToggleButton, key: str) -> None:
         if self._updating_filter:
@@ -193,7 +241,11 @@ class TasksPage(Gtk.Box):
             self.list_box.remove(row)
 
         source_map = {s["id"]: s for s in store.get("sources", [])}
-        prio_labels = {"high": ("Hoch", "#DC2626"), "medium": ("Mittel", "#D97706"), "low": ("Niedrig", "#64748B")}
+        prio_labels = {
+            "high": ("Hoch", theme_accent_hex("red", self)),
+            "medium": ("Mittel", theme_accent_hex("amber", self)),
+            "low": ("Niedrig", theme_accent_hex("muted", self)),
+        }
         prio_order = {"high": 0, "medium": 1, "low": 2}
 
         filtered = [
@@ -273,11 +325,18 @@ class TasksPage(Gtk.Box):
                     n_lbl.get_style_context().add_class("dim-label")
                     info.pack_start(n_lbl, False, False, 0)
 
-                p_txt, p_col = prio_labels.get(task.get("priority", "medium"), ("Mittel", "#D97706"))
+                p_txt, p_col = prio_labels.get(
+                    task.get("priority", "medium"), ("Mittel", theme_accent_hex("amber", self))
+                )
                 src = source_map.get(task.get("calendar_id"), {})
+                c_sky = theme_accent_hex("sky", self)
+                c_em = theme_accent_hex("emerald", self)
+                c_amber = theme_accent_hex("amber", self)
+                c_muted = theme_accent_hex("muted", self)
+                c_red = theme_accent_hex("red", self)
                 meta = f"<span foreground='{p_col}'><b>{p_txt}</b></span>"
                 if not task.get("completed") and str(task.get("status") or "").upper() == "IN-PROCESS":
-                    meta += " · <span foreground='#0284C7'><b>In Bearbeitung</b></span>"
+                    meta += f" · <span foreground='{c_sky}'><b>In Bearbeitung</b></span>"
                 meta += f" · <tt>{task.get('duration_minutes', 30)} Min.</tt>"
                 if task.get("start_date"):
                     meta += f" · Start <tt>{GLib.markup_escape_text(str(task['start_date']))}</tt>"
@@ -285,24 +344,24 @@ class TasksPage(Gtk.Box):
                     meta += f" · Fällig <tt>{GLib.markup_escape_text(str(task['due_date']))}</tt>"
                 rec_lbl = format_task_recurrence_label(task)
                 if rec_lbl:
-                    meta += f" · <span foreground='#0F766E'>↻ {GLib.markup_escape_text(rec_lbl)}</span>"
+                    meta += f" · <span foreground='{c_em}'>↻ {GLib.markup_escape_text(rec_lbl)}</span>"
                 task_alarms = get_effective_alarms(task, is_task=True)
                 if task_alarms:
                     al_lbl = "1 Erinnerung" if len(task_alarms) == 1 else f"{len(task_alarms)} Erinnerungen"
-                    meta += f" · <span foreground='#B45309'>🔔 {al_lbl}</span>"
+                    meta += f" · <span foreground='{c_amber}'>🔔 {al_lbl}</span>"
                 task_meta = get_effective_metadata(task, is_task=True)
                 cls_val = str(task_meta.get("classification") or "").upper()
                 if cls_val == "PRIVATE":
-                    meta += " · <span foreground='#475569'>🔒 Privat</span>"
+                    meta += f" · <span foreground='{c_muted}'>🔒 Privat</span>"
                 elif cls_val == "CONFIDENTIAL":
-                    meta += " · <span foreground='#991B1B'>🔒 Vertraulich</span>"
+                    meta += f" · <span foreground='{c_red}'>🔒 Vertraulich</span>"
                 elif cls_val and cls_val != "PUBLIC":
-                    meta += f" · <span foreground='#475569'>🔒 {GLib.markup_escape_text(cls_val)}</span>"
+                    meta += f" · <span foreground='{c_muted}'>🔒 {GLib.markup_escape_text(cls_val)}</span>"
                 cats = task_meta.get("categories") or []
                 if cats:
                     shown_cats = " ".join(f"#{GLib.markup_escape_text(str(c))}" for c in cats[:3])
                     extra_cats = f" +{len(cats) - 3}" if len(cats) > 3 else ""
-                    meta += f" · <span foreground='#1E8E5A'>{shown_cats}{extra_cats}</span>"
+                    meta += f" · <span foreground='{c_em}'>{shown_cats}{extra_cats}</span>"
                 res_list = task_meta.get("resources") or []
                 if res_list:
                     shown_res = ", ".join(GLib.markup_escape_text(str(r)) for r in res_list[:2])
@@ -316,9 +375,9 @@ class TasksPage(Gtk.Box):
                     p_title = GLib.markup_escape_text(str(all_by_uid[p_uid].get("title") or ""))
                     meta += f" · Unteraufgabe von „{p_title}“"
                 if src:
-                    meta += f" · <span foreground='{src.get('color', '#1E8E5A')}'>●</span> {GLib.markup_escape_text(src['name'])}"
+                    meta += f" · <span foreground='{src.get('color', c_em)}'>●</span> {GLib.markup_escape_text(src['name'])}"
                 if task.get("scheduled_event_id"):
-                    meta += " · <span foreground='#1E8E5A'>Im Kalender eingeplant</span>"
+                    meta += f" · <span foreground='{c_em}'>Im Kalender eingeplant</span>"
                 m_lbl = Gtk.Label()
                 m_lbl.set_markup(f"<small>{meta}</small>")
                 m_lbl.set_xalign(0.0)
@@ -528,13 +587,10 @@ class ClocksPage(Gtk.Box):
         self._alive: bool = True
         self.connect("destroy", self._on_destroy)
 
-        t_lbl = Gtk.Label(label="Wecker & Fokus-Timer")
-        t_lbl.set_xalign(0.0)
-        t_lbl.get_style_context().add_class("cn-section-title")
+        # Kompakte Unterzeile (Modultitel 'Wecker & Fokus-Timer' steht bereits in der Topbar)
         s_lbl = Gtk.Label(label="Wiederkehrende Desktop-Wecker (Mo–So) kombiniert mit einem Hintergrund-Fokustimer.")
         s_lbl.set_xalign(0.0)
         s_lbl.get_style_context().add_class("dim-label")
-        self.pack_start(t_lbl, False, False, 0)
         self.pack_start(s_lbl, False, False, 0)
         self.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
@@ -548,18 +604,41 @@ class ClocksPage(Gtk.Box):
         form.get_style_context().add_class("cn-panel")
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        def _labeled_field(caption: str, widget: Gtk.Widget, *, expand: bool = False) -> Gtk.Box:
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            cap = Gtk.Label()
+            cap.set_markup(f"<small>{GLib.markup_escape_text(caption)}</small>")
+            cap.set_xalign(0.0)
+            cap.get_style_context().add_class("dim-label")
+            col.pack_start(cap, False, False, 0)
+            col.pack_start(widget, False, False, 0)
+            if expand:
+                col.set_hexpand(True)
+            return col
+
         self.time_entry = Gtk.Entry(text="07:30")
         self.time_entry.set_width_chars(6)
+        self.time_entry.get_style_context().add_class("cn-mono")
         self.label_entry = Gtk.Entry(placeholder_text="Beschriftung (z. B. Morgenroutine)")
         self.label_entry.set_hexpand(True)
         self.label_entry.connect("activate", self.on_add_alarm)
+
+        self.sound_combo = Gtk.ComboBoxText()
+        self.sound_combo.append("chime", "Sanfter Dreiklang")
+        self.sound_combo.append("bell", "Helle Glocke")
+        self.sound_combo.append("pulse", "Digital-Puls")
+        self.sound_combo.set_active_id("chime")
+
         self.snooze_combo = Gtk.ComboBoxText()
         for m in (5, 10, 15):
-            self.snooze_combo.append(str(m), f"Schlummern {m}m")
+            self.snooze_combo.append(str(m), f"{m} Min.")
         self.snooze_combo.set_active_id("10")
-        top_row.pack_start(self.time_entry, False, False, 0)
-        top_row.pack_start(self.label_entry, True, True, 0)
-        top_row.pack_start(self.snooze_combo, False, False, 0)
+
+        top_row.pack_start(_labeled_field("Uhrzeit", self.time_entry), False, False, 0)
+        top_row.pack_start(_labeled_field("Beschriftung", self.label_entry, expand=True), True, True, 0)
+        top_row.pack_start(_labeled_field("Signalton", self.sound_combo), False, False, 0)
+        top_row.pack_start(_labeled_field("Schlummern", self.snooze_combo), False, False, 0)
         form.pack_start(top_row, False, False, 0)
 
         days_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -572,18 +651,41 @@ class ClocksPage(Gtk.Box):
             self.day_toggles.append(tb)
             days_row.pack_start(tb, False, False, 0)
 
+        preview_sound_btn = Gtk.Button.new_with_label("🔊 Ton vorhören")
+        preview_sound_btn.set_tooltip_text("Gewählten Signalton kurz anhören")
+        preview_sound_btn.connect("clicked", lambda _b: self._preview_alarm_sound(self.sound_combo.get_active_id() or "chime"))
+
         add_btn = Gtk.Button.new_with_label("+ Wecker")
         add_btn.get_style_context().add_class("cn-primary-btn")
         add_btn.connect("clicked", self.on_add_alarm)
         days_row.pack_end(add_btn, False, False, 0)
+        days_row.pack_end(preview_sound_btn, False, False, 4)
         form.pack_start(days_row, False, False, 0)
         left.pack_start(form, False, False, 0)
 
+        # Abschnittsüberschrift & Zähler über der Wecker-Liste
+        alarms_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        alarms_title = Gtk.Label()
+        alarms_title.set_markup("<b>Wiederkehrende Wecker</b>")
+        alarms_title.set_xalign(0.0)
+        self.alarms_count_lbl = Gtk.Label(label="0 von 0 aktiv")
+        self.alarms_count_lbl.set_xalign(1.0)
+        self.alarms_count_lbl.get_style_context().add_class("dim-label")
+        self.alarms_count_lbl.get_style_context().add_class("cn-mono")
+        alarms_hdr.pack_start(alarms_title, True, True, 0)
+        alarms_hdr.pack_end(self.alarms_count_lbl, False, False, 0)
+        left.pack_start(alarms_hdr, False, False, 0)
+
+        list_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        list_panel.get_style_context().add_class("cn-panel")
         scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.alarms_list = Gtk.ListBox()
         self.alarms_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.alarms_list.get_style_context().add_class("cn-list-divider")
         scrolled.add(self.alarms_list)
-        left.pack_start(scrolled, True, True, 0)
+        list_panel.pack_start(scrolled, True, True, 0)
+        left.pack_start(list_panel, True, True, 0)
         columns.pack_start(left, True, True, 0)
 
         # Rechts: Fokus- & Pomodoro-Timer
@@ -605,6 +707,7 @@ class ClocksPage(Gtk.Box):
         right.pack_start(self.timer_digits, False, False, 8)
 
         self.timer_progress = Gtk.ProgressBar()
+        self.timer_progress.get_style_context().add_class("cn-timer-progress")
         self.timer_progress.set_fraction(0.0)
         right.pack_start(self.timer_progress, False, False, 4)
 
@@ -658,6 +761,20 @@ class ClocksPage(Gtk.Box):
         else:
             ctx.remove_class("cn-day-toggle-active")
 
+    _ALARM_SOUND_LABELS: dict[str, str] = {
+        "chime": "Sanfter Dreiklang",
+        "bell": "Helle Glocke",
+        "pulse": "Digital-Puls",
+    }
+
+    def _preview_alarm_sound(self, sound_id: str) -> None:
+        try:
+            Gdk.beep()
+        except Exception:
+            pass
+        label = self._ALARM_SOUND_LABELS.get(sound_id, "Sanfter Dreiklang")
+        send_desktop_notification("Signalton-Vorschau", f"Gewählter Weckton: {label}")
+
     def on_add_alarm(self, *_args: Any) -> None:
         days = [i + 1 for i, tb in enumerate(self.day_toggles) if tb.get_active()]
         if not days:
@@ -669,6 +786,7 @@ class ClocksPage(Gtk.Box):
                 "time": self.time_entry.get_text().strip() or "07:30",
                 "days": days,
                 "enabled": True,
+                "sound": self.sound_combo.get_active_id() or "chime",
                 "snooze_minutes": int(self.snooze_combo.get_active_id() or "10"),
             }
         )
@@ -679,7 +797,28 @@ class ClocksPage(Gtk.Box):
         for row in self.alarms_list.get_children():
             self.alarms_list.remove(row)
 
-        for alarm in self.get_store().get("alarms", []):
+        alarms = self.get_store().get("alarms", [])
+        active_count = sum(1 for a in alarms if a.get("enabled"))
+        self.alarms_count_lbl.set_text(f"{active_count} von {len(alarms)} aktiv")
+
+        if not alarms:
+            empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            empty_box.set_margin_top(36)
+            empty_box.set_margin_bottom(36)
+            empty_title = Gtk.Label()
+            empty_title.set_markup("<b>Noch keine Wecker angelegt</b>")
+            empty_sub = Gtk.Label(
+                label="Erstellen Sie oben Ihren ersten wiederkehrenden Wecker mit Wochentagen und Signalton."
+            )
+            empty_sub.set_line_wrap(True)
+            empty_sub.get_style_context().add_class("dim-label")
+            empty_box.pack_start(empty_title, False, False, 0)
+            empty_box.pack_start(empty_sub, False, False, 0)
+            self.alarms_list.add(empty_box)
+            self.alarms_list.show_all()
+            return
+
+        for alarm in alarms:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row.set_border_width(10)
 
@@ -697,11 +836,14 @@ class ClocksPage(Gtk.Box):
             else:
                 day_txt = ", ".join(GERMAN_WEEKDAYS_SHORT[d - 1] for d in days if 1 <= d <= 7)
 
+            sound_name = self._ALARM_SOUND_LABELS.get(str(alarm.get("sound") or "chime"), "Sanfter Dreiklang")
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             n_lbl = Gtk.Label()
             n_lbl.set_markup(f"<b>{GLib.markup_escape_text(alarm['label'])}</b>")
             n_lbl.set_xalign(0.0)
-            m_lbl = Gtk.Label(label=f"{day_txt} · Schlummern {alarm.get('snooze_minutes', 10)} Min.")
+            m_lbl = Gtk.Label(
+                label=f"{day_txt} · {sound_name} · Schlummern {alarm.get('snooze_minutes', 10)} Min."
+            )
             m_lbl.set_xalign(0.0)
             m_lbl.get_style_context().add_class("dim-label")
             info.pack_start(n_lbl, False, False, 0)
@@ -711,8 +853,9 @@ class ClocksPage(Gtk.Box):
             test_btn = Gtk.Button.new_with_label("Testen")
             test_btn.connect(
                 "clicked",
-                lambda _b, a=alarm: send_desktop_notification(
-                    f"Wecker-Test: {a['label']}", f"{a['time']} Uhr"
+                lambda _b, a=alarm: (
+                    self._preview_alarm_sound(str(a.get("sound") or "chime")),
+                    send_desktop_notification(f"Wecker-Test: {a['label']}", f"{a['time']} Uhr"),
                 ),
             )
             row.pack_start(test_btn, False, False, 0)
@@ -813,18 +956,13 @@ class WorldClockPage(Gtk.Box):
         self.on_schedule_meeting = on_schedule_meeting
         self.offset_hours = 0
 
-        # Kopfzeile + Stadt hinzufuegen
+        # Kompakte Unterzeile + Stadt hinzufuegen (Modultitel steht bereits in der Topbar)
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        t_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        t_lbl = Gtk.Label(label="Weltzeituhr & Zeitzonen-Planer")
-        t_lbl.set_xalign(0.0)
-        t_lbl.get_style_context().add_class("cn-section-title")
         s_lbl = Gtk.Label(label="Vergleichen Sie internationale Arbeitszeiten und planen Sie globale Meetings.")
         s_lbl.set_xalign(0.0)
+        s_lbl.set_valign(Gtk.Align.CENTER)
         s_lbl.get_style_context().add_class("dim-label")
-        t_box.pack_start(t_lbl, False, False, 0)
-        t_box.pack_start(s_lbl, False, False, 0)
-        hdr.pack_start(t_box, True, True, 0)
+        hdr.pack_start(s_lbl, True, True, 0)
 
         self.city_combo = Gtk.ComboBoxText()
         add_city_btn = Gtk.Button.new_with_label("+ Stadt")
@@ -835,34 +973,64 @@ class WorldClockPage(Gtk.Box):
         self.pack_start(hdr, False, False, 0)
 
         # Interaktiver Meeting-Zeitversatz-Regler
-        sim_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sim_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sim_panel.get_style_context().add_class("cn-panel")
         sim_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        sim_hdr_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sim_title = Gtk.Label()
+        sim_title.set_markup("<b>Meeting-Zeit simulieren</b>")
+        sim_title.set_xalign(0.0)
         self.sim_label = Gtk.Label(label="Aktuelle Echtzeit in allen Zeitzonen")
         self.sim_label.set_xalign(0.0)
-        sim_top.pack_start(self.sim_label, True, True, 0)
+        self.sim_label.get_style_context().add_class("dim-label")
+        sim_hdr_col.pack_start(sim_title, False, False, 0)
+        sim_hdr_col.pack_start(self.sim_label, False, False, 0)
+        sim_top.pack_start(sim_hdr_col, True, True, 0)
 
-        now_btn = Gtk.Button.new_with_label("Jetzt")
-        now_btn.connect("clicked", lambda *_: self.scale.set_value(0))
+        self.now_btn = Gtk.Button.new_with_label("Jetzt")
+        self.now_btn.set_valign(Gtk.Align.CENTER)
+        self.now_btn.set_no_show_all(True)
+        self.now_btn.hide()
+        self.now_btn.connect("clicked", lambda *_: self.scale.set_value(0))
         book_btn = Gtk.Button.new_with_label("Meeting zu dieser Zeit anlegen")
+        book_btn.set_valign(Gtk.Align.CENTER)
         book_btn.get_style_context().add_class("cn-primary-btn")
         book_btn.connect("clicked", lambda *_: self.on_schedule_meeting(self._preview_dt()))
         sim_top.pack_end(book_btn, False, False, 0)
-        sim_top.pack_end(now_btn, False, False, 0)
+        sim_top.pack_end(self.now_btn, False, False, 0)
         sim_panel.pack_start(sim_top, False, False, 0)
 
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -12, 24, 1)
         self.scale.set_value(0)
         self.scale.set_draw_value(True)
+        self.scale.get_style_context().add_class("cn-scale")
         self.scale.connect("value-changed", self._on_scale_changed)
         sim_panel.pack_start(self.scale, False, False, 0)
+
+        ticks_grid = Gtk.Grid()
+        ticks_grid.set_column_homogeneous(True)
+        for idx, (txt, align) in enumerate(
+            [("-12 Std.", 0.0), ("Jetzt (0)", 0.33), ("+12 Std.", 0.67), ("+24 Std.", 1.0)]
+        ):
+            tl = Gtk.Label()
+            tl.set_markup(f"<small>{txt}</small>")
+            tl.set_xalign(align)
+            tl.get_style_context().add_class("dim-label")
+            tl.get_style_context().add_class("cn-mono")
+            ticks_grid.attach(tl, idx, 0, 1, 1)
+        sim_panel.pack_start(ticks_grid, False, False, 0)
         self.pack_start(sim_panel, False, False, 0)
 
+        list_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        list_panel.get_style_context().add_class("cn-panel")
         scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.list_box = Gtk.ListBox()
         self.list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.list_box.get_style_context().add_class("cn-list-divider")
         scrolled.add(self.list_box)
-        self.pack_start(scrolled, True, True, 0)
+        list_panel.pack_start(scrolled, True, True, 0)
+        self.pack_start(list_panel, True, True, 0)
 
     def _preview_dt(self) -> datetime:
         dt = datetime.now() + timedelta(hours=self.offset_hours)
@@ -874,11 +1042,13 @@ class WorldClockPage(Gtk.Box):
         self.offset_hours = int(round(scale.get_value()))
         if self.offset_hours == 0:
             self.sim_label.set_text("Aktuelle Echtzeit in allen Zeitzonen")
+            self.now_btn.hide()
         else:
             sign = "+" if self.offset_hours > 0 else ""
             self.sim_label.set_text(
                 f"Vorschau: {sign}{self.offset_hours} Std. ({self._preview_dt().strftime('%H:%M')} Uhr lokal)"
             )
+            self.now_btn.show()
         self.refresh()
 
     def on_add_city(self, *_args: Any) -> None:
@@ -907,13 +1077,15 @@ class WorldClockPage(Gtk.Box):
 
         ref_utc = self._preview_dt().astimezone(ZoneInfo("UTC"))
         clocks = store.get("world_clocks", [])
+        c_em = theme_accent_hex("emerald", self)
+        c_amber = theme_accent_hex("amber", self)
         for entry in clocks:
             local_dt = ref_utc.astimezone(ZoneInfo(entry["time_zone"]))
             h = local_dt.hour
             if 8 <= h < 18:
-                phase_markup = "<span foreground='#1E8E5A'>Geschäftszeit</span>"
+                phase_markup = f"<span foreground='{c_em}'><b>Geschäftszeit</b></span>"
             elif 18 <= h < 22:
-                phase_markup = "<span foreground='#D97706'>Abendzeit</span>"
+                phase_markup = f"<span foreground='{c_amber}'><b>Abendzeit</b></span>"
             else:
                 phase_markup = "Nachtzeit"
 

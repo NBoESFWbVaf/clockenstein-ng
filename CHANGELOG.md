@@ -7,6 +7,16 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.28.3] - 2027-01-01
+
+### Geändert
+- **Einheitliches GTK3-Theme, Navigation & Kopfzeilen (GTK3 & Web-Vorschau):** Aktive Navigationspunkte in der Seitenleiste sowie aktive Tab-, Filter- und Ansichts-Umschalter (*Woche*, *Offen*, *Tagesjournal*, *Geteilt*, *Anheften*, *Favoriten*) nutzen nun ein dezentes Smaragd-Highlight statt grellem Mint-Y-Dark-Blau; *Wetter* sitzt in Seitenleiste von GTK3 und Web an derselben Position; doppelte Modul-Überschriften in *Aufgaben & Zeitblockung*, *Wecker & Fokus-Timer* sowie *Weltzeituhr & Zeitzonen-Planer* wurden entfernt (`theme.py`, `app.py`, `workspaces.py`, `TasksWorkspace.tsx`, `ClocksWorkspace.tsx`, `WorldClockWorkspace.tsx`, `App.tsx`).
+- **Adressbuch & Notizen — Spaltenabstände, Proportionen & Wortzählung (GTK3 & Web-Vorschau):** Beide Module verwenden nun eine einheitliche 320-px-Listenbreite und 12 px Spaltenabstand ohne zusammenklebende Rahmen; im Adressbuch wurde die Detailkarte auf eine angenehme Lesebreite begrenzt, linke Kanten bündig ausgerichtet und Zeilenabstände gestrafft; in den Notizen erhalten Split-Editor und Vorschau konsistente Rahmen und 12 px Trennabstand, kontrastreichere Dark-Mode-Checkboxen, ausgewogene Metadaten-Abstände und eine bereinigte Wortzählung ohne reine Markdown-Syntax-Tokens (`contacts_workspace.py`, `notes_workspace.py`, `contacts_notes_io.py`, `contactsNotesUtils.ts`, `NotesWorkspace.tsx`).
+- **Aufgaben, Deck Kanban, Wecker & Weltzeit (GTK3):** Ausgewogenes 4-Spalten-Formulargrid mit Kalender-Popover und deaktiviertem Erstellen-Button bei leerem Titel in *Aufgaben*; klar hervorgehobene überfällige/bald fällige Karten, dezenteres Bearbeiten-Icon und bereinigter Seitenleisten-Footer in *Deck Kanban*; Abschnittsüberschrift mit Aktiv-Zähler, sauberer Leerzustand, Feld-Beschriftungen, Signalton-Auswahl inkl. *Ton vorhören* und besser sichtbarer Fokus-Fortschrittsbalken in *Wecker & Fokus-Timer*; Überschrift *Meeting-Zeit simulieren*, Skalenbeschriftung, Smaragd-Regler, Trennlinien und Dark-Mode-Statusfarben in *Weltzeituhr* (`workspaces.py`, `deck_workspace.py`, `board_view.py`).
+
+### Behoben
+- **Zentrale Dark-Mode-Erkennung & Wetter-/Kalender-Kontrast (GTK3):** Eine zentrale `is_dark_theme`/`theme_accent_hex`-Erkennung in `theme.py` (auch für noch nicht realisierte Hintergrund-Renderings) behebt dunkelblaue Regen- und Statuswerte im Dark-Theme in Wochenkalender, 24-Stunden- und 7-Tage-Vorhersage; Wetterwarnungen erscheinen als kontrastreiche Warnkarten (Bernstein/Orange/Rot); Böen werden mit Einheit (`Böen … km/h`), `O₃`/`NO₂` sauber tiefgestellt, der 24h-Streifen mit sichtbarem Scrollhinweis und die Sonntag-Kopfzeile ohne Abschneiden neben dem Einklapp-Pfeil dargestellt (`theme.py`, `weather.py`, `calendar_views.py`).
+
 ## [1.28.2] - 2027-01-01
 
 ### Geändert

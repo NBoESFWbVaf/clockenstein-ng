@@ -83,15 +83,10 @@ export const WorldClockWorkspace: React.FC<WorldClockWorkspaceProps> = ({
     <div className="h-full overflow-y-auto bg-white dark:bg-[#0F151D] p-6">
       <div className="max-w-5xl mx-auto space-y-8">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-              Weltzeituhr & Zeitzonen-Planer
-            </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Vergleichen Sie internationale Arbeitszeiten in Echtzeit und planen Sie globale Meetings ohne Umrechnungsfehler.
-            </p>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Vergleichen Sie internationale Arbeitszeiten in Echtzeit und planen Sie globale Meetings ohne Umrechnungsfehler.
+          </p>
 
           {availableToAdd.length > 0 && (
             <div className="flex items-center gap-2 shrink-0">

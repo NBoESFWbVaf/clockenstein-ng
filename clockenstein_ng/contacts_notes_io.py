@@ -606,6 +606,21 @@ def count_markdown_checklist(content: str) -> tuple[int, int]:
     return done, total
 
 
+_MD_FENCE_LINE_RE = re.compile(r"(?m)^\s*```[^\n]*$")
+_MD_CHECKBOX_PREFIX_RE = re.compile(r"(?m)^\s*[-*+]\s+\[[ xX]\]\s*")
+_MD_INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def count_markdown_words(content: str) -> int:
+    """Zählt echte Wörter im Markdown-Text ohne reine Syntax-Tokens (##, -, [ ], >, ---)."""
+    if not content or not content.strip():
+        return 0
+    cleaned = _MD_FENCE_LINE_RE.sub(" ", content.replace("\r\n", "\n"))
+    cleaned = _MD_CHECKBOX_PREFIX_RE.sub(" ", cleaned)
+    cleaned = _MD_INLINE_LINK_RE.sub(r"\1", cleaned)
+    return sum(1 for tok in cleaned.split() if any(ch.isalnum() for ch in tok))
+
+
 # ----------------------------------------------------------------------
 # HTTP-BASISHELFER FÜR CARDDAV & NEXTCLOUD NOTES
 # ----------------------------------------------------------------------

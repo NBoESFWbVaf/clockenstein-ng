@@ -515,6 +515,39 @@ class KanbanBoardViewGtk3(Gtk.Box):
             return text[:16].replace("T", " ")
 
     @staticmethod
+    def _get_due_status(raw: str | None) -> str:
+        """Return 'overdue', 'soon' (<= 24h), or 'normal' for an ISO-8601 due date."""
+        if not raw:
+            return "normal"
+        text = str(raw).strip()
+        if not text:
+            return "normal"
+        try:
+            normalized = text.replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(normalized)
+            now_local = datetime.now().astimezone()
+            if "T" not in text and " " not in text:
+                due_day = parsed.date()
+                today_day = now_local.date()
+                if due_day < today_day:
+                    return "overdue"
+                if due_day == today_day:
+                    return "soon"
+                return "normal"
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=now_local.tzinfo)
+            else:
+                parsed = parsed.astimezone()
+            delta_s = (parsed - now_local).total_seconds()
+            if delta_s < 0:
+                return "overdue"
+            if delta_s <= 86400:
+                return "soon"
+            return "normal"
+        except ValueError:
+            return "normal"
+
+    @staticmethod
     def _pick_icon_name(*candidates: str) -> str:
         """Return the first symbolic icon name available in the active Mint/GTK icon theme."""
         theme = Gtk.IconTheme.get_default()
@@ -1264,6 +1297,7 @@ class KanbanBoardViewGtk3(Gtk.Box):
         edit_btn.set_relief(Gtk.ReliefStyle.NONE)
         edit_btn.set_can_focus(False)
         edit_btn.set_valign(Gtk.Align.START)
+        edit_btn.get_style_context().add_class("deck-card-edit-btn")
         edit_btn.set_tooltip_text(self._tr._("Edit Deck Card"))
         edit_btn.connect(
             "clicked",
@@ -1336,7 +1370,25 @@ class KanbanBoardViewGtk3(Gtk.Box):
                 "deck-card-schedule-below-tags" if card_labels else "deck-card-schedule-bar"
             )
 
-            schedule_lbl = Gtk.Label(label=f"{self._tr._('Due')}: {due_fmt}")
+            due_status = self._get_due_status(card.get("duedate"))
+            schedule_lbl = Gtk.Label()
+            due_text_esc = GLib.markup_escape_text(f"{self._tr._('Due')}: {due_fmt}")
+            if due_status in ("overdue", "soon"):
+                try:
+                    from clockenstein_ng.theme import theme_accent_hex
+
+                    accent = theme_accent_hex("red" if due_status == "overdue" else "amber", self)
+                except Exception:
+                    accent = "#F87171" if due_status == "overdue" else "#FBBF24"
+                prefix_icon = "⚠ " if due_status == "overdue" else "⏰ "
+                schedule_lbl.set_markup(
+                    f"<span foreground='{accent}'><b>{prefix_icon}{due_text_esc}</b></span>"
+                )
+                schedule_bar.get_style_context().add_class(
+                    "deck-card-due-overdue" if due_status == "overdue" else "deck-card-due-soon"
+                )
+            else:
+                schedule_lbl.set_text(f"{self._tr._('Due')}: {due_fmt}")
             schedule_lbl.set_xalign(0.0)
             schedule_lbl.set_line_wrap(True)
             schedule_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)

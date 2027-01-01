@@ -508,6 +508,19 @@ export function countMarkdownChecklist(content: string): { done: number; total: 
   return { done, total };
 }
 
+export function countMarkdownWords(content: string): number {
+  if (!content || !content.trim()) return 0;
+  const cleaned = content
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*```[^\n]*$/gm, ' ')
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s*/gm, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  return cleaned
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => /[\p{L}\p{N}]/u.test(tok)).length;
+}
+
 export type MarkdownInlineToken =
   | { type: 'text'; value: string }
   | { type: 'bold'; value: string }

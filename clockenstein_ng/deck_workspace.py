@@ -121,6 +121,29 @@ button.deck-search-result-btn.deck-search-result-active {
 .deck-datetime-trigger:hover {
     border-color: #1E8E5A;
 }
+.deck-card-edit-btn {
+    opacity: 0.52;
+    padding: 2px 4px;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 5px;
+}
+.deck-card-edit-btn:hover {
+    opacity: 1.0;
+    background-color: alpha(@theme_fg_color, 0.08);
+}
+.deck-card-due-overdue {
+    border-radius: 5px;
+    padding: 2px 6px;
+    background-color: alpha(#EF4444, 0.16);
+    border: 1px solid alpha(#EF4444, 0.45);
+}
+.deck-card-due-soon {
+    border-radius: 5px;
+    padding: 2px 6px;
+    background-color: alpha(#F59E0B, 0.15);
+    border: 1px solid alpha(#F59E0B, 0.42);
+}
 """
 
 
@@ -511,11 +534,6 @@ class DeckKanbanPage(Gtk.Box):
         bottom_box.pack_start(self._add_stack_btn, False, False, 0)
 
         meta_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        version_lbl = Gtk.Label(label=f"Deck Kanban v{DECK_VERSION}")
-        version_lbl.set_xalign(0.0)
-        version_lbl.get_style_context().add_class("deck-version-label")
-        meta_box.pack_start(version_lbl, False, False, 0)
-
         self._sync_status_label = Gtk.Label(label=self._tr._("Offline Cache (SQLite WAL)"))
         self._sync_status_label.set_xalign(0.0)
         self._sync_status_label.set_line_wrap(True)

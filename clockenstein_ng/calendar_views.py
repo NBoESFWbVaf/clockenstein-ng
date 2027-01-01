@@ -39,7 +39,7 @@ from .weather import (
     get_moon_phase_info,
     get_wmo_meta,
 )
-from .theme import hex_to_rgba_tuple
+from .theme import hex_to_rgba_tuple, theme_accent_hex
 
 HOUR_HEIGHT = 40
 TIME_AXIS_WIDTH = 64
@@ -1022,9 +1022,9 @@ class CalendarViewsWidget(Gtk.Box):
         chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         if has_alert:
             al_lbl = Gtk.Label()
-            al_lbl.set_markup("<span foreground='#D97706'>⚠</span>")
+            al_lbl.set_markup(f"<span foreground='{theme_accent_hex('amber', self)}'>⚠</span>")
             chip_box.pack_start(al_lbl, False, False, 0)
-        icon_size = 22 if compact else 24
+        icon_size = 20 if compact else 22
         chip_box.pack_start(WeatherIconWidget(wmo["icon_key"], size=icon_size), False, False, 0)
         if compact:
             lbl = Gtk.Label()
@@ -1041,7 +1041,9 @@ class CalendarViewsWidget(Gtk.Box):
             txt_col.pack_start(temp_lbl, False, False, 0)
             if rain_p >= 20:
                 rain_lbl = Gtk.Label()
-                rain_lbl.set_markup(f"<span size='x-small' foreground='#0284C7'>{rain_p}%</span>")
+                rain_lbl.set_markup(
+                    f"<span size='x-small' foreground='{theme_accent_hex('sky', self)}'>{rain_p}%</span>"
+                )
                 rain_lbl.set_xalign(1.0)
                 rain_lbl.get_style_context().add_class("cn-mono")
                 txt_col.pack_start(rain_lbl, False, False, 0)
@@ -1765,7 +1767,7 @@ class CalendarViewsWidget(Gtk.Box):
             lbl = Gtk.Label()
             if day == today:
                 lbl.set_markup(
-                    f"<small>{wd}</small>\n<span foreground='#1E8E5A'><b>{day.day}</b><small>{today_tag}</small></span>"
+                    f"<small>{wd}</small>\n<span foreground='{theme_accent_hex('emerald', self)}'><b>{day.day}</b><small>{today_tag}</small></span>"
                 )
             else:
                 lbl.set_markup(f"<small>{wd}</small>\n<b>{day.day}</b>")
@@ -1776,14 +1778,18 @@ class CalendarViewsWidget(Gtk.Box):
             btn.connect("clicked", lambda _b, d=day: self.on_select_date(d))
             cell_box.pack_start(btn, True, True, 0)
 
+            has_weekend_collapse = is_week_view and not weekend_collapsed and day_idx == 6
             w_chip = self._build_weather_chip(day, compact=False)
             if w_chip is not None:
+                if has_weekend_collapse:
+                    w_chip.set_margin_end(2)
                 cell_box.pack_start(w_chip, False, False, 0)
 
-            if is_week_view and not weekend_collapsed and day_idx == 6:
+            if has_weekend_collapse:
                 collapse_btn = Gtk.Button()
                 collapse_btn.set_relief(Gtk.ReliefStyle.NONE)
                 collapse_btn.set_valign(Gtk.Align.START)
+                collapse_btn.set_size_request(20, 20)
                 collapse_btn.get_style_context().add_class("cn-weekend-collapse-btn")
                 collapse_btn.set_tooltip_text("Samstag & Sonntag einklappen")
                 collapse_btn.add(Gtk.Image.new_from_icon_name("pan-end-symbolic", Gtk.IconSize.MENU))

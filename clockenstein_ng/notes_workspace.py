@@ -15,6 +15,7 @@ from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from .contacts_notes_io import (
     count_markdown_checklist,
+    count_markdown_words,
     export_markdown_file,
     import_markdown_file,
     sanitize_safe_url,
@@ -145,6 +146,7 @@ class NotesPage(Gtk.Box):
 
         tab_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         tab_box.get_style_context().add_class("linked")
+        tab_box.get_style_context().add_class("cn-segmented")
         self.tab_notes_btn = Gtk.ToggleButton(label="Notizen")
         self.tab_notes_btn.set_active(True)
         self.tab_notes_btn.connect("toggled", self._on_tab_toggled, "notes")
@@ -193,13 +195,15 @@ class NotesPage(Gtk.Box):
         self.status_bar.set_no_show_all(True)
         self.status_bar.hide()
 
-        # Haupt-Paned
+        # Haupt-Paned (konsistente 320px-Liste + 12px Spaltenabstand wie Adressbuch)
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         paned.set_position(320)
+        paned.set_wide_handle(False)
 
         # Linke Spalte: Suche, Kategorie, Tag, Liste
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        left.set_size_request(270, -1)
+        left.set_size_request(310, -1)
+        left.set_margin_end(6)
         left.get_style_context().add_class("cn-panel")
 
         self.search_entry = Gtk.SearchEntry()
@@ -227,6 +231,7 @@ class NotesPage(Gtk.Box):
 
         # Rechte Spalte: Editor + Live-Vorschau
         self.right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.right_box.set_margin_start(6)
         self.right_box.get_style_context().add_class("cn-panel")
 
         # Notiz-Metadaten-Zeile 1: Titel + Pin/Fav/Löschen
@@ -237,9 +242,11 @@ class NotesPage(Gtk.Box):
         self.title_entry.connect("changed", self._on_meta_changed)
 
         self.pin_btn = Gtk.ToggleButton(label="Anheften")
+        self.pin_btn.get_style_context().add_class("cn-toggle-btn")
         self.pin_btn.connect("toggled", self._on_meta_changed)
         self.fav_btn = Gtk.ToggleButton(label="★")
         self.fav_btn.set_tooltip_text("Favorit")
+        self.fav_btn.get_style_context().add_class("cn-toggle-btn")
         self.fav_btn.connect("toggled", self._on_meta_changed)
         self.del_btn = Gtk.Button(label="Löschen")
         self.del_btn.connect("clicked", self._on_delete_note)
@@ -251,9 +258,9 @@ class NotesPage(Gtk.Box):
         self.right_box.pack_start(meta1, False, False, 0)
 
         # Notiz-Metadaten-Zeile 2: Kategorie, Tags, Journaldatum, Quelle
-        meta2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        meta2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.cat_entry = Gtk.Entry()
-        self.cat_entry.set_width_chars(18)
+        self.cat_entry.set_width_chars(15)
         self.cat_entry.set_placeholder_text("Kategorie (z. B. Allgemein)")
         self.cat_entry.connect("changed", self._on_meta_changed)
 
@@ -296,6 +303,7 @@ class NotesPage(Gtk.Box):
 
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         mode_box.get_style_context().add_class("linked")
+        mode_box.get_style_context().add_class("cn-segmented")
         self.mode_buttons: dict[str, Gtk.ToggleButton] = {}
         for key, label in [("write", "Schreiben"), ("split", "Geteilt"), ("preview", "Vorschau")]:
             mb = Gtk.ToggleButton(label=label)
@@ -309,12 +317,14 @@ class NotesPage(Gtk.Box):
         self.right_box.pack_start(toolbar, False, False, 0)
         self.right_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
 
-        # Split-Bereich: Editor + Vorschau (50/50 bei Erstlayout, frei verschiebbar)
+        # Split-Bereich: Editor + Vorschau (50/50 bei Erstlayout, konsistente Rahmen & 12px Abstand)
         self.body_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.body_paned.set_wide_handle(False)
         self.body_paned.connect("size-allocate", self._on_body_paned_allocate)
         self.editor_scroll = Gtk.ScrolledWindow()
         self.editor_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.editor_scroll.set_shadow_type(Gtk.ShadowType.IN)
+        self.editor_scroll.set_margin_end(6)
         self.editor_scroll.set_size_request(240, -1)
         self.text_view = Gtk.TextView()
         self.text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
@@ -328,6 +338,8 @@ class NotesPage(Gtk.Box):
 
         self.preview_scroll = Gtk.ScrolledWindow()
         self.preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.preview_scroll.set_shadow_type(Gtk.ShadowType.IN)
+        self.preview_scroll.set_margin_start(6)
         self.preview_scroll.set_size_request(240, -1)
         self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.preview_box.set_border_width(14)
@@ -367,7 +379,7 @@ class NotesPage(Gtk.Box):
             self.footer_checklist_lbl.set_text(f"☑ {done}/{total} Checklisten-Einträge erledigt")
         else:
             self.footer_checklist_lbl.set_text("Markdown-Notiz")
-        words = len(content.split()) if content.strip() else 0
+        words = count_markdown_words(content)
         self.footer_words_lbl.set_text(f"{words} Wörter")
 
     def _show_status(self, message: str) -> None:
@@ -698,14 +710,20 @@ class NotesPage(Gtk.Box):
 
     def _apply_editor_mode_visibility(self) -> None:
         if self.editor_mode == "write":
+            self.editor_scroll.set_margin_end(0)
+            self.preview_scroll.set_margin_start(0)
             self.editor_scroll.show()
             self.preview_scroll.hide()
         elif self.editor_mode == "preview":
+            self.editor_scroll.set_margin_end(0)
+            self.preview_scroll.set_margin_start(0)
             self.editor_scroll.hide()
             self.preview_scroll.show()
             note = self._find_selected_note()
             self._render_preview(str(note.get("content") or "") if note else "")
         else:
+            self.editor_scroll.set_margin_end(6)
+            self.preview_scroll.set_margin_start(6)
             self.editor_scroll.show()
             self.preview_scroll.show()
             note = self._find_selected_note()
@@ -816,6 +834,7 @@ class NotesPage(Gtk.Box):
             if cb:
                 checked = cb.group(2).lower() == "x"
                 check_btn = Gtk.CheckButton()
+                check_btn.get_style_context().add_class("cn-cn-checkbox")
                 check_btn.set_active(checked)
                 body_markup = _inline_markdown_to_pango(cb.group(3).strip())
                 txt_lbl = _make_wrapped_label(f"<s>{body_markup}</s>" if checked else body_markup)

@@ -1,3 +1,22 @@
+clockenstein-ng (1.28.3-1) unstable; urgency=medium
+
+  * Einheitliches GTK3-Smaragd-Highlight fuer Seitenleiste, Ansichts-,
+    Filter- und Tab-Umschalter statt grellem Mint-Y-Dark-Blau sowie
+    zentrale Dark-Mode-Erkennung und Akzentfarben (theme.py, app.py).
+  * Adressbuch & Notizen (GTK3 & Web): Einheitliche 320-px-Listenbreite,
+    12-px-Spaltenabstand, konsistente Split-Editor-Rahmung, lesbare
+    Detail-Maximalbreite, fluchtende linke Kanten, dunkle Checkbox-
+    Kontraste und bereinigte Markdown-Wortzaehlung.
+  * Kalender, Aufgaben, Deck Kanban, Wecker & Weltzeit (GTK3 & Web):
+    4-Spalten-Aufgabenformular mit Datums-Popover, ueberfaellige Deck-
+    Karten farblich markiert, Wecker-Leerzustand mit Signalton-Vorschau,
+    Weltzeit-Scrubber mit Skalenbeschriftung und doppelte H2-Titel entfernt.
+  * Wetter & Wochenkalender (GTK3): Kontrastreiche Warnbanner, helle
+    Dark-Mode-Regenfarben, Boeen-Einheit, tiefgestelltes O3/NO2,
+    24h-Scrollhinweis und unbeschnittene Sonntag-Kopfzeile.
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 20:30:00 +0100
+
 clockenstein-ng (1.28.2-1) unstable; urgency=medium
 
   * Kontextabhaengiger Haupt-Button oben links (GTK3 & Web-Vorschau):

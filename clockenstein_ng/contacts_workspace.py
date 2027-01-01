@@ -99,6 +99,8 @@ class ContactsPage(Gtk.Box):
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.subtitle_lbl = Gtk.Label(label="Lokale Kontakte, vCard-Import/Export und CardDAV")
         self.subtitle_lbl.set_xalign(0.0)
+        self.subtitle_lbl.set_valign(Gtk.Align.CENTER)
+        self.subtitle_lbl.set_margin_start(2)
         self.subtitle_lbl.get_style_context().add_class("dim-label")
         header.pack_start(self.subtitle_lbl, True, True, 0)
 
@@ -134,14 +136,15 @@ class ContactsPage(Gtk.Box):
         self.status_bar.set_no_show_all(True)
         self.status_bar.hide()
 
-        # Master-Detail-Paned
+        # Master-Detail-Paned (konsistente 320px-Liste + 12px Spaltenabstand wie Notizen)
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        paned.set_position(330)
+        paned.set_position(320)
         paned.set_wide_handle(False)
 
         # Linke Spalte: Suche, Filter, Liste
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        left.set_size_request(280, -1)
+        left.set_size_request(310, -1)
+        left.set_margin_end(6)
         left.get_style_context().add_class("cn-panel")
 
         self.search_entry = Gtk.SearchEntry()
@@ -153,6 +156,7 @@ class ContactsPage(Gtk.Box):
         self.group_combo = Gtk.ComboBoxText()
         self.group_combo.connect("changed", self._on_group_changed)
         self.fav_toggle = Gtk.ToggleButton(label="★ Favoriten")
+        self.fav_toggle.get_style_context().add_class("cn-toggle-btn")
         self.fav_toggle.connect("toggled", self._on_fav_toggled)
         filter_row.pack_start(self.group_combo, True, True, 0)
         filter_row.pack_start(self.fav_toggle, False, False, 0)
@@ -175,13 +179,25 @@ class ContactsPage(Gtk.Box):
         # Rechte Spalte: Detail / Bearbeiten
         right_scroll = Gtk.ScrolledWindow()
         right_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.detail_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        right_scroll.set_margin_start(6)
+        self._detail_body_box: Gtk.Box | None = None
+        self.detail_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.detail_container.get_style_context().add_class("cn-panel")
+        self.detail_container.connect("size-allocate", self._on_detail_size_allocate)
         right_scroll.add(self.detail_container)
 
         paned.pack1(left, False, False)
         paned.pack2(right_scroll, True, False)
         self.pack_start(paned, True, True, 0)
+
+    def _on_detail_size_allocate(self, _widget: Gtk.Widget, alloc: Any) -> None:
+        body = self._detail_body_box
+        if body is None:
+            return
+        avail = int(getattr(alloc, "width", 0) or 0) - 28  # 14px Innenabstand je Seite
+        target_margin_end = max(0, avail - 780) if avail > 780 else 0
+        if body.get_margin_end() != target_margin_end:
+            body.set_margin_end(target_margin_end)
 
     def _show_status(self, message: str) -> None:
         self.status_lbl.set_text(message)
@@ -456,6 +472,7 @@ class ContactsPage(Gtk.Box):
         contact = self._find_selected_contact()
         if self.edit_mode:
             self._last_detail_sig = None
+            self._detail_body_box = None
             for child in self.detail_container.get_children():
                 self.detail_container.remove(child)
             self._build_editor_view(contact)
@@ -467,6 +484,7 @@ class ContactsPage(Gtk.Box):
             return
         self._last_detail_sig = detail_sig
 
+        self._detail_body_box = None
         for child in self.detail_container.get_children():
             self.detail_container.remove(child)
 
@@ -490,14 +508,20 @@ class ContactsPage(Gtk.Box):
             self.detail_container.show_all()
             return
 
+        # Lesebreiten-begrenzter Detail-Wrapper (max. ~780px wie Web max-w-2xl, fluchtende linke Kante)
+        detail_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._detail_body_box = detail_body
+
         # Kontakt-Kopfzeile
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         avatar = Gtk.Label(label=_contact_initials(contact))
         avatar.set_size_request(54, 54)
+        avatar.set_valign(Gtk.Align.CENTER)
         avatar.get_style_context().add_class("cn-cn-avatar-lg")
         top.pack_start(avatar, False, False, 0)
 
-        meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        meta.set_valign(Gtk.Align.CENTER)
         name_lbl = Gtk.Label(label=str(contact.get("display_name") or "Kontakt"))
         name_lbl.set_xalign(0.0)
         name_lbl.set_selectable(True)
@@ -528,6 +552,7 @@ class ContactsPage(Gtk.Box):
         top.pack_start(meta, True, True, 0)
 
         btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_bar.set_valign(Gtk.Align.CENTER)
         fav_btn = Gtk.Button(label="★" if contact.get("favorite") else "☆")
         fav_btn.set_tooltip_text("Favorit umschalten")
         if contact.get("favorite"):
@@ -551,10 +576,12 @@ class ContactsPage(Gtk.Box):
         btn_bar.pack_start(del_btn, False, False, 0)
         top.pack_end(btn_bar, False, False, 0)
 
-        self.detail_container.pack_start(top, False, False, 0)
-        self.detail_container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+        detail_body.pack_start(top, False, False, 0)
+        detail_body.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
 
-        # Detailzeilen mit Trennlinien, Öffnen-Aktion & 1-Klick-Kopieren
+        # Kompakte Detailzeilen ohne unnötige Doppelabstände (fluchtend auf 0px)
+        fields_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
         def add_field_row(
             section_label: str,
             value_text: str,
@@ -567,10 +594,12 @@ class ContactsPage(Gtk.Box):
             row.get_style_context().add_class("cn-cn-field-row")
             key_lbl = Gtk.Label(label=section_label)
             key_lbl.set_xalign(0.0)
+            key_lbl.set_valign(Gtk.Align.CENTER)
             key_lbl.set_size_request(165, -1)
             key_lbl.get_style_context().add_class("dim-label")
             val_lbl = Gtk.Label(label=value_text)
             val_lbl.set_xalign(0.0)
+            val_lbl.set_valign(Gtk.Align.CENTER)
             val_lbl.set_line_wrap(True)
             val_lbl.set_selectable(True)
             if mono:
@@ -582,14 +611,16 @@ class ContactsPage(Gtk.Box):
             if copyable:
                 copy_btn = Gtk.Button(label="Kopieren")
                 copy_btn.set_relief(Gtk.ReliefStyle.NONE)
+                copy_btn.set_valign(Gtk.Align.CENTER)
                 copy_btn.connect("clicked", lambda b, txt=value_text: self._copy_text(txt, b))
                 row.pack_end(copy_btn, False, False, 0)
             if open_uri:
                 open_btn = Gtk.Button(label="Öffnen")
                 open_btn.set_relief(Gtk.ReliefStyle.NONE)
+                open_btn.set_valign(Gtk.Align.CENTER)
                 open_btn.connect("clicked", lambda _b, uri=open_uri: self._open_uri(uri))
                 row.pack_end(open_btn, False, False, 0)
-            self.detail_container.pack_start(row, False, False, 0)
+            fields_box.pack_start(row, False, False, 0)
 
         for email in contact.get("emails") or []:
             val = str(email.get("value") or "").strip()
@@ -622,9 +653,13 @@ class ContactsPage(Gtk.Box):
         if website:
             add_field_row("Webseite", website, open_uri=website)
 
+        detail_body.pack_start(fields_box, False, False, 0)
+
         notes = str(contact.get("notes") or "").strip()
         if notes:
-            self.detail_container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+            detail_body.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+            notes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            notes_box.set_margin_top(2)
             n_hdr = Gtk.Label(label="Notizen")
             n_hdr.set_xalign(0.0)
             n_hdr.get_style_context().add_class("dim-label")
@@ -632,9 +667,11 @@ class ContactsPage(Gtk.Box):
             n_lbl.set_xalign(0.0)
             n_lbl.set_line_wrap(True)
             n_lbl.set_selectable(True)
-            self.detail_container.pack_start(n_hdr, False, False, 0)
-            self.detail_container.pack_start(n_lbl, False, False, 2)
+            notes_box.pack_start(n_hdr, False, False, 0)
+            notes_box.pack_start(n_lbl, False, False, 0)
+            detail_body.pack_start(notes_box, False, False, 0)
 
+        self.detail_container.pack_start(detail_body, False, False, 0)
         self.detail_container.show_all()
 
     def _build_editor_view(self, contact: dict[str, Any] | None) -> None:

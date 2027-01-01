@@ -1110,7 +1110,7 @@ export default function App() {
             {activeSection === 'notes' && 'Notizen & Tagesjournal'}
             {activeSection === 'weather' && 'Wetter & Vorhersage'}
             {activeSection === 'clocks' && 'Wecker & Fokus-Timer'}
-            {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen'}
+            {activeSection === 'worldclock' && 'Weltzeituhr & Zeitzonen-Planer'}
             {activeSection === 'install' && 'Linux-Installation & GTK3-Theme'}
             {activeSection === 'settings' && 'Einstellungen'}
           </div>
