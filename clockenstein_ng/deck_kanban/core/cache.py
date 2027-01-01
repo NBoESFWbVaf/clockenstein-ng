@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 class LocalCache:
@@ -16,7 +17,25 @@ class LocalCache:
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute("PRAGMA temp_store=MEMORY;")
+        self._conn.execute("PRAGMA busy_timeout=5000;")
         self._init_schema()
+
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run an explicit atomic SQLite transaction while using isolation_level=None."""
+        if self._conn.in_transaction:
+            yield
+            return
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except Exception:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK")
+            raise
+        else:
+            if self._conn.in_transaction:
+                self._conn.execute("COMMIT")
 
     def _init_schema(self) -> None:
         self._conn.executescript(
@@ -69,10 +88,11 @@ class LocalCache:
         return row[0] if row else None
 
     def set_meta(self, key: str, value: str) -> None:
-        self._conn.execute(
-            "INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)",
-            (key, value),
-        )
+        with self._transaction():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)",
+                (key, value),
+            )
 
     def get_board_order(self) -> list[int]:
         """Return the user's persisted manual board ordering."""
@@ -98,7 +118,7 @@ class LocalCache:
 
     def set_stack_wip_limit(self, stack_id: int, wip_limit: int | None) -> None:
         """Store or clear a per-stack WIP limit (0 or None clears the limit)."""
-        with self._conn:
+        with self._transaction():
             if wip_limit is None or int(wip_limit) <= 0:
                 self._conn.execute(
                     "DELETE FROM stack_wip_limits WHERE stack_id = ?",
@@ -117,7 +137,7 @@ class LocalCache:
 
     def set_card_clarify(self, card_id: int, clarify: bool) -> None:
         """Persist or clear a card's placement in the column's 'Zu klären' section."""
-        with self._conn:
+        with self._transaction():
             if clarify:
                 self._conn.execute(
                     "INSERT OR REPLACE INTO card_clarify_flags (card_id) VALUES (?)",
@@ -139,7 +159,7 @@ class LocalCache:
     def set_card_start_date(self, card_id: int, startdate: str | None) -> None:
         """Persist or clear a card's start date/time locally in SQLite WAL."""
         cleaned = (startdate or "").strip()
-        with self._conn:
+        with self._transaction():
             if not cleaned:
                 self._conn.execute(
                     "DELETE FROM card_start_dates WHERE card_id = ?",
@@ -160,7 +180,7 @@ class LocalCache:
         return [int(r[0]) for r in rows]
 
     def set_grouped_stack_ids(self, board_id: int, stack_ids: list[int]) -> None:
-        """Persist the ordered list of parked stack IDs for a board in SQLite WAL."""
+        """Persist the ordered list of parked stack IDs for a board atomically in SQLite WAL."""
         seen: set[int] = set()
         deduped: list[int] = []
         for raw_sid in stack_ids:
@@ -168,24 +188,43 @@ class LocalCache:
             if sid not in seen:
                 seen.add(sid)
                 deduped.append(sid)
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "DELETE FROM board_grouped_stacks WHERE board_id = ?",
                 (int(board_id),),
             )
-            for pos, sid in enumerate(deduped):
-                self._conn.execute(
+            if deduped:
+                self._conn.executemany(
                     "INSERT INTO board_grouped_stacks (board_id, stack_id, position) VALUES (?, ?, ?)",
-                    (int(board_id), sid, pos),
+                    [(int(board_id), sid, pos) for pos, sid in enumerate(deduped)],
                 )
 
     def save_boards(self, boards: list[dict[str, Any]], timestamp: str) -> None:
-        with self._conn:
-            for board in boards:
-                self._conn.execute(
+        """Persist active boards atomically and prune boards removed on the server."""
+        rows_to_upsert: list[tuple[int, str, str]] = []
+        active_ids: set[int] = set()
+        for board in boards:
+            if isinstance(board, dict) and "id" in board:
+                bid = int(board["id"])
+                active_ids.add(bid)
+                rows_to_upsert.append((bid, json.dumps(board), timestamp))
+
+        with self._transaction():
+            if rows_to_upsert:
+                self._conn.executemany(
                     "INSERT OR REPLACE INTO boards_cache (board_id, payload_json, updated_at) VALUES (?, ?, ?)",
-                    (int(board["id"]), json.dumps(board), timestamp),
+                    rows_to_upsert,
                 )
+            for table in ("boards_cache", "stacks_cache", "board_grouped_stacks"):
+                existing_rows = self._conn.execute(
+                    f"SELECT DISTINCT board_id FROM {table}"
+                ).fetchall()
+                stale_ids = [(int(r[0]),) for r in existing_rows if int(r[0]) not in active_ids]
+                if stale_ids:
+                    self._conn.executemany(
+                        f"DELETE FROM {table} WHERE board_id = ?",
+                        stale_ids,
+                    )
 
     def load_boards(self) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -199,16 +238,16 @@ class LocalCache:
         stacks: list[dict[str, Any]],
         last_modified: str | None,
     ) -> None:
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT OR REPLACE INTO stacks_cache (board_id, payload_json, last_modified) VALUES (?, ?, ?)",
-                (board_id, json.dumps(stacks), last_modified),
+                (int(board_id), json.dumps(stacks), last_modified),
             )
 
     def load_stacks(self, board_id: int) -> tuple[list[dict[str, Any]], str | None]:
         row = self._conn.execute(
             "SELECT payload_json, last_modified FROM stacks_cache WHERE board_id = ?",
-            (board_id,),
+            (int(board_id),),
         ).fetchone()
         if not row:
             return [], None
@@ -230,7 +269,7 @@ class LocalCache:
         return result
 
     def enqueue_operation(self, op_type: str, payload: dict[str, Any]) -> None:
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT INTO pending_ops (op_type, payload_json) VALUES (?, ?)",
                 (op_type, json.dumps(payload)),
@@ -243,8 +282,8 @@ class LocalCache:
         return [(int(r[0]), str(r[1]), json.loads(r[2])) for r in rows]
 
     def delete_pending_operation(self, op_id: int) -> None:
-        with self._conn:
-            self._conn.execute("DELETE FROM pending_ops WHERE op_id = ?", (op_id,))
+        with self._transaction():
+            self._conn.execute("DELETE FROM pending_ops WHERE op_id = ?", (int(op_id),))
 
     def close(self) -> None:
         self._conn.close()

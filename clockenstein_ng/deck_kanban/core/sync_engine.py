@@ -338,6 +338,8 @@ class SyncEngine:
         self._boards = boards_list
 
         board_ids = {int(b["id"]) for b in boards_list if "id" in b}
+        for stale_bid in [bid for bid in list(self._all_board_stacks.keys()) if bid not in board_ids]:
+            self._all_board_stacks.pop(stale_bid, None)
         if self._selected_board_id not in board_ids:
             self._selected_board_id = int(boards_list[0]["id"]) if boards_list else None
 
