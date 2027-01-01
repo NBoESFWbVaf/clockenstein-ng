@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import time
@@ -9,8 +10,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .ics import compute_alarm_fire_times, get_effective_alarms
-from .storage import event_occurs_on_date, load_store, parse_dt, save_store
+from .storage import event_occurs_on_date, load_store, parse_dt, update_store_atomic
 from .weather import alert_meets_min_severity, fetch_weather_snapshot
+
+LOG = logging.getLogger("clockenstein_ng.daemon")
+_FIRED_RETENTION_SECONDS = 48.0 * 3600.0
 
 
 def send_desktop_notification(title: str, body: str) -> None:
@@ -180,43 +184,84 @@ def evaluate_weather_alerts(store: dict[str, Any]) -> list[tuple[str, str]]:
         return []
 
     min_sev = str(settings.get("weather_alert_min_severity", "moderate"))
-    seen = store.setdefault("weather_seen_alerts", [])
-    seen_set = set(seen)
-    out: list[tuple[str, str]] = []
-    changed = False
+    local_seen = {str(x) for x in (store.get("weather_seen_alerts") or []) if x}
+    candidates: list[tuple[str, str, str]] = []
+    candidate_ids: set[str] = set()
     for al in snap.get("alerts") or []:
         aid = str(al.get("id") or "")
-        if not aid or aid in seen_set:
+        if not aid or aid in local_seen or aid in candidate_ids:
             continue
         if not alert_meets_min_severity(str(al.get("severity", "moderate")), min_sev):
             continue
-        seen.append(aid)
-        seen_set.add(aid)
-        changed = True
+        candidate_ids.add(aid)
         headline = str(al.get("headline") or "Wetterwarnung")
         desc = str(al.get("description") or f"Standort: {default_loc['name']}")
-        out.append((f"Wetterwarnung ({default_loc['name']}): {headline}", desc[:240]))
-    if changed:
-        store["weather_seen_alerts"] = seen[-200:]
-        save_store(store)
+        candidates.append((aid, f"Wetterwarnung ({default_loc['name']}): {headline}", desc[:240]))
+
+    if not candidates:
+        return []
+
+    def _merge_seen_alerts(fresh_store: dict[str, Any]) -> tuple[list[tuple[str, str]], list[str]]:
+        disk_seen_raw = fresh_store.get("weather_seen_alerts")
+        disk_seen: list[str] = (
+            [str(x) for x in disk_seen_raw if x] if isinstance(disk_seen_raw, list) else []
+        )
+        disk_seen_set = set(disk_seen)
+        emitted: list[tuple[str, str]] = []
+        for aid, title, body in candidates:
+            if aid in disk_seen_set:
+                continue
+            disk_seen.append(aid)
+            disk_seen_set.add(aid)
+            emitted.append((title, body))
+        trimmed = disk_seen[-200:]
+        fresh_store["weather_seen_alerts"] = trimmed
+        return emitted, trimmed
+
+    out, merged_seen = update_store_atomic(_merge_seen_alerts)
+    store["weather_seen_alerts"] = merged_seen
     return out
+
+
+def _prune_fired_keys(
+    fired: set[str],
+    fired_timestamps: dict[str, float],
+    now_mono: float,
+    max_age_seconds: float = _FIRED_RETENTION_SECONDS,
+) -> None:
+    """Entfernt veraltete Erinnerungs-Schluessel, damit der Daemon-Speicher begrenzt bleibt."""
+    for key in fired:
+        if key not in fired_timestamps:
+            fired_timestamps[key] = now_mono
+    cutoff = now_mono - max(0.0, float(max_age_seconds))
+    expired = [key for key, ts in fired_timestamps.items() if ts < cutoff or key not in fired]
+    for key in expired:
+        fired.discard(key)
+        fired_timestamps.pop(key, None)
 
 
 def run_agent_loop() -> None:
     fired: set[str] = set()
+    fired_timestamps: dict[str, float] = {}
     last_weather_check = 0.0
     print("clockenstein-ng-agent gestartet.", flush=True)
 
     while True:
-        now = datetime.now()
-        store = load_store()
-        for title, body in evaluate_due_notifications(store, now, fired):
-            send_desktop_notification(title, body)
-        now_mono = time.monotonic()
-        if now_mono - last_weather_check >= 900.0:
-            last_weather_check = now_mono
-            for title, body in evaluate_weather_alerts(store):
+        try:
+            now = datetime.now()
+            now_mono = time.monotonic()
+            store = load_store()
+            for title, body in evaluate_due_notifications(store, now, fired):
                 send_desktop_notification(title, body)
+            _prune_fired_keys(fired, fired_timestamps, now_mono)
+            if now_mono - last_weather_check >= 900.0:
+                last_weather_check = now_mono
+                for title, body in evaluate_weather_alerts(store):
+                    send_desktop_notification(title, body)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            LOG.exception("Fehler im clockenstein-ng-agent Durchlauf: %s", exc)
         time.sleep(20)
 
 

@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
 import os
 import random
 import re
+import threading
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
+
+_STORE_THREAD_LOCK = threading.RLock()
 
 GERMAN_MONTHS = [
     "Januar",
@@ -608,34 +617,67 @@ def default_store() -> dict[str, Any]:
     }
 
 
-def load_store() -> dict[str, Any]:
-    path = get_data_path()
+@contextlib.contextmanager
+def _store_file_lock(shared: bool = False) -> Iterator[None]:
+    """Serialisiert Lese- und Schreibzugriffe auf store.json prozess- und threaduebergreifend."""
+    lock_path = get_data_path().with_name(".store.lock")
+    with _STORE_THREAD_LOCK:
+        if fcntl is None:
+            yield
+            return
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            lock_mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(fd, lock_mode)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _normalize_loaded_store(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return default_store()
+    data = raw
+    defaults = default_store()
+    for key, value in defaults.items():
+        data.setdefault(key, value)
+    # Verschachtelte Settings- & Modul-Defaults bei bestehenden store.json-Dateien ergaenzen
+    settings = data.setdefault("settings", {})
+    if not isinstance(settings, dict):
+        settings = dict(defaults["settings"])
+        data["settings"] = settings
+    for s_key, s_val in defaults["settings"].items():
+        settings.setdefault(s_key, s_val)
+    modules = settings.setdefault("modules", {})
+    if not isinstance(modules, dict):
+        modules = dict(defaults["settings"]["modules"])
+        settings["modules"] = modules
+    for m_key, m_val in defaults["settings"]["modules"].items():
+        modules.setdefault(m_key, m_val)
+    if not isinstance(data.get("weather_locations"), list) or not data["weather_locations"]:
+        data["weather_locations"] = defaults["weather_locations"]
+    return data
+
+
+def _read_store_unlocked(path: Path, *, strict: bool = False) -> tuple[dict[str, Any], bool]:
     if not path.is_file():
-        data = default_store()
-        save_store(data)
-        return data
+        return default_store(), True
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        defaults = default_store()
-        for key, value in defaults.items():
-            data.setdefault(key, value)
-        # Verschachtelte Settings- & Modul-Defaults bei bestehenden store.json-Dateien ergaenzen
-        settings = data.setdefault("settings", {})
-        for s_key, s_val in defaults["settings"].items():
-            settings.setdefault(s_key, s_val)
-        modules = settings.setdefault("modules", {})
-        for m_key, m_val in defaults["settings"]["modules"].items():
-            modules.setdefault(m_key, m_val)
-        if not isinstance(data.get("weather_locations"), list) or not data["weather_locations"]:
-            data["weather_locations"] = defaults["weather_locations"]
-        return data
-    except (OSError, json.JSONDecodeError):
-        return default_store()
+            raw = json.load(fh)
+        if strict and not isinstance(raw, dict):
+            raise ValueError("store.json enthaelt kein gueltiges JSON-Objekt")
+        return _normalize_loaded_store(raw), False
+    except (OSError, json.JSONDecodeError, ValueError):
+        if strict:
+            raise
+        return default_store(), False
 
 
-def save_store(data: dict[str, Any]) -> None:
-    path = get_data_path()
+def _write_store_unlocked(path: Path, data: dict[str, Any]) -> None:
     tmp_path = path.with_name(f".store.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -650,6 +692,35 @@ def save_store(data: dict[str, Any]) -> None:
         except OSError:
             pass
         raise
+
+
+def load_store() -> dict[str, Any]:
+    path = get_data_path()
+    with _store_file_lock(shared=True):
+        if path.is_file():
+            data, _ = _read_store_unlocked(path)
+            return data
+    with _store_file_lock(shared=False):
+        data, needs_init = _read_store_unlocked(path)
+        if needs_init:
+            _write_store_unlocked(path, data)
+        return data
+
+
+def save_store(data: dict[str, Any]) -> None:
+    path = get_data_path()
+    with _store_file_lock(shared=False):
+        _write_store_unlocked(path, data)
+
+
+def update_store_atomic(mutator: Callable[[dict[str, Any]], Any]) -> Any:
+    """Laedt store.json unter Exklusivsperre neu, wendet mutator an und schreibt atomar zurueck."""
+    path = get_data_path()
+    with _store_file_lock(shared=False):
+        fresh_data, _ = _read_store_unlocked(path, strict=True)
+        result = mutator(fresh_data)
+        _write_store_unlocked(path, fresh_data)
+        return result
 
 
 def parse_dt(value: str) -> datetime:
