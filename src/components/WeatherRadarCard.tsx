@@ -38,6 +38,9 @@ const MAX_RADAR_TILE_ZOOM = 7;
 const TILE_SIZE = 256;
 const META_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHED_TILES = 240;
+const MAX_META_RESPONSE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_RAINVIEWER_HOST = 'https://tilecache.rainviewer.com';
+const SAFE_RAINVIEWER_PATH_RE = /^\/[A-Za-z0-9_./-]+$/;
 
 let cachedMeta: RainViewerMeta | null = null;
 const tileImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
@@ -91,8 +94,54 @@ function getDarkReferenceUrl(z: number, x: number, y: number): string {
   return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
 }
 
+function sanitizeRainViewerHost(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_RAINVIEWER_HOST;
+  const candidate = raw.trim().replace(/\/+$/, '');
+  if (!candidate) return DEFAULT_RAINVIEWER_HOST;
+  try {
+    const parsed = new URL(candidate);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol !== 'https:' ||
+      !hostname ||
+      parsed.username ||
+      parsed.password ||
+      (parsed.pathname !== '' && parsed.pathname !== '/') ||
+      parsed.search ||
+      parsed.hash ||
+      (parsed.port !== '' && parsed.port !== '443')
+    ) {
+      return DEFAULT_RAINVIEWER_HOST;
+    }
+    if (hostname !== 'rainviewer.com' && !hostname.endsWith('.rainviewer.com')) {
+      return DEFAULT_RAINVIEWER_HOST;
+    }
+    return `https://${hostname}`;
+  } catch {
+    return DEFAULT_RAINVIEWER_HOST;
+  }
+}
+
+function sanitizeRainViewerPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim();
+  if (
+    !cleaned ||
+    cleaned.length > 256 ||
+    cleaned.includes('..') ||
+    cleaned.includes('//') ||
+    !SAFE_RAINVIEWER_PATH_RE.test(cleaned)
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
 function getRadarTileUrl(host: string, path: string, z: number, x: number, y: number): string {
-  return `${host}${path}/${TILE_SIZE}/${z}/${x}/${y}/2/1_1.png`;
+  const safeHost = sanitizeRainViewerHost(host);
+  const safePath = sanitizeRainViewerPath(path);
+  if (!safePath) return '';
+  return `${safeHost}${safePath}/${TILE_SIZE}/${z}/${x}/${y}/2/1_1.png`;
 }
 
 function trimTileCache(): void {
@@ -111,29 +160,45 @@ async function fetchRainViewerMeta(force = false): Promise<RainViewerMeta> {
   if (!res.ok) {
     throw new Error(`RainViewer HTTP ${res.status}`);
   }
-  const json = await res.json();
-  const host: string = json?.host || 'https://tilecache.rainviewer.com';
+  const contentLength = res.headers.get('content-length');
+  if (contentLength && Number(contentLength) > MAX_META_RESPONSE_BYTES) {
+    throw new Error('RainViewer Antwort überschreitet Größenlimit');
+  }
+  const rawText = await res.text();
+  if (rawText.length > MAX_META_RESPONSE_BYTES) {
+    throw new Error('RainViewer Antwort überschreitet Größenlimit');
+  }
+  const json = JSON.parse(rawText);
+  const host: string = sanitizeRainViewerHost(json?.host);
   const past: RainViewerFrame[] = Array.isArray(json?.radar?.past)
     ? json.radar.past
-        .filter((f: unknown): f is { time: number; path: string } =>
-          Boolean(f && typeof (f as { path?: unknown }).path === 'string')
-        )
-        .map((f: { time: number; path: string }) => ({
-          time: Number(f.time),
-          path: f.path,
-          isNowcast: false,
-        }))
+        .map((f: unknown): RainViewerFrame | null => {
+          if (!f || typeof f !== 'object') return null;
+          const rec = f as { time?: unknown; path?: unknown };
+          const safePath = sanitizeRainViewerPath(rec.path);
+          if (!safePath) return null;
+          return {
+            time: Number(rec.time ?? 0),
+            path: safePath,
+            isNowcast: false,
+          };
+        })
+        .filter((f: RainViewerFrame | null): f is RainViewerFrame => f !== null)
     : [];
   const nowcast: RainViewerFrame[] = Array.isArray(json?.radar?.nowcast)
     ? json.radar.nowcast
-        .filter((f: unknown): f is { time: number; path: string } =>
-          Boolean(f && typeof (f as { path?: unknown }).path === 'string')
-        )
-        .map((f: { time: number; path: string }) => ({
-          time: Number(f.time),
-          path: f.path,
-          isNowcast: true,
-        }))
+        .map((f: unknown): RainViewerFrame | null => {
+          if (!f || typeof f !== 'object') return null;
+          const rec = f as { time?: unknown; path?: unknown };
+          const safePath = sanitizeRainViewerPath(rec.path);
+          if (!safePath) return null;
+          return {
+            time: Number(rec.time ?? 0),
+            path: safePath,
+            isNowcast: true,
+          };
+        })
+        .filter((f: RainViewerFrame | null): f is RainViewerFrame => f !== null)
     : [];
 
   const meta: RainViewerMeta = {
@@ -251,6 +316,9 @@ export const WeatherRadarCard: React.FC<WeatherRadarCardProps> = ({
   }, [isPlaying, frameIndex, frames.length]);
 
   const requestTile = useCallback((url: string): HTMLImageElement | null => {
+    if (!url || !url.startsWith('https://')) {
+      return null;
+    }
     const existing = tileImageCache.get(url);
     if (existing instanceof HTMLImageElement) {
       return existing;

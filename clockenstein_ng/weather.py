@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -240,16 +241,126 @@ def save_weather_cache(snapshots: dict[str, dict[str, Any]]) -> None:
                 pass
 
 
-def _http_get_json(url: str, timeout: float = 10.0) -> Any:
+_MAX_HTTP_JSON_BYTES = 5 * 1024 * 1024
+_MAX_HTTP_TILE_BYTES = 2 * 1024 * 1024
+_HTTP_CHUNK_BYTES = 64 * 1024
+_DEFAULT_RAINVIEWER_HOST = "https://tilecache.rainviewer.com"
+_SAFE_RAINVIEWER_PATH_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
+
+
+def _validate_http_url(url: str, *, require_https: bool = True) -> str:
+    """Validiert eine Netzwerk-URL auf erlaubtes Protokoll (standardmaessig nur HTTPS) ohne Zugangsdaten."""
+    cleaned = str(url or "").strip()
+    if not cleaned or any(ord(ch) < 32 or ch.isspace() for ch in cleaned):
+        raise ValueError("Ungueltige oder leere HTTP-URL")
+    parsed = urllib.parse.urlsplit(cleaned)
+    allowed_schemes = ("https",) if require_https else ("https", "http")
+    if parsed.scheme.lower() not in allowed_schemes:
+        raise ValueError(f"Nicht erlaubtes URL-Protokoll: {parsed.scheme!r}")
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise ValueError("Ungueltiger Hostname oder eingebettete Zugangsdaten in URL")
+    return cleaned
+
+
+def _sanitize_rainviewer_host(raw_host: Any) -> str:
+    """Prueft den externen RainViewer-Host gegen eine strikte HTTPS-Allowlist (*.rainviewer.com)."""
+    if not isinstance(raw_host, str):
+        return _DEFAULT_RAINVIEWER_HOST
+    candidate = raw_host.strip().rstrip("/")
+    if not candidate:
+        return _DEFAULT_RAINVIEWER_HOST
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+    except ValueError:
+        return _DEFAULT_RAINVIEWER_HOST
+    hostname = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme.lower() != "https"
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or parsed.port not in (None, 443)
+    ):
+        return _DEFAULT_RAINVIEWER_HOST
+    if hostname != "rainviewer.com" and not hostname.endswith(".rainviewer.com"):
+        return _DEFAULT_RAINVIEWER_HOST
+    return f"https://{hostname}"
+
+
+def _sanitize_rainviewer_path(raw_path: Any) -> str | None:
+    """Validiert einen RainViewer-Frame-Pfad gegen Pfad-Traversal und unerwartete Zeichen."""
+    if not isinstance(raw_path, str):
+        return None
+    cleaned = raw_path.strip()
+    if (
+        not cleaned
+        or len(cleaned) > 256
+        or ".." in cleaned
+        or "//" in cleaned
+        or not _SAFE_RAINVIEWER_PATH_RE.match(cleaned)
+    ):
+        return None
+    return cleaned
+
+
+class _SafeWeatherRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Erlaubt HTTP-Weiterleitungen nur auf sichere HTTPS-Ziele ohne Protokoll-Downgrade."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_http_url(resolved, require_https=True)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+_WEATHER_URL_OPENER = urllib.request.build_opener(_SafeWeatherRedirectHandler())
+
+
+def _read_bounded_response(resp: Any, max_bytes: int) -> bytes:
+    """Liest eine HTTP-Antwort blockweise bis maximal max_bytes ein."""
+    limit = max(1, int(max_bytes))
+    content_length = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+    if content_length is not None:
+        try:
+            declared_len = int(content_length)
+        except (TypeError, ValueError):
+            declared_len = -1
+        if declared_len > limit:
+            raise ValueError(f"HTTP-Antwort ueberschreitet Limit von {limit} Bytes")
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = resp.read(min(_HTTP_CHUNK_BYTES, limit - total + 1))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ValueError(f"HTTP-Antwort ueberschreitet Limit von {limit} Bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _http_get_json(url: str, timeout: float = 10.0, max_bytes: int = _MAX_HTTP_JSON_BYTES) -> Any:
+    safe_url = _validate_http_url(url, require_https=True)
     req = urllib.request.Request(
-        url,
+        safe_url,
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
+    with _WEATHER_URL_OPENER.open(req, timeout=timeout) as resp:
+        raw = _read_bounded_response(resp, max_bytes).decode("utf-8", errors="replace")
         return json.loads(raw)
 
 
@@ -1118,7 +1229,11 @@ def _radar_dark_ref_url(z: int, x: int, y: int) -> str:
 
 
 def _radar_overlay_url(host: str, path: str, z: int, x: int, y: int) -> str:
-    return f"{host}{path}/{_RADAR_TILE_SIZE}/{z}/{x}/{y}/2/1_1.png"
+    safe_host = _sanitize_rainviewer_host(host)
+    safe_path = _sanitize_rainviewer_path(path)
+    if safe_path is None:
+        return ""
+    return f"{safe_host}{safe_path}/{_RADAR_TILE_SIZE}/{z}/{x}/{y}/2/1_1.png"
 
 
 def _format_radar_frame_hhmm(unix_ts: int) -> str:
@@ -1151,27 +1266,33 @@ def fetch_rainviewer_meta(force: bool = False) -> dict[str, Any]:
             return _RADAR_META_CACHE
 
     data = _http_get_json("https://api.rainviewer.com/public/weather-maps.json", timeout=8.0)
-    host = str(data.get("host") or "https://tilecache.rainviewer.com")
-    radar_block = data.get("radar") or {}
+    if not isinstance(data, dict):
+        raise ValueError("Ungueltiges RainViewer-Antwortformat")
+    host = _sanitize_rainviewer_host(data.get("host"))
+    radar_block = data.get("radar") if isinstance(data.get("radar"), dict) else {}
     frames: list[dict[str, Any]] = []
     for item in radar_block.get("past") or []:
-        if isinstance(item, dict) and item.get("path"):
-            frames.append(
-                {
-                    "time": int(item.get("time", 0)),
-                    "path": str(item["path"]),
-                    "is_nowcast": False,
-                }
-            )
+        if isinstance(item, dict):
+            safe_path = _sanitize_rainviewer_path(item.get("path"))
+            if safe_path:
+                frames.append(
+                    {
+                        "time": int(item.get("time", 0)),
+                        "path": safe_path,
+                        "is_nowcast": False,
+                    }
+                )
     for item in radar_block.get("nowcast") or []:
-        if isinstance(item, dict) and item.get("path"):
-            frames.append(
-                {
-                    "time": int(item.get("time", 0)),
-                    "path": str(item["path"]),
-                    "is_nowcast": True,
-                }
-            )
+        if isinstance(item, dict):
+            safe_path = _sanitize_rainviewer_path(item.get("path"))
+            if safe_path:
+                frames.append(
+                    {
+                        "time": int(item.get("time", 0)),
+                        "path": safe_path,
+                        "is_nowcast": True,
+                    }
+                )
     meta = {
         "host": host,
         "fetched_at": time.time(),
@@ -1182,16 +1303,17 @@ def fetch_rainviewer_meta(force: bool = False) -> dict[str, Any]:
     return meta
 
 
-def _http_get_bytes(url: str, timeout: float = 8.0) -> bytes:
+def _http_get_bytes(url: str, timeout: float = 8.0, max_bytes: int = _MAX_HTTP_TILE_BYTES) -> bytes:
+    safe_url = _validate_http_url(url, require_https=True)
     req = urllib.request.Request(
-        url,
+        safe_url,
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "image/png,image/*,*/*;q=0.8",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    with _WEATHER_URL_OPENER.open(req, timeout=timeout) as resp:
+        return _read_bounded_response(resp, max_bytes)
 
 
 def _bytes_to_pixbuf(raw: bytes) -> GdkPixbuf.Pixbuf | None:
@@ -1319,7 +1441,7 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
         self._alive = False
 
     def set_radar_data(self, host: str, frames: list[dict[str, Any]], frame_idx: int) -> None:
-        self._host = host
+        self._host = _sanitize_rainviewer_host(host)
         self._frames = frames
         self._frame_idx = max(0, min(frame_idx, max(0, len(frames) - 1)))
         self.queue_draw()
@@ -1395,6 +1517,12 @@ class WeatherRadarMapArea(Gtk.DrawingArea):
         return False
 
     def _get_or_request_tile(self, url: str) -> GdkPixbuf.Pixbuf | None:
+        if not url:
+            return None
+        try:
+            url = _validate_http_url(url, require_https=True)
+        except ValueError:
+            return None
         with _RADAR_TILE_LOCK:
             if url in _RADAR_TILE_CACHE:
                 return _RADAR_TILE_CACHE[url]
@@ -1813,7 +1941,7 @@ class WeatherRadarCardWidget(Gtk.Box):
                     return False
                 self._reload_btn.set_sensitive(True)
                 if meta and meta.get("frames"):
-                    self._host = str(meta.get("host") or "https://tilecache.rainviewer.com")
+                    self._host = _sanitize_rainviewer_host(meta.get("host"))
                     self._frames = list(meta["frames"])
                     last_past_idx = len(self._frames) - 1
                     for i, fr in enumerate(self._frames):
