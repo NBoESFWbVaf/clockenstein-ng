@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -143,7 +144,14 @@ class DeckKanbanPage(Gtk.Box):
         cache_dir = Path.home() / ".cache" / "clockenstein-ng"
         cache_dir.mkdir(parents=True, exist_ok=True)
         plugin_dir = Path.home() / ".local" / "share" / "clockenstein-ng" / "deck-plugins"
-        plugin_dir.mkdir(parents=True, exist_ok=True)
+        plugin_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            if not plugin_dir.is_symlink():
+                dir_stat = plugin_dir.lstat()
+                if not hasattr(os, "getuid") or dir_stat.st_uid == os.getuid():
+                    os.chmod(plugin_dir, 0o700)
+        except OSError:
+            pass
 
         self._cache = LocalCache(cache_dir / "deck_cache.sqlite3")
         self._goa = GoaNextcloudClient()

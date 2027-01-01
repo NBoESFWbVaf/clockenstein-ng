@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import logging
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -28,15 +30,96 @@ class PluginManager:
         self._plugins: dict[str, DeckPlugin] = {}
         self._enabled_ids: set[str] = set()
 
+    @staticmethod
+    def _is_owned_by_current_user(st: os.stat_result) -> bool:
+        if not hasattr(os, "getuid"):
+            return True
+        return st.st_uid == os.getuid()
+
+    @staticmethod
+    def _has_unsafe_write_bits(st: os.stat_result) -> bool:
+        return bool(st.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+    def _validate_user_plugin_dir(self) -> Path | None:
+        """Verify that the user plugin directory is not a symlink, owned by current user, and not group/world-writable."""
+        if not self._user_dir.exists():
+            return None
+        try:
+            dir_lstat = os.lstat(self._user_dir)
+        except OSError as exc:
+            LOG.warning("Skipping user plugins: cannot stat %s (%s)", self._user_dir, exc)
+            return None
+        if stat.S_ISLNK(dir_lstat.st_mode) or not stat.S_ISDIR(dir_lstat.st_mode):
+            LOG.warning("Skipping user plugins: %s must be a real directory (not a symlink)", self._user_dir)
+            return None
+        if not self._is_owned_by_current_user(dir_lstat):
+            LOG.warning("Skipping user plugins: %s is not owned by the current user", self._user_dir)
+            return None
+        if self._has_unsafe_write_bits(dir_lstat):
+            LOG.warning(
+                "Skipping user plugins: %s is group- or world-writable (run: chmod 700 %s)",
+                self._user_dir,
+                self._user_dir,
+            )
+            return None
+        try:
+            return self._user_dir.resolve(strict=True)
+        except OSError as exc:
+            LOG.warning("Skipping user plugins: cannot resolve %s (%s)", self._user_dir, exc)
+            return None
+
+    def _validate_external_file(self, py_file: Path, resolved_dir: Path) -> Path | None:
+        """Ensure an external plugin file stays inside resolved_dir, is a regular file, owned by current user, and not group/world-writable."""
+        try:
+            entry_lstat = os.lstat(py_file)
+        except OSError as exc:
+            LOG.warning("Skipping user plugin %s: cannot stat entry (%s)", py_file, exc)
+            return None
+        if not self._is_owned_by_current_user(entry_lstat):
+            LOG.warning("Skipping user plugin %s: entry is not owned by the current user", py_file)
+            return None
+        try:
+            resolved_file = py_file.resolve(strict=True)
+        except OSError as exc:
+            LOG.warning("Skipping user plugin %s: cannot resolve path (%s)", py_file, exc)
+            return None
+        if not resolved_file.is_relative_to(resolved_dir):
+            LOG.warning(
+                "Skipping user plugin %s: resolved path %s escapes plugin directory",
+                py_file,
+                resolved_file,
+            )
+            return None
+        try:
+            target_stat = os.stat(resolved_file)
+        except OSError as exc:
+            LOG.warning("Skipping user plugin %s: cannot stat target (%s)", py_file, exc)
+            return None
+        if not stat.S_ISREG(target_stat.st_mode):
+            LOG.warning("Skipping user plugin %s: target is not a regular file", py_file)
+            return None
+        if not self._is_owned_by_current_user(target_stat):
+            LOG.warning("Skipping user plugin %s: target is not owned by the current user", py_file)
+            return None
+        if self._has_unsafe_write_bits(target_stat):
+            LOG.warning(
+                "Skipping user plugin %s: file is group- or world-writable (run: chmod 600 %s)",
+                py_file,
+                resolved_file,
+            )
+            return None
+        return resolved_file
+
     def load_all(self) -> None:
-        """Load built-in plugins and scan ~/.local/share/deck-kanban/plugins/*.py."""
+        """Load built-in plugins and safely scan user plugins/*.py."""
         for module_path in BUILTIN_PLUGIN_MODULES:
             self._load_builtin(module_path)
 
-        if self._user_dir.exists():
-            for py_file in sorted(self._user_dir.glob("*.py")):
+        resolved_dir = self._validate_user_plugin_dir()
+        if resolved_dir is not None:
+            for py_file in sorted(resolved_dir.glob("*.py")):
                 if not py_file.name.startswith("_"):
-                    self._load_external_file(py_file)
+                    self._load_external_file(py_file, resolved_dir)
 
     def _load_builtin(self, module_path: str) -> None:
         try:
@@ -45,9 +128,16 @@ class PluginManager:
         except Exception as exc:  # noqa: BLE001
             LOG.exception("Failed loading built-in plugin %s: %s", module_path, exc)
 
-    def _load_external_file(self, py_file: Path) -> None:
+    def _load_external_file(self, py_file: Path, resolved_dir: Path | None = None) -> None:
         try:
-            spec = importlib.util.spec_from_file_location(py_file.stem, py_file)
+            base_dir = resolved_dir if resolved_dir is not None else self._validate_user_plugin_dir()
+            if base_dir is None:
+                return
+            safe_file = self._validate_external_file(py_file, base_dir)
+            if safe_file is None:
+                return
+            module_name = f"clockenstein_user_plugin_{safe_file.stem}"
+            spec = importlib.util.spec_from_file_location(module_name, safe_file)
             if spec is None or spec.loader is None:
                 return
             module = importlib.util.module_from_spec(spec)
