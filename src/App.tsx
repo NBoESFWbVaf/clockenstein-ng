@@ -69,6 +69,12 @@ import {
 import { getEffectiveAlarms, touchSyncMetadata } from './utils/icsUtils';
 import { playNotificationSound } from './utils/soundUtils';
 import {
+  safeGetStorage,
+  safeLoadJson,
+  safeSaveJson,
+  safeSetStorage,
+} from './utils/storageUtils';
+import {
   alertMeetsMinSeverity,
   fetchWeatherSnapshot,
   formatTemp,
@@ -89,58 +95,48 @@ const STORAGE_KEYS = {
   randomTestSeed: 'clockenstein_random_test_seed_v1',
 };
 
-function loadFromStorage<T>(key: string, fallback: () => T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback();
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback();
-  }
-}
-
 export default function App() {
   const [sources, setSources] = useState<CalendarSource[]>(() =>
-    loadFromStorage(STORAGE_KEYS.sources, createInitialSources)
+    safeLoadJson(STORAGE_KEYS.sources, createInitialSources)
   );
   const [events, setEvents] = useState<CalendarEvent[]>(() => {
-    const existingRaw = window.localStorage.getItem(STORAGE_KEYS.events);
+    const existingRaw = safeGetStorage(STORAGE_KEYS.events);
     if (!existingRaw) {
-      window.localStorage.setItem(STORAGE_KEYS.randomTestSeed, '1');
+      safeSetStorage(STORAGE_KEYS.randomTestSeed, '1');
       return createInitialEvents();
     }
-    const loaded = loadFromStorage(STORAGE_KEYS.events, createInitialEvents);
-    if (!window.localStorage.getItem(STORAGE_KEYS.randomTestSeed)) {
-      const currentSources = loadFromStorage(STORAGE_KEYS.sources, createInitialSources);
+    const loaded = safeLoadJson(STORAGE_KEYS.events, createInitialEvents);
+    if (!safeGetStorage(STORAGE_KEYS.randomTestSeed)) {
+      const currentSources = safeLoadJson(STORAGE_KEYS.sources, createInitialSources);
       const extra = generateRandomTestEvents(currentSources, 18, new Date());
-      window.localStorage.setItem(STORAGE_KEYS.randomTestSeed, '1');
+      safeSetStorage(STORAGE_KEYS.randomTestSeed, '1');
       return [...loaded, ...extra];
     }
     return loaded;
   });
   const [tasks, setTasks] = useState<TaskItem[]>(() =>
-    loadFromStorage(STORAGE_KEYS.tasks, createInitialTasks)
+    safeLoadJson(STORAGE_KEYS.tasks, createInitialTasks)
   );
   const [alarms, setAlarms] = useState<AlarmItem[]>(() =>
-    loadFromStorage(STORAGE_KEYS.alarms, createInitialAlarms)
+    safeLoadJson(STORAGE_KEYS.alarms, createInitialAlarms)
   );
   const [worldClocks, setWorldClocks] = useState<WorldClockCity[]>(() =>
-    loadFromStorage(STORAGE_KEYS.worldClocks, createInitialWorldClocks)
+    safeLoadJson(STORAGE_KEYS.worldClocks, createInitialWorldClocks)
   );
   const [deckBoards, setDeckBoards] = useState<DeckBoard[]>(() =>
-    loadFromStorage(STORAGE_KEYS.deckBoards, () => INITIAL_BOARDS)
+    safeLoadJson(STORAGE_KEYS.deckBoards, () => INITIAL_BOARDS)
   );
   const [weatherLocations, setWeatherLocations] = useState<WeatherLocation[]>(() =>
-    loadFromStorage(STORAGE_KEYS.weatherLocations, createInitialWeatherLocations)
+    safeLoadJson(STORAGE_KEYS.weatherLocations, createInitialWeatherLocations)
   );
   const [weatherSnapshots, setWeatherSnapshots] = useState<Record<string, WeatherSnapshot>>(() =>
-    loadFromStorage(STORAGE_KEYS.weatherCache, () => ({}))
+    safeLoadJson(STORAGE_KEYS.weatherCache, () => ({}))
   );
   const [weatherLoadingIds, setWeatherLoadingIds] = useState<Record<string, boolean>>({});
   const [weatherErrors, setWeatherErrors] = useState<Record<string, string | null>>({});
   const [weatherFocusDate, setWeatherFocusDate] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => {
-    const loaded = loadFromStorage(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
+    const loaded = safeLoadJson(STORAGE_KEYS.settings, () => DEFAULT_SETTINGS);
     return {
       ...DEFAULT_SETTINGS,
       ...loaded,
@@ -185,39 +181,33 @@ export default function App() {
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerLabel, setTimerLabel] = useState('Fokus (25 Min.)');
 
-  // Persist to localStorage
+  // Persist to localStorage (crash-proof with weather-cache eviction on QuotaExceededError)
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.sources, JSON.stringify(sources));
+    safeSaveJson(STORAGE_KEYS.sources, sources);
   }, [sources]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.events, JSON.stringify(events));
+    safeSaveJson(STORAGE_KEYS.events, events);
   }, [events]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
+    safeSaveJson(STORAGE_KEYS.tasks, tasks);
   }, [tasks]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.alarms, JSON.stringify(alarms));
+    safeSaveJson(STORAGE_KEYS.alarms, alarms);
   }, [alarms]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.worldClocks, JSON.stringify(worldClocks));
+    safeSaveJson(STORAGE_KEYS.worldClocks, worldClocks);
   }, [worldClocks]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.deckBoards, JSON.stringify(deckBoards));
+    safeSaveJson(STORAGE_KEYS.deckBoards, deckBoards);
   }, [deckBoards]);
   useEffect(() => {
-    window.localStorage.setItem(
-      STORAGE_KEYS.weatherLocations,
-      JSON.stringify(weatherLocations)
-    );
+    safeSaveJson(STORAGE_KEYS.weatherLocations, weatherLocations);
   }, [weatherLocations]);
   useEffect(() => {
-    window.localStorage.setItem(
-      STORAGE_KEYS.weatherCache,
-      JSON.stringify(weatherSnapshots)
-    );
+    safeSaveJson(STORAGE_KEYS.weatherCache, weatherSnapshots);
   }, [weatherSnapshots]);
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    safeSaveJson(STORAGE_KEYS.settings, settings);
   }, [settings]);
 
   // Subscribe to OS / GTK3 preferred color scheme changes live
@@ -280,7 +270,7 @@ export default function App() {
   );
 
   const seenWeatherAlertIdsRef = useRef<Set<string>>(
-    new Set(loadFromStorage<string[]>(STORAGE_KEYS.weatherSeenAlerts, () => []))
+    new Set(safeLoadJson<string[]>(STORAGE_KEYS.weatherSeenAlerts, () => []))
   );
 
   const refreshWeatherForLocation = useCallback(async (loc: WeatherLocation) => {
@@ -350,7 +340,7 @@ export default function App() {
     }
     if (added) {
       const persisted = Array.from(seenWeatherAlertIdsRef.current).slice(-80);
-      window.localStorage.setItem(STORAGE_KEYS.weatherSeenAlerts, JSON.stringify(persisted));
+      safeSaveJson(STORAGE_KEYS.weatherSeenAlerts, persisted);
     }
   }, [
     settings.modules.weather,

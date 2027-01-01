@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { safeGetStorage, safeSaveJson } from '../utils/storageUtils';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -382,7 +383,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   // Draggable row/column/stack grid layout state (persisted locally)
   const [widgetLayout, setWidgetLayout] = useState<WeatherLayout>(() => {
     try {
-      const saved = window.localStorage.getItem(WEATHER_LAYOUT_STORAGE_KEY);
+      const saved = safeGetStorage(WEATHER_LAYOUT_STORAGE_KEY);
       if (saved) return normalizeWeatherLayout(JSON.parse(saved));
     } catch {
       // ignore storage errors
@@ -393,11 +394,7 @@ export const WeatherWorkspace: React.FC<WeatherWorkspaceProps> = ({
   const [dropTarget, setDropTarget] = useState<WeatherDropTarget | null>(null);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(WEATHER_LAYOUT_STORAGE_KEY, JSON.stringify(widgetLayout));
-    } catch {
-      // ignore storage errors
-    }
+    safeSaveJson(WEATHER_LAYOUT_STORAGE_KEY, widgetLayout);
   }, [widgetLayout]);
 
   const isCustomLayout = useMemo(() => !isDefaultWeatherLayout(widgetLayout), [widgetLayout]);

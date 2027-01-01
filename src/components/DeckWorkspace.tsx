@@ -16,6 +16,7 @@ import { BoardModal } from './deck/BoardModal';
 import { BoardWorkspace } from './deck/BoardWorkspace';
 import { CardModal } from './deck/CardModal';
 import { PluginManagerView } from './deck/PluginManagerView';
+import { safeLoadJson, safeSaveJson } from '../utils/storageUtils';
 
 interface DeckWorkspaceProps {
   boards: DeckBoard[];
@@ -29,16 +30,6 @@ interface DeckWorkspaceProps {
 const DECK_PLUGINS_KEY = 'clockenstein_deck_plugins_v1';
 const DECK_GROUPED_KEY = 'clockenstein_deck_grouped_v1';
 const DECK_CLARIFY_KEY = 'clockenstein_deck_clarify_v1';
-
-function loadJson<T>(key: string, fallback: () => T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback();
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback();
-  }
-}
 
 export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   boards,
@@ -54,13 +45,13 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   const [connectionState, setConnectionState] = useState<GoaConnectionState>('connected');
   const [goaAccount, setGoaAccount] = useState<GoaAccountInfo>(INITIAL_GOA_ACCOUNT);
   const [plugins, setPlugins] = useState<AppletPlugin[]>(() =>
-    loadJson(DECK_PLUGINS_KEY, () => INITIAL_PLUGINS)
+    safeLoadJson(DECK_PLUGINS_KEY, () => INITIAL_PLUGINS)
   );
   const [groupedStackIdsByBoard, setGroupedStackIdsByBoard] = useState<Record<number, number[]>>(
-    () => loadJson(DECK_GROUPED_KEY, () => ({}))
+    () => safeLoadJson(DECK_GROUPED_KEY, () => ({}))
   );
   const [clarifyCardIds, setClarifyCardIds] = useState<number[]>(() =>
-    loadJson(DECK_CLARIFY_KEY, () => [])
+    safeLoadJson(DECK_CLARIFY_KEY, () => [])
   );
 
   const [modalState, setModalState] = useState<{
@@ -84,27 +75,15 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   const t = TRANSLATIONS[language];
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DECK_PLUGINS_KEY, JSON.stringify(plugins));
-    } catch {
-      // Ignore storage quota errors
-    }
+    safeSaveJson(DECK_PLUGINS_KEY, plugins);
   }, [plugins]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DECK_GROUPED_KEY, JSON.stringify(groupedStackIdsByBoard));
-    } catch {
-      // Ignore storage quota errors
-    }
+    safeSaveJson(DECK_GROUPED_KEY, groupedStackIdsByBoard);
   }, [groupedStackIdsByBoard]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DECK_CLARIFY_KEY, JSON.stringify(clarifyCardIds));
-    } catch {
-      // Ignore storage quota errors
-    }
+    safeSaveJson(DECK_CLARIFY_KEY, clarifyCardIds);
   }, [clarifyCardIds]);
 
   // Keep activeBoardId valid if boards change (e.g. after reset or deletion)
