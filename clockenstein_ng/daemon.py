@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,17 +16,102 @@ from .weather import alert_meets_min_severity, fetch_weather_snapshot
 
 LOG = logging.getLogger("clockenstein_ng.daemon")
 _FIRED_RETENTION_SECONDS = 48.0 * 3600.0
+_NOTIFICATION_TIMEOUT_SECONDS = 3.0
+_MAX_CONCURRENT_NOTIFICATIONS = 4
+_MAX_PENDING_NOTIFICATIONS = 32
+_NOTIFY_SEM = threading.Semaphore(_MAX_CONCURRENT_NOTIFICATIONS)
+_NOTIFY_PENDING_LOCK = threading.Lock()
+_NOTIFY_PENDING_COUNT = 0
 
 
-def send_desktop_notification(title: str, body: str) -> None:
-    """Sendet eine native Linux-Desktop-Benachrichtigung via notify-send."""
-    if shutil.which("notify-send"):
-        subprocess.run(
-            ["notify-send", "-a", "clockenstein-ng", "-i", "x-office-calendar", title, body],
-            check=False,
-        )
-    else:
-        print(f"[clockenstein-ng-agent] {title}: {body}", flush=True)
+def _run_notify_send_bounded(
+    notify_bin: str,
+    title: str,
+    body: str,
+    timeout: float,
+) -> None:
+    global _NOTIFY_PENDING_COUNT
+    try:
+        with _NOTIFY_SEM:
+            try:
+                proc = subprocess.Popen(
+                    [
+                        notify_bin,
+                        "-a",
+                        "clockenstein-ng",
+                        "-i",
+                        "x-office-calendar",
+                        "--",
+                        title,
+                        body,
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                LOG.warning("notify-send konnte nicht gestartet werden: %s", exc)
+                return
+
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                LOG.warning(
+                    "notify-send Zeitueberschreitung nach %.1fs – beende Prozess (PID %s).",
+                    timeout,
+                    proc.pid,
+                )
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    try:
+                        proc.wait(timeout=1.0)
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
+                except OSError:
+                    pass
+    finally:
+        with _NOTIFY_PENDING_LOCK:
+            _NOTIFY_PENDING_COUNT = max(0, _NOTIFY_PENDING_COUNT - 1)
+
+
+def send_desktop_notification(
+    title: str,
+    body: str,
+    timeout: float = _NOTIFICATION_TIMEOUT_SECONDS,
+) -> None:
+    """Sendet eine native Linux-Desktop-Benachrichtigung nicht-blockierend mit Timeout."""
+    global _NOTIFY_PENDING_COUNT
+    safe_title = str(title)
+    safe_body = str(body)
+    notify_bin = shutil.which("notify-send")
+    if not notify_bin:
+        print(f"[clockenstein-ng-agent] {safe_title}: {safe_body}", flush=True)
+        return
+
+    effective_timeout = max(0.2, float(timeout))
+    with _NOTIFY_PENDING_LOCK:
+        if _NOTIFY_PENDING_COUNT >= _MAX_PENDING_NOTIFICATIONS:
+            LOG.warning("Benachrichtigungs-Warteschlange voll – verwerfe Benachrichtigung: %s", safe_title)
+            return
+        _NOTIFY_PENDING_COUNT += 1
+
+    try:
+        threading.Thread(
+            target=_run_notify_send_bounded,
+            args=(notify_bin, safe_title, safe_body, effective_timeout),
+            daemon=True,
+            name="clockenstein-notify",
+        ).start()
+    except RuntimeError as exc:
+        with _NOTIFY_PENDING_LOCK:
+            _NOTIFY_PENDING_COUNT = max(0, _NOTIFY_PENDING_COUNT - 1)
+        LOG.warning("Benachrichtigungs-Thread konnte nicht gestartet werden: %s", exc)
 
 
 def _resolve_task_anchor_datetimes(task: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
