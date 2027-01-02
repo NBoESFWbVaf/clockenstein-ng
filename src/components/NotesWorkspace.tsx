@@ -1269,7 +1269,7 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
               </div>
 
               {/* Formatierungs- & Ansichtsleiste (Modernes Lucide-Iconset, Nextcloud-Markdown) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/75 px-4 py-1.5 dark:border-slate-800 dark:bg-slate-950/70">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-200 bg-slate-50/75 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950/70">
                 <div className="flex flex-wrap items-center gap-0.5">
                   {/* Überschriften H1–H6 */}
                   <div ref={headingMenuRef} className="relative">
@@ -1278,12 +1278,12 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       onClick={() => setHeadingMenuOpen((prev) => !prev)}
                       title="Überschrift (H1–H6)"
                       aria-label="Überschrift auswählen"
-                      className={`inline-flex h-7 items-center gap-0.5 rounded px-1.5 text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 ${
+                      className={`inline-flex h-6 items-center gap-0.5 rounded px-1 text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 ${
                         headingMenuOpen ? 'bg-slate-200/80 text-slate-900 dark:bg-slate-800 dark:text-slate-100' : ''
                       }`}
                     >
-                      <Heading className="h-4 w-4" strokeWidth={1.9} />
-                      <ChevronDown className="h-3 w-3 opacity-70" />
+                      <Heading className="h-3.5 w-3.5" strokeWidth={1.9} />
+                      <ChevronDown className="h-2.5 w-2.5 opacity-70" />
                     </button>
                     {headingMenuOpen && (
                       <div className="absolute left-0 top-full z-30 mt-1 w-44 rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
@@ -1314,7 +1314,7 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                     )}
                   </div>
 
-                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                  <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
                   {/* Textformatierung */}
                   {(
@@ -1334,13 +1334,13 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       onClick={run}
                       title={title}
                       aria-label={title}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                     >
-                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
                     </button>
                   ))}
 
-                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                  <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
                   {/* Listen & Checklisten */}
                   {(
@@ -1356,13 +1356,13 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       onClick={run}
                       title={title}
                       aria-label={title}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                     >
-                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
                     </button>
                   ))}
 
-                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                  <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
                   {/* Blöcke & Struktur */}
                   {(
@@ -1405,13 +1405,13 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       onClick={run}
                       title={title}
                       aria-label={title}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                     >
-                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
                     </button>
                   ))}
 
-                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                  <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
                   {/* Links, Bilder & Fußnoten */}
                   {(
@@ -1427,14 +1427,14 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       onClick={run}
                       title={title}
                       aria-label={title}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                     >
-                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
                     </button>
                   ))}
                 </div>
 
-                <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                <div className="ml-auto inline-flex shrink-0 rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
                   {(
                     [
                       ['write', 'Schreiben', PenLine],
@@ -1446,13 +1446,13 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                       key={mode}
                       type="button"
                       onClick={() => setEditorMode(mode)}
-                      className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         editorMode === mode
                           ? 'bg-[#1E8E5A] text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                       }`}
                     >
-                      <ModeIcon className="h-3.5 w-3.5" />
+                      <ModeIcon className="h-3 w-3" />
                       {label}
                     </button>
                   ))}

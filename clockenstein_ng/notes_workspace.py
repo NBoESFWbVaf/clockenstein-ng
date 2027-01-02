@@ -227,21 +227,45 @@ class NotesPage(Gtk.Box):
         self.right_box.set_margin_start(6)
         self.right_box.get_style_context().add_class("cn-panel")
 
-        # Notiz-Metadaten-Zeile 1: Titel + Pin/Fav/Löschen
+        # Notiz-Metadaten-Zeile 1: Titel + Pin/Fav/Löschen (Lucide-Icons wie Web-Vorschau)
+        dark = is_dark_theme(self)
+        self._last_dark_state = dark
+
+        def _make_icon(icon_name: str, size: int = 15) -> Gtk.Image:
+            img = make_lucide_image(icon_name, size=size, dark=dark)
+            self._toolbar_icons.append((img, icon_name, size))
+            return img
+
         meta1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.title_entry = Gtk.Entry()
         self.title_entry.set_placeholder_text("Titel der Notiz…")
         self.title_entry.get_style_context().add_class("cn-cn-note-title-entry")
         self.title_entry.connect("changed", self._on_meta_changed)
 
-        self.pin_btn = Gtk.ToggleButton(label="Anheften")
+        self._pin_img = make_lucide_image("pin", size=15, dark=dark)
+        self.pin_btn = Gtk.ToggleButton()
+        self.pin_btn.set_tooltip_text("Oben anheften")
+        self.pin_btn.set_image(self._pin_img)
+        self.pin_btn.set_always_show_image(True)
         self.pin_btn.get_style_context().add_class("cn-toggle-btn")
+        self.pin_btn.get_style_context().add_class("cn-note-action-btn")
         self.pin_btn.connect("toggled", self._on_meta_changed)
-        self.fav_btn = Gtk.ToggleButton(label="★")
-        self.fav_btn.set_tooltip_text("Favorit")
-        self.fav_btn.get_style_context().add_class("cn-toggle-btn")
+
+        self._fav_img = make_lucide_image("star", size=15, dark=dark)
+        self.fav_btn = Gtk.ToggleButton()
+        self.fav_btn.set_tooltip_text("Favorit umschalten")
+        self.fav_btn.set_image(self._fav_img)
+        self.fav_btn.set_always_show_image(True)
+        self.fav_btn.get_style_context().add_class("cn-note-action-btn")
+        self.fav_btn.get_style_context().add_class("cn-note-fav-btn")
         self.fav_btn.connect("toggled", self._on_meta_changed)
-        self.del_btn = Gtk.Button(label="Löschen")
+
+        self.del_btn = Gtk.Button()
+        self.del_btn.set_tooltip_text("Notiz löschen")
+        self.del_btn.set_image(_make_icon("trash2", 15))
+        self.del_btn.set_always_show_image(True)
+        self.del_btn.get_style_context().add_class("cn-note-action-btn")
+        self.del_btn.get_style_context().add_class("cn-note-del-btn")
         self.del_btn.connect("clicked", self._on_delete_note)
 
         meta1.pack_start(self.title_entry, True, True, 0)
@@ -250,7 +274,7 @@ class NotesPage(Gtk.Box):
         meta1.pack_start(self.del_btn, False, False, 0)
         self.right_box.pack_start(meta1, False, False, 0)
 
-        # Notiz-Metadaten-Zeile 2: Kategorie, Tags, Journaldatum, Quelle
+        # Notiz-Metadaten-Zeile 2: Kategorie, Tags, Journaldatum (+ Kalender-Picker), Quelle
         meta2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.cat_entry = Gtk.Entry()
         self.cat_entry.set_width_chars(15)
@@ -261,11 +285,20 @@ class NotesPage(Gtk.Box):
         self.tags_entry.set_placeholder_text("Tags (kommagetrennt)")
         self.tags_entry.connect("changed", self._on_meta_changed)
 
+        journal_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        journal_box.get_style_context().add_class("linked")
         self.journal_entry = Gtk.Entry()
-        self.journal_entry.set_width_chars(11)
+        self.journal_entry.set_width_chars(10)
         self.journal_entry.set_placeholder_text("JJJJ-MM-TT")
         self.journal_entry.set_tooltip_text("Optionales Datum für das Tagesjournal")
         self.journal_entry.connect("changed", self._on_meta_changed)
+        self.journal_date_btn = Gtk.Button()
+        self.journal_date_btn.set_tooltip_text("Datum im Kalender auswählen")
+        self.journal_date_btn.set_image(_make_icon("calendar", 14))
+        self.journal_date_btn.set_always_show_image(True)
+        self.journal_date_btn.connect("clicked", self._open_journal_date_popover)
+        journal_box.pack_start(self.journal_entry, False, False, 0)
+        journal_box.pack_start(self.journal_date_btn, False, False, 0)
 
         self.note_source_combo = Gtk.ComboBoxText()
         self.note_source_combo.connect("changed", self._on_meta_changed)
@@ -273,38 +306,25 @@ class NotesPage(Gtk.Box):
 
         meta2.pack_start(self.cat_entry, False, False, 0)
         meta2.pack_start(self.tags_entry, True, True, 0)
-        meta2.pack_start(self.journal_entry, False, False, 0)
+        meta2.pack_start(journal_box, False, False, 0)
         meta2.pack_start(self.note_source_combo, False, False, 0)
         self.right_box.pack_start(meta2, False, False, 0)
 
-        # Moderne Formatierungs- & Ansichtsleiste (Lucide-SVG-Iconset)
-        dark = is_dark_theme(self)
-        self._last_dark_state = dark
+        # Moderne Formatierungs- & Ansichtsleiste (kompakt, einzeilig, ohne Scrollbalken)
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-
-        fmt_scroll = Gtk.ScrolledWindow()
-        fmt_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        fmt_scroll.set_shadow_type(Gtk.ShadowType.NONE)
-        fmt_scroll.set_propagate_natural_height(True)
-
-        fmt_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-
-        def _make_icon(icon_name: str, size: int = 15) -> Gtk.Image:
-            img = make_lucide_image(icon_name, size=size, dark=dark)
-            self._toolbar_icons.append((img, icon_name, size))
-            return img
+        fmt_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
 
         def _add_sep() -> None:
             sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
             sep.get_style_context().add_class("cn-md-toolbar-sep")
-            fmt_box.pack_start(sep, False, False, 2)
+            fmt_box.pack_start(sep, False, False, 1)
 
         def _add_fmt_btn(icon_name: str, tooltip: str, callback: Callable[[], None]) -> Gtk.Button:
             btn = Gtk.Button()
             btn.set_relief(Gtk.ReliefStyle.NONE)
             btn.set_tooltip_text(tooltip)
             btn.get_style_context().add_class("cn-md-toolbar-btn")
-            btn.set_image(_make_icon(icon_name, 15))
+            btn.set_image(_make_icon(icon_name, 14))
             btn.set_always_show_image(True)
             btn.connect("clicked", lambda _b, cb=callback: cb())
             fmt_box.pack_start(btn, False, False, 0)
@@ -316,9 +336,9 @@ class NotesPage(Gtk.Box):
         heading_btn.set_relief(Gtk.ReliefStyle.NONE)
         heading_btn.set_tooltip_text("Überschriften (H1–H6)")
         heading_btn.get_style_context().add_class("cn-md-toolbar-btn")
-        heading_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        heading_inner.pack_start(_make_icon("heading", 15), False, False, 0)
-        heading_inner.pack_start(_make_icon("chevron-down", 12), False, False, 0)
+        heading_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        heading_inner.pack_start(_make_icon("heading", 14), False, False, 0)
+        heading_inner.pack_start(_make_icon("chevron-down", 11), False, False, 0)
         heading_btn.add(heading_inner)
 
         heading_popover = Gtk.Popover.new(heading_btn)
@@ -395,11 +415,10 @@ class NotesPage(Gtk.Box):
         _add_fmt_btn("image", "Bild einfügen (![alt](url))", lambda: self._wrap_selection("![", "](https://)", "Bildbeschreibung"))
         _add_fmt_btn("asterisk", "Fußnote einfügen ([^1])", self._insert_footnote)
 
-        fmt_scroll.add(fmt_box)
-
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         mode_box.get_style_context().add_class("linked")
         mode_box.get_style_context().add_class("cn-segmented")
+        mode_box.get_style_context().add_class("cn-md-mode-box")
         self.mode_buttons: dict[str, Gtk.ToggleButton] = {}
         for key, label, icon_name in [
             ("write", "Schreiben", "pen-line"),
@@ -407,8 +426,8 @@ class NotesPage(Gtk.Box):
             ("preview", "Vorschau", "eye"),
         ]:
             mb = Gtk.ToggleButton()
-            mb_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-            mb_inner.pack_start(_make_icon(icon_name, 14), False, False, 0)
+            mb_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            mb_inner.pack_start(_make_icon(icon_name, 13), False, False, 0)
             mb_inner.pack_start(Gtk.Label(label=label), False, False, 0)
             mb.add(mb_inner)
             mb.set_active(key == self.editor_mode)
@@ -416,7 +435,7 @@ class NotesPage(Gtk.Box):
             mode_box.pack_start(mb, False, False, 0)
             self.mode_buttons[key] = mb
 
-        toolbar.pack_start(fmt_scroll, True, True, 0)
+        toolbar.pack_start(fmt_box, False, False, 0)
         toolbar.pack_end(mode_box, False, False, 0)
         self.right_box.pack_start(toolbar, False, False, 0)
         self.right_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
@@ -741,6 +760,7 @@ class NotesPage(Gtk.Box):
                 self.cat_entry,
                 self.tags_entry,
                 self.journal_entry,
+                self.journal_date_btn,
                 self.pin_btn,
                 self.fav_btn,
                 self.del_btn,
@@ -762,6 +782,7 @@ class NotesPage(Gtk.Box):
                     self.pin_btn.set_active(False)
                 if self.fav_btn.get_active():
                     self.fav_btn.set_active(False)
+                self._sync_action_icons()
                 buf = self.text_view.get_buffer()
                 if buf.get_char_count() > 0:
                     buf.set_text("")
@@ -792,11 +813,7 @@ class NotesPage(Gtk.Box):
             fav_val = bool(note.get("favorite", False))
             if self.fav_btn.get_active() != fav_val:
                 self.fav_btn.set_active(fav_val)
-            fav_ctx = self.fav_btn.get_style_context()
-            if fav_val:
-                fav_ctx.add_class("cn-cn-star")
-            else:
-                fav_ctx.remove_class("cn-cn-star")
+            self._sync_action_icons()
 
             src_val = str(note.get("source_id") or "nsrc_local")
             if self.note_source_combo.get_active_id() != src_val:
@@ -850,6 +867,57 @@ class NotesPage(Gtk.Box):
 
         self._preview_timeout_id = GLib.timeout_add(120, _run)
 
+    def _sync_action_icons(self) -> None:
+        dark = is_dark_theme(self)
+        neutral = "#E2E8F0" if dark else "#475569"
+        pin_color = ("#34D399" if dark else "#1E8E5A") if self.pin_btn.get_active() else neutral
+        pb_pin = render_lucide_pixbuf("pin", size=15, color=pin_color)
+        if pb_pin is not None:
+            self._pin_img.set_from_pixbuf(pb_pin)
+
+        if self.fav_btn.get_active():
+            pb_fav = render_lucide_pixbuf("star-filled", size=15, color="#F59E0B")
+        else:
+            pb_fav = render_lucide_pixbuf("star", size=15, color=neutral)
+        if pb_fav is not None:
+            self._fav_img.set_from_pixbuf(pb_fav)
+
+    def _open_journal_date_popover(self, btn: Gtk.Button) -> None:
+        pop = Gtk.Popover.new(btn)
+        cal = Gtk.Calendar()
+        try:
+            d = date.fromisoformat(self.journal_entry.get_text().strip())
+            cal.select_month(d.month - 1, d.year)
+            cal.select_day(d.day)
+        except ValueError:
+            pass
+
+        def _apply_date(c: Gtk.Calendar, close: bool = False) -> None:
+            y, m, day_num = c.get_date()
+            self.journal_entry.set_text(f"{y:04d}-{m + 1:02d}-{day_num:02d}")
+            if close:
+                pop.popdown()
+
+        cal.connect("day-selected", lambda c: _apply_date(c, False))
+        cal.connect("day-selected-double-click", lambda c: _apply_date(c, True))
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(8)
+        box.pack_start(cal, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        today_btn = Gtk.Button(label="Heute")
+        today_btn.connect("clicked", lambda _b: (self.journal_entry.set_text(date.today().isoformat()), pop.popdown()))
+        clear_btn = Gtk.Button(label="Leeren")
+        clear_btn.connect("clicked", lambda _b: (self.journal_entry.set_text(""), pop.popdown()))
+        btn_row.pack_start(today_btn, True, True, 0)
+        btn_row.pack_start(clear_btn, True, True, 0)
+        box.pack_start(btn_row, False, False, 0)
+
+        pop.add(box)
+        pop.show_all()
+        pop.popup()
+
     def _on_style_updated(self, *_args: Any) -> None:
         dark = is_dark_theme(self)
         if dark == self._last_dark_state:
@@ -860,6 +928,7 @@ class NotesPage(Gtk.Box):
             pb = render_lucide_pixbuf(name, size=size, color=stroke)
             if pb is not None:
                 img.set_from_pixbuf(pb)
+        self._sync_action_icons()
         if self._last_preview_text is not None and self.editor_mode != "write":
             self._render_preview(self._last_preview_text, force=True)
 
@@ -1368,11 +1437,7 @@ class NotesPage(Gtk.Box):
         note["journal_date"] = new_jdate
         note["pinned"] = new_pinned
         note["favorite"] = new_fav
-        fav_ctx = self.fav_btn.get_style_context()
-        if new_fav:
-            fav_ctx.add_class("cn-cn-star")
-        else:
-            fav_ctx.remove_class("cn-cn-star")
+        self._sync_action_icons()
         note["source_id"] = src_id
         self._mark_note_dirty(note)
         self._schedule_persist()

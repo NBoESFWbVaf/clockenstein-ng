@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.29.1] - 2027-01-02
+
+### Behoben
+- **Notizen-Symbolleiste ohne Scrollbalken & einzeiliges Layout (GTK3 & Web-Vorschau):** Das überbreite Theme-Padding und der horizontale Scrollbalken der GTK3-Formatierungsleiste wurden entfernt, sodass alle 21 Markdown-Icons inkl. Fußnote (`*`) sauber und unbeschnitten in einer Zeile neben *Schreiben / Geteilt / Vorschau* sitzen; in der Web-Vorschau bleibt der Ansichts-Umschalter durch kompaktere Icon-Buttons und `ml-auto` sauber rechts ausgerichtet (`theme.py`, `notes_workspace.py`, `NotesWorkspace.tsx`).
+- **Einheitliche Aktions-Icons & Kalender-Picker für Tagesjournal-Datum (GTK3):** *Anheften*, *Favorit* (mit goldenem Stern-Icon) und *Löschen* nutzen nun dieselben modernen Lucide-Icons wie in der Web-Vorschau; das Journaldatum-Feld erhielt einen verknüpften Kalender-Popover-Button (*Heute* / *Leeren*) (`notes_markdown.py`, `notes_workspace.py`, `theme.py`).
+
 ## [1.29.0] - 2027-01-01
 
 ### Hinzugefügt

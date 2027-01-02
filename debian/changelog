@@ -1,3 +1,17 @@
+clockenstein-ng (1.29.1-1) unstable; urgency=medium
+
+  * Notizen-Symbolleiste (GTK3 & Web): Horizontaler Scrollbalken und
+    abgeschnittenes Fussnoten-Icon durch kompaktes GTK3-Button-Padding
+    beseitigt; Ansichts-Umschalter in der Web-Vorschau kompakt einzeilig
+    und rechtsbuendig ausgerichtet (theme.py, notes_workspace.py,
+    NotesWorkspace.tsx).
+  * Notizen-Kopfzeile (GTK3): Text-Buttons (Anheften/Loeschen) und
+    weisser Favoriten-Stern durch Lucide-Icons (Pin, goldener Stern,
+    Papierkorb) ersetzt sowie Kalender-Auswahl-Popover (Heute/Leeren)
+    am Journaldatum ergaenzt (notes_markdown.py, notes_workspace.py).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Sat, 02 Jan 2027 09:58:00 +0100
+
 clockenstein-ng (1.29.0-1) unstable; urgency=medium
 
   * Vollstaendige Nextcloud-Notes-Markdown-Unterstuetzung in GTK3 und

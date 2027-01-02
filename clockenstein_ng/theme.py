@@ -729,21 +729,49 @@ _GTK3_APP_CSS = b"""
     background-color: alpha(@theme_fg_color, 0.05);
 }
 
-.cn-md-toolbar-btn {
-    padding: 4px 5px;
-    min-width: 26px;
-    min-height: 26px;
+button.cn-md-toolbar-btn,
+button.cn-md-toolbar-btn.flat,
+button.cn-md-toolbar-btn.toggle {
+    padding: 2px 4px;
+    min-width: 24px;
+    min-height: 24px;
+    margin: 0;
     border-radius: 5px;
 }
 
-.cn-md-toolbar-btn:hover {
-    background-color: alpha(@theme_fg_color, 0.09);
+button.cn-md-toolbar-btn:hover,
+button.cn-md-toolbar-btn.flat:hover {
+    background-color: alpha(@theme_fg_color, 0.10);
 }
 
 .cn-md-toolbar-sep {
     min-width: 1px;
     background-color: alpha(@borders, 0.85);
-    margin: 4px 3px;
+    margin: 4px 2px;
+}
+
+.cn-segmented.cn-md-mode-box button,
+.cn-segmented.cn-md-mode-box button.toggle {
+    padding: 3px 8px;
+    min-height: 24px;
+}
+
+button.cn-note-action-btn {
+    padding: 4px 7px;
+    min-width: 30px;
+    min-height: 30px;
+}
+
+button.cn-note-fav-btn:checked,
+button.cn-note-fav-btn:active {
+    background-image: none;
+    background-color: alpha(#F59E0B, 0.14);
+    border-color: alpha(#F59E0B, 0.55);
+}
+
+button.cn-note-del-btn:hover {
+    border-color: alpha(#EF4444, 0.65);
+    background-color: alpha(#EF4444, 0.12);
 }
 
 .cn-md-heading-item {
