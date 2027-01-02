@@ -1,3 +1,19 @@
+clockenstein-ng (1.29.0-1) unstable; urgency=medium
+
+  * Vollstaendige Nextcloud-Notes-Markdown-Unterstuetzung in GTK3 und
+    Web-Vorschau: H1-H6 (ATX/Setext), verschachtelte Inline-Stile
+    (Fett, Kursiv, Unterstrichen, Durchgestrichen, Markiert, Hoch-/
+    Tiefgestellt, Inline-Code, Tastenkuerzel, Mathe), GFM-Tabellen mit
+    Spaltenausrichtung, verschachtelte Listen & anklickbare Checklisten,
+    Codebloecke mit Kopier-Button, Hinweisboxen ([!NOTE]/[TIP]/...),
+    klappbare <details>-Bereiche, Bilder, Referenz-Links, Autolinks und
+    Fussnoten (notes_markdown.py, notes_workspace.py, theme.py).
+  * Modernes Lucide-SVG-Iconset fuer die Notizen-Symbolleiste (GTK3 &
+    Web) mit H1-H6-Menue, Ansichts-Icons, automatischer Auswahl-
+    Umschliessung und Tastaturkuerzeln (Strg+B/I/U/K/E, Tab).
+
+ -- Mirko Gmyrek <Mirko.Gmyrek@gmail.com>  Fri, 01 Jan 2027 23:45:00 +0100
+
 clockenstein-ng (1.28.3-1) unstable; urgency=medium
 
   * Einheitliches GTK3-Smaragd-Highlight fuer Seitenleiste, Ansichts-,

@@ -728,6 +728,129 @@ _GTK3_APP_CSS = b"""
     border-radius: 0 4px 4px 0;
     background-color: alpha(@theme_fg_color, 0.05);
 }
+
+.cn-md-toolbar-btn {
+    padding: 4px 5px;
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 5px;
+}
+
+.cn-md-toolbar-btn:hover {
+    background-color: alpha(@theme_fg_color, 0.09);
+}
+
+.cn-md-toolbar-sep {
+    min-width: 1px;
+    background-color: alpha(@borders, 0.85);
+    margin: 4px 3px;
+}
+
+.cn-md-heading-item {
+    padding: 5px 10px;
+    border-radius: 4px;
+}
+
+.cn-cn-md-table {
+    border: 1px solid @borders;
+    border-radius: 6px;
+    background-color: alpha(@theme_base_color, 0.65);
+}
+
+.cn-cn-md-table-head {
+    padding: 6px 9px;
+    font-weight: 700;
+    background-color: alpha(@theme_fg_color, 0.07);
+    border-bottom: 1px solid @borders;
+    border-right: 1px solid alpha(@borders, 0.55);
+}
+
+.cn-cn-md-table-cell {
+    padding: 5px 9px;
+    border-bottom: 1px solid alpha(@borders, 0.45);
+    border-right: 1px solid alpha(@borders, 0.45);
+}
+
+.cn-cn-md-code-wrap {
+    border: 1px solid @borders;
+    border-radius: 6px;
+    background-color: alpha(@theme_bg_color, 0.85);
+}
+
+.cn-cn-md-code-hdr {
+    padding: 3px 8px;
+    border-bottom: 1px solid alpha(@borders, 0.75);
+    background-color: alpha(@theme_fg_color, 0.05);
+}
+
+.cn-cn-md-code-body {
+    font-family: monospace;
+    padding: 8px 10px;
+}
+
+.cn-cn-md-callout-note {
+    padding: 8px 10px;
+    border-left: 3px solid #3B82F6;
+    border-radius: 0 6px 6px 0;
+    background-color: alpha(#3B82F6, 0.11);
+}
+
+.cn-cn-md-callout-tip {
+    padding: 8px 10px;
+    border-left: 3px solid #10B981;
+    border-radius: 0 6px 6px 0;
+    background-color: alpha(#10B981, 0.11);
+}
+
+.cn-cn-md-callout-important {
+    padding: 8px 10px;
+    border-left: 3px solid #8B5CF6;
+    border-radius: 0 6px 6px 0;
+    background-color: alpha(#8B5CF6, 0.11);
+}
+
+.cn-cn-md-callout-warning {
+    padding: 8px 10px;
+    border-left: 3px solid #F59E0B;
+    border-radius: 0 6px 6px 0;
+    background-color: alpha(#F59E0B, 0.12);
+}
+
+.cn-cn-md-callout-caution {
+    padding: 8px 10px;
+    border-left: 3px solid #EF4444;
+    border-radius: 0 6px 6px 0;
+    background-color: alpha(#EF4444, 0.11);
+}
+
+.cn-cn-md-math {
+    font-family: monospace;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid @borders;
+    background-color: alpha(@theme_fg_color, 0.04);
+}
+
+.cn-cn-md-details {
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid @borders;
+    background-color: alpha(@theme_fg_color, 0.03);
+}
+
+.cn-cn-md-img-card {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid @borders;
+    background-color: alpha(@theme_fg_color, 0.03);
+}
+
+.cn-cn-md-footnotes-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: alpha(@theme_fg_color, 0.62);
+}
 """
 
 

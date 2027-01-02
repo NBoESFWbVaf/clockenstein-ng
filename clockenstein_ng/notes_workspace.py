@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import urllib.request
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Callable
@@ -11,22 +12,36 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 from .contacts_notes_io import (
     count_markdown_checklist,
     count_markdown_words,
     export_markdown_file,
     import_markdown_file,
-    sanitize_safe_url,
     sync_nextcloud_notes_source,
     toggle_markdown_checkbox,
 )
+from .notes_markdown import (
+    inline_markdown_to_pango,
+    make_lucide_image,
+    parse_markdown_document,
+    render_lucide_pixbuf,
+)
+from .theme import is_dark_theme, theme_accent_hex
 
-_CHECKBOX_RE = re.compile(r"^(\s*[-*+]\s+)\[([ xX])\](\s*.*)$")
-_ORDERED_RE = re.compile(r"^\s*(\d+)\.\s+(.*)$")
-_HR_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+_CALLOUT_META: dict[str, tuple[str, str, str, str]] = {
+    # kind: (default_label, icon_name, accent_token, css_class)
+    "note": ("Hinweis", "info", "blue", "cn-cn-md-callout-note"),
+    "tip": ("Tipp", "lightbulb", "emerald", "cn-cn-md-callout-tip"),
+    "important": ("Wichtig", "shield-alert", "violet", "cn-cn-md-callout-important"),
+    "warning": ("Warnung", "alert-triangle", "amber", "cn-cn-md-callout-warning"),
+    "caution": ("Achtung", "flame", "red", "cn-cn-md-callout-caution"),
+}
+
+_MAX_REMOTE_IMAGE_BYTES = 2 * 1024 * 1024
 
 
 def _now_iso() -> str:
@@ -45,33 +60,6 @@ def _format_journal_label(iso_date: str) -> str:
         return formatted
     except ValueError:
         return iso_date
-
-
-def _inline_markdown_to_pango(text: str) -> str:
-    """Wandelt Inline-Markdown sicher (mit GLib.markup_escape_text) in Pango-Markup um."""
-    # Sichere Markdown-Links vor dem Escapen in Platzhalter auslagern
-    link_placeholders: list[tuple[str, str]] = []
-
-    def _replace_link(match: re.Match[str]) -> str:
-        label = match.group(1)
-        safe_url = sanitize_safe_url(match.group(2))
-        if not safe_url:
-            return label
-        token = f"\x00MDLINK{len(link_placeholders)}\x00"
-        link_placeholders.append(
-            (token, f'<a href="{GLib.markup_escape_text(safe_url)}">{GLib.markup_escape_text(label)}</a>')
-        )
-        return token
-
-    prepared = _MD_LINK_RE.sub(_replace_link, text)
-    escaped = GLib.markup_escape_text(prepared)
-    escaped = re.sub(r"`([^`]+)`", r"<tt>\1</tt>", escaped)
-    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", escaped)
-    escaped = re.sub(r"~~([^~]+)~~", r"<s>\1</s>", escaped)
-    escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", escaped)
-    for token, markup in link_placeholders:
-        escaped = escaped.replace(token, markup)
-    return escaped
 
 
 class NotesPage(Gtk.Box):
@@ -112,8 +100,13 @@ class NotesPage(Gtk.Box):
         self._last_preview_text: str | None = None
         self._loaded_note_id: str | None = None
         self._body_paned_positioned: bool = False
+        self._preview_gen: int = 0
+        self._last_dark_state: bool | None = None
+        self._toolbar_icons: list[tuple[Gtk.Image, str, int]] = []
+        self._toolbar_controls: list[Gtk.Widget] = []
 
         self._build_ui()
+        self.connect("style-updated", self._on_style_updated)
 
     def start_new_note(self) -> None:
         """Öffentliche Aktion für den Topbar-Button '+ Neue Notiz'."""
@@ -284,35 +277,146 @@ class NotesPage(Gtk.Box):
         meta2.pack_start(self.note_source_combo, False, False, 0)
         self.right_box.pack_start(meta2, False, False, 0)
 
-        # Formatierungs- & Ansichtsleiste
+        # Moderne Formatierungs- & Ansichtsleiste (Lucide-SVG-Iconset)
+        dark = is_dark_theme(self)
+        self._last_dark_state = dark
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        fmt_scroll = Gtk.ScrolledWindow()
+        fmt_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        fmt_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+        fmt_scroll.set_propagate_natural_height(True)
+
         fmt_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        for lbl, snippet in [
-            ("H2", "\n## Überschrift\n"),
-            ("Fett", "**Text**"),
-            ("Kursiv", "*Text*"),
-            ("Checkliste", "\n- [ ] Aufgabe"),
-            ("Liste", "\n- Punkt"),
-            ("Zitat", "\n> Hinweis"),
-            ("Code", "`code`"),
-        ]:
-            b = Gtk.Button(label=lbl)
-            b.set_relief(Gtk.ReliefStyle.NONE)
-            b.connect("clicked", lambda _btn, s=snippet: self._insert_snippet(s))
-            fmt_box.pack_start(b, False, False, 0)
+
+        def _make_icon(icon_name: str, size: int = 15) -> Gtk.Image:
+            img = make_lucide_image(icon_name, size=size, dark=dark)
+            self._toolbar_icons.append((img, icon_name, size))
+            return img
+
+        def _add_sep() -> None:
+            sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+            sep.get_style_context().add_class("cn-md-toolbar-sep")
+            fmt_box.pack_start(sep, False, False, 2)
+
+        def _add_fmt_btn(icon_name: str, tooltip: str, callback: Callable[[], None]) -> Gtk.Button:
+            btn = Gtk.Button()
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.set_tooltip_text(tooltip)
+            btn.get_style_context().add_class("cn-md-toolbar-btn")
+            btn.set_image(_make_icon(icon_name, 15))
+            btn.set_always_show_image(True)
+            btn.connect("clicked", lambda _b, cb=callback: cb())
+            fmt_box.pack_start(btn, False, False, 0)
+            self._toolbar_controls.append(btn)
+            return btn
+
+        # Überschriften-Menü (H1–H6)
+        heading_btn = Gtk.MenuButton()
+        heading_btn.set_relief(Gtk.ReliefStyle.NONE)
+        heading_btn.set_tooltip_text("Überschriften (H1–H6)")
+        heading_btn.get_style_context().add_class("cn-md-toolbar-btn")
+        heading_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        heading_inner.pack_start(_make_icon("heading", 15), False, False, 0)
+        heading_inner.pack_start(_make_icon("chevron-down", 12), False, False, 0)
+        heading_btn.add(heading_inner)
+
+        heading_popover = Gtk.Popover.new(heading_btn)
+        heading_menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        heading_menu_box.set_border_width(6)
+        for level in range(1, 7):
+            item_btn = Gtk.Button()
+            item_btn.set_relief(Gtk.ReliefStyle.NONE)
+            item_btn.get_style_context().add_class("cn-md-heading-item")
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row_box.pack_start(_make_icon(f"heading{level}", 15), False, False, 0)
+            lbl = Gtk.Label(label=f"Überschrift {level}")
+            lbl.set_xalign(0.0)
+            row_box.pack_start(lbl, True, True, 0)
+            item_btn.add(row_box)
+
+            def _apply_h(_b: Gtk.Button, lvl: int = level, pop: Gtk.Popover = heading_popover) -> None:
+                pop.popdown()
+                self._prefix_lines(f"{'#' * lvl} ", f"Überschrift {lvl}")
+
+            item_btn.connect("clicked", _apply_h)
+            heading_menu_box.pack_start(item_btn, False, False, 0)
+        heading_menu_box.show_all()
+        heading_popover.add(heading_menu_box)
+        heading_btn.set_popover(heading_popover)
+        fmt_box.pack_start(heading_btn, False, False, 0)
+        self._toolbar_controls.append(heading_btn)
+
+        _add_sep()
+        # Textformatierung
+        _add_fmt_btn("bold", "Fett (Strg+B)", lambda: self._wrap_selection("**", "**", "fetter Text"))
+        _add_fmt_btn("italic", "Kursiv (Strg+I)", lambda: self._wrap_selection("*", "*", "kursiver Text"))
+        _add_fmt_btn("underline", "Unterstrichen (Strg+U)", lambda: self._wrap_selection("<u>", "</u>", "unterstrichen"))
+        _add_fmt_btn("strikethrough", "Durchgestrichen (Strg+Umschalt+X)", lambda: self._wrap_selection("~~", "~~", "durchgestrichen"))
+        _add_fmt_btn("highlighter", "Hervorheben (Strg+Umschalt+H)", lambda: self._wrap_selection("==", "==", "markiert"))
+        _add_fmt_btn("superscript", "Hochgestellt (^Text^)", lambda: self._wrap_selection("^", "^", "hoch"))
+        _add_fmt_btn("subscript", "Tiefgestellt (~Text~)", lambda: self._wrap_selection("~", "~", "tief"))
+
+        _add_sep()
+        # Listen
+        _add_fmt_btn("list-todo", "Checkliste (- [ ])", lambda: self._prefix_lines("- [ ] ", "Aufgabe"))
+        _add_fmt_btn("list", "Aufzählung (- )", lambda: self._prefix_lines("- ", "Listenpunkt"))
+        _add_fmt_btn("list-ordered", "Nummerierte Liste (1. )", lambda: self._prefix_lines("1. ", "Erster Punkt", ordered=True))
+
+        _add_sep()
+        # Blöcke
+        _add_fmt_btn("quote", "Zitat (> )", lambda: self._prefix_lines("> ", "Zitat"))
+        _add_fmt_btn(
+            "info",
+            "Hinweisbox (> [!NOTE])",
+            lambda: self._insert_block("> [!NOTE]\n> Wichtiger Hinweis für diese Notiz."),
+        )
+        _add_fmt_btn("code", "Inline-Code (Strg+E)", lambda: self._wrap_selection("`", "`", "code"))
+        _add_fmt_btn(
+            "square-code",
+            "Codeblock (```)",
+            lambda: self._insert_block("```bash\n# Befehl oder Code\n```"),
+        )
+        _add_fmt_btn(
+            "table",
+            "Tabelle (GFM)",
+            lambda: self._insert_block("| Spalte 1 | Spalte 2 | Status |\n| :--- | :---: | ---: |\n| Eintrag | Details | Offen |"),
+        )
+        _add_fmt_btn("minus", "Trennlinie (---)", lambda: self._insert_block("---"))
+        _add_fmt_btn(
+            "chevrons-up-down",
+            "Klappbereich (<details>)",
+            lambda: self._insert_block("<details>\n<summary>Details anzeigen</summary>\n\nHier stehen zusätzliche Informationen.\n</details>"),
+        )
+
+        _add_sep()
+        # Links, Bilder & Fußnoten
+        _add_fmt_btn("link2", "Link einfügen (Strg+K)", lambda: self._wrap_selection("[", "](https://)", "Linktext"))
+        _add_fmt_btn("image", "Bild einfügen (![alt](url))", lambda: self._wrap_selection("![", "](https://)", "Bildbeschreibung"))
+        _add_fmt_btn("asterisk", "Fußnote einfügen ([^1])", self._insert_footnote)
+
+        fmt_scroll.add(fmt_box)
 
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         mode_box.get_style_context().add_class("linked")
         mode_box.get_style_context().add_class("cn-segmented")
         self.mode_buttons: dict[str, Gtk.ToggleButton] = {}
-        for key, label in [("write", "Schreiben"), ("split", "Geteilt"), ("preview", "Vorschau")]:
-            mb = Gtk.ToggleButton(label=label)
+        for key, label, icon_name in [
+            ("write", "Schreiben", "pen-line"),
+            ("split", "Geteilt", "columns2"),
+            ("preview", "Vorschau", "eye"),
+        ]:
+            mb = Gtk.ToggleButton()
+            mb_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            mb_inner.pack_start(_make_icon(icon_name, 14), False, False, 0)
+            mb_inner.pack_start(Gtk.Label(label=label), False, False, 0)
+            mb.add(mb_inner)
             mb.set_active(key == self.editor_mode)
             mb.connect("toggled", self._on_editor_mode_toggled, key)
             mode_box.pack_start(mb, False, False, 0)
             self.mode_buttons[key] = mb
 
-        toolbar.pack_start(fmt_box, True, True, 0)
+        toolbar.pack_start(fmt_scroll, True, True, 0)
         toolbar.pack_end(mode_box, False, False, 0)
         self.right_box.pack_start(toolbar, False, False, 0)
         self.right_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
@@ -334,6 +438,7 @@ class NotesPage(Gtk.Box):
         self.text_view.set_bottom_margin(10)
         self.text_view.get_style_context().add_class("cn-mono")
         self.text_view.get_buffer().connect("changed", self._on_content_changed)
+        self.text_view.connect("key-press-event", self._on_editor_key_press)
         self.editor_scroll.add(self.text_view)
 
         self.preview_scroll = Gtk.ScrolledWindow()
@@ -640,6 +745,7 @@ class NotesPage(Gtk.Box):
                 self.fav_btn,
                 self.del_btn,
                 self.text_view,
+                *self._toolbar_controls,
             ):
                 widget.set_sensitive(has_note)
 
@@ -744,16 +850,363 @@ class NotesPage(Gtk.Box):
 
         self._preview_timeout_id = GLib.timeout_add(120, _run)
 
+    def _on_style_updated(self, *_args: Any) -> None:
+        dark = is_dark_theme(self)
+        if dark == self._last_dark_state:
+            return
+        self._last_dark_state = dark
+        stroke = "#E2E8F0" if dark else "#334155"
+        for img, name, size in self._toolbar_icons:
+            pb = render_lucide_pixbuf(name, size=size, color=stroke)
+            if pb is not None:
+                img.set_from_pixbuf(pb)
+        if self._last_preview_text is not None and self.editor_mode != "write":
+            self._render_preview(self._last_preview_text, force=True)
+
+    @staticmethod
+    def _make_markup_label(
+        markup: str,
+        raw_fallback: str = "",
+        *,
+        selectable: bool = False,
+        xalign: float = 0.0,
+        max_width_chars: int = 64,
+    ) -> Gtk.Label:
+        lbl = Gtk.Label()
+        try:
+            lbl.set_markup(markup)
+        except Exception:
+            lbl.set_text(raw_fallback or markup)
+        lbl.set_xalign(xalign)
+        lbl.set_line_wrap(True)
+        lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        if max_width_chars > 0:
+            lbl.set_max_width_chars(max_width_chars)
+        if selectable:
+            lbl.set_selectable(True)
+        return lbl
+
+    def _copy_to_clipboard(self, text: str) -> None:
+        try:
+            cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            cb.set_text(text, -1)
+            self._show_status("Codeblock in die Zwischenablage kopiert.")
+        except Exception:
+            pass
+
+    def _load_remote_image_async(self, url: str, target_image: Gtk.Image, gen: int) -> None:
+        def worker() -> None:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "clockenstein-ng/1.29"})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = resp.read(_MAX_REMOTE_IMAGE_BYTES + 1)
+                if len(data) > _MAX_REMOTE_IMAGE_BYTES or not data:
+                    return
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(data)
+                loader.close()
+                pb = loader.get_pixbuf()
+                if pb is None:
+                    return
+                w, h = pb.get_width(), pb.get_height()
+                if w > 520 and h > 0:
+                    nh = max(1, int(h * (520.0 / w)))
+                    pb = pb.scale_simple(520, nh, GdkPixbuf.InterpType.BILINEAR)
+            except Exception:
+                return
+
+            def apply_pixbuf() -> bool:
+                if not self._alive or gen != self._preview_gen:
+                    return False
+                try:
+                    target_image.set_from_pixbuf(pb)
+                    target_image.show()
+                except Exception:
+                    pass
+                return False
+
+            GLib.idle_add(apply_pixbuf)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _render_blocks_into(
+        self,
+        container: Gtk.Box,
+        blocks: list[dict[str, Any]],
+        references: dict[str, dict[str, str]],
+        fn_map: dict[str, int],
+        dark: bool,
+        gen: int,
+    ) -> None:
+        bullet_glyphs = ("•", "◦", "▪")
+        heading_specs: dict[int, tuple[str, int]] = {
+            1: ("xx-large", 6),
+            2: ("x-large", 5),
+            3: ("large", 4),
+            4: ("medium", 3),
+            5: ("small", 2),
+            6: ("small", 2),
+        }
+
+        def _inline(text: str) -> str:
+            return inline_markdown_to_pango(text, references=references, footnote_index_by_id=fn_map, dark=dark)
+
+        for block in blocks:
+            btype = block.get("type")
+
+            if btype == "hr":
+                container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 6)
+                continue
+
+            if btype == "heading":
+                level = int(block.get("level") or 2)
+                raw_txt = str(block.get("text") or "")
+                size_name, pad = heading_specs.get(level, ("medium", 3))
+                inner = _inline(raw_txt)
+                if level == 6:
+                    lbl = self._make_markup_label(f"<span size='{size_name}' weight='bold'>{inner}</span>", raw_txt, selectable=True)
+                    lbl.get_style_context().add_class("dim-label")
+                else:
+                    lbl = self._make_markup_label(f"<span size='{size_name}' weight='bold'>{inner}</span>", raw_txt, selectable=True)
+                container.pack_start(lbl, False, False, pad)
+                if level in (1, 2):
+                    container.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+                continue
+
+            if btype == "checkbox":
+                checked = bool(block.get("checked", False))
+                line_i = int(block.get("line_index", 0))
+                indent = int(block.get("indent", 0))
+                raw_txt = str(block.get("text") or "")
+                check_btn = Gtk.CheckButton()
+                check_btn.get_style_context().add_class("cn-cn-checkbox")
+                if indent > 0:
+                    check_btn.set_margin_start(indent * 20)
+                check_btn.set_active(checked)
+                body_markup = _inline(raw_txt)
+                txt_lbl = self._make_markup_label(f"<s>{body_markup}</s>" if checked else body_markup, raw_txt)
+                if checked:
+                    txt_lbl.get_style_context().add_class("dim-label")
+                check_btn.add(txt_lbl)
+                check_btn.connect("toggled", lambda _b, li=line_i: self._on_preview_checkbox_toggled(li))
+                container.pack_start(check_btn, False, False, 1)
+                continue
+
+            if btype == "bullet":
+                indent = int(block.get("indent", 0))
+                raw_txt = str(block.get("text") or "")
+                glyph = bullet_glyphs[min(indent, len(bullet_glyphs) - 1)]
+                lbl = self._make_markup_label(f"{glyph} {_inline(raw_txt)}", raw_txt, selectable=True)
+                if indent > 0:
+                    lbl.set_margin_start(indent * 20)
+                container.pack_start(lbl, False, False, 1)
+                continue
+
+            if btype == "ordered":
+                indent = int(block.get("indent", 0))
+                num = GLib.markup_escape_text(str(block.get("number") or "1"))
+                raw_txt = str(block.get("text") or "")
+                lbl = self._make_markup_label(f"<b>{num}.</b> {_inline(raw_txt)}", raw_txt, selectable=True)
+                if indent > 0:
+                    lbl.set_margin_start(indent * 20)
+                container.pack_start(lbl, False, False, 1)
+                continue
+
+            if btype == "blockquote":
+                depth = max(1, int(block.get("depth") or 1))
+                q_lines = [str(ln) for ln in (block.get("lines") or [])]
+                joined_raw = "\n".join(q_lines)
+                q_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                q_box.get_style_context().add_class("cn-cn-md-quote")
+                if depth > 1:
+                    q_box.set_margin_start((depth - 1) * 14)
+                q_lbl = self._make_markup_label(_inline(joined_raw), joined_raw, selectable=True)
+                q_box.pack_start(q_lbl, False, False, 0)
+                container.pack_start(q_box, False, False, 3)
+                continue
+
+            if btype == "callout":
+                kind = str(block.get("kind") or "note").lower()
+                default_lbl, icon_name, accent_token, css_cls = _CALLOUT_META.get(kind, _CALLOUT_META["note"])
+                title = str(block.get("title") or "").strip() or default_lbl
+                c_lines = [str(ln) for ln in (block.get("lines") or [])]
+                accent_hex = theme_accent_hex(accent_token, self)
+
+                c_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                c_box.get_style_context().add_class(css_cls)
+                hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                hdr.pack_start(make_lucide_image(icon_name, size=15, dark=dark, color=accent_hex), False, False, 0)
+                hdr_lbl = self._make_markup_label(
+                    f"<span foreground='{accent_hex}' weight='bold'>{GLib.markup_escape_text(title)}</span>",
+                    title,
+                )
+                hdr.pack_start(hdr_lbl, True, True, 0)
+                c_box.pack_start(hdr, False, False, 0)
+                if c_lines:
+                    body_raw = "\n".join(c_lines)
+                    c_box.pack_start(self._make_markup_label(_inline(body_raw), body_raw, selectable=True), False, False, 0)
+                container.pack_start(c_box, False, False, 4)
+                continue
+
+            if btype == "codeblock":
+                lang = str(block.get("language") or "").strip()
+                code_text = str(block.get("code") or "")
+                wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+                wrap.get_style_context().add_class("cn-cn-md-code-wrap")
+
+                hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                hdr.get_style_context().add_class("cn-cn-md-code-hdr")
+                lang_lbl = Gtk.Label(label=lang or "code")
+                lang_lbl.set_xalign(0.0)
+                lang_lbl.get_style_context().add_class("dim-label")
+                lang_lbl.get_style_context().add_class("cn-mono")
+                hdr.pack_start(lang_lbl, True, True, 0)
+
+                copy_btn = Gtk.Button()
+                copy_btn.set_relief(Gtk.ReliefStyle.NONE)
+                copy_btn.set_tooltip_text("Code kopieren")
+                copy_btn.get_style_context().add_class("cn-md-toolbar-btn")
+                copy_btn.set_image(make_lucide_image("copy", size=13, dark=dark))
+                copy_btn.set_always_show_image(True)
+                copy_btn.connect("clicked", lambda _b, ct=code_text: self._copy_to_clipboard(ct))
+                hdr.pack_end(copy_btn, False, False, 0)
+                wrap.pack_start(hdr, False, False, 0)
+
+                code_lbl = Gtk.Label(label=code_text)
+                code_lbl.set_xalign(0.0)
+                code_lbl.set_line_wrap(True)
+                code_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                code_lbl.set_max_width_chars(64)
+                code_lbl.set_selectable(True)
+                code_lbl.get_style_context().add_class("cn-cn-md-code-body")
+                wrap.pack_start(code_lbl, False, False, 0)
+                container.pack_start(wrap, False, False, 4)
+                continue
+
+            if btype == "mathblock":
+                math_code = str(block.get("code") or "")
+                accent_hex = theme_accent_hex("emerald", self)
+                math_lbl = self._make_markup_label(
+                    f"<tt><i><span foreground='{accent_hex}'>{GLib.markup_escape_text(math_code)}</span></i></tt>",
+                    math_code,
+                    selectable=True,
+                    xalign=0.5,
+                )
+                math_lbl.get_style_context().add_class("cn-cn-md-math")
+                container.pack_start(math_lbl, False, False, 4)
+                continue
+
+            if btype == "table":
+                headers = list(block.get("headers") or [])
+                alignments = list(block.get("alignments") or [])
+                rows = list(block.get("rows") or [])
+                align_map = {"left": 0.0, "center": 0.5, "right": 1.0}
+
+                tbl_scroll = Gtk.ScrolledWindow()
+                tbl_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+                tbl_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+                tbl_scroll.set_propagate_natural_height(True)
+
+                grid = Gtk.Grid()
+                grid.set_row_spacing(0)
+                grid.set_column_spacing(0)
+                grid.get_style_context().add_class("cn-cn-md-table")
+
+                for col_i, h_text in enumerate(headers):
+                    xa = align_map.get(alignments[col_i] if col_i < len(alignments) else "left", 0.0)
+                    hlbl = self._make_markup_label(
+                        f"<b>{_inline(str(h_text))}</b>",
+                        str(h_text),
+                        selectable=True,
+                        xalign=xa,
+                        max_width_chars=36,
+                    )
+                    hlbl.set_hexpand(True)
+                    hlbl.get_style_context().add_class("cn-cn-md-table-head")
+                    grid.attach(hlbl, col_i, 0, 1, 1)
+
+                for r_i, row_cells in enumerate(rows, start=1):
+                    for col_i, cell_text in enumerate(row_cells):
+                        xa = align_map.get(alignments[col_i] if col_i < len(alignments) else "left", 0.0)
+                        clbl = self._make_markup_label(
+                            _inline(str(cell_text)),
+                            str(cell_text),
+                            selectable=True,
+                            xalign=xa,
+                            max_width_chars=36,
+                        )
+                        clbl.set_hexpand(True)
+                        clbl.get_style_context().add_class("cn-cn-md-table-cell")
+                        grid.attach(clbl, col_i, r_i, 1, 1)
+
+                tbl_scroll.add(grid)
+                container.pack_start(tbl_scroll, False, False, 4)
+                continue
+
+            if btype == "details":
+                summary = str(block.get("summary") or "Details")
+                inner_blocks = list(block.get("blocks") or [])
+                expander = Gtk.Expander()
+                expander.set_use_markup(True)
+                expander.set_label(f"<b>{_inline(summary)}</b>")
+                expander.get_style_context().add_class("cn-cn-md-details")
+                inner_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                inner_box.set_margin_top(6)
+                inner_box.set_margin_start(6)
+                self._render_blocks_into(inner_box, inner_blocks, references, fn_map, dark, gen)
+                expander.add(inner_box)
+                container.pack_start(expander, False, False, 4)
+                continue
+
+            if btype == "image":
+                src = str(block.get("src") or "")
+                alt = str(block.get("alt") or "Bild")
+                title = str(block.get("title") or "")
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                card.get_style_context().add_class("cn-cn-md-img-card")
+
+                img_widget = Gtk.Image()
+                img_widget.set_halign(Gtk.Align.START)
+                img_widget.set_no_show_all(True)
+                img_widget.hide()
+                card.pack_start(img_widget, False, False, 0)
+
+                cap_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                cap_row.pack_start(make_lucide_image("image", size=14, dark=dark), False, False, 0)
+                cap_txt = title or alt
+                cap_lbl = self._make_markup_label(
+                    f'<a href="{GLib.markup_escape_text(src)}">{GLib.markup_escape_text(cap_txt)}</a>',
+                    cap_txt,
+                )
+                cap_row.pack_start(cap_lbl, True, True, 0)
+                card.pack_start(cap_row, False, False, 0)
+                container.pack_start(card, False, False, 4)
+                if src.startswith(("https://", "http://")):
+                    self._load_remote_image_async(src, img_widget, gen)
+                continue
+
+            # Standard-Absatz
+            raw_para = str(block.get("text") or "")
+            if raw_para:
+                container.pack_start(
+                    self._make_markup_label(_inline(raw_para), raw_para, selectable=True),
+                    False,
+                    False,
+                    2,
+                )
+
     def _render_preview(self, content: str, *, force: bool = False) -> None:
         if not force and content == self._last_preview_text:
             return
         self._last_preview_text = content
+        self._preview_gen += 1
+        gen = self._preview_gen
 
         for child in self.preview_box.get_children():
             self.preview_box.remove(child)
 
         if not content.strip():
-            empty = Gtk.Label(label="Noch kein Inhalt – schreiben Sie links Markdown oder fügen Sie eine Checkliste ein.")
+            empty = Gtk.Label(label="Noch kein Inhalt – schreiben Sie links Markdown oder nutzen Sie die Symbolleiste.")
             empty.set_xalign(0.0)
             empty.set_line_wrap(True)
             empty.get_style_context().add_class("dim-label")
@@ -761,127 +1214,26 @@ class NotesPage(Gtk.Box):
             self.preview_box.show_all()
             return
 
-        def _make_wrapped_label(markup: str, *, selectable: bool = False) -> Gtk.Label:
-            lbl = Gtk.Label()
-            lbl.set_markup(markup)
-            lbl.set_xalign(0.0)
-            lbl.set_line_wrap(True)
-            lbl.set_max_width_chars(64)
-            if selectable:
-                lbl.set_selectable(True)
-            return lbl
+        doc = parse_markdown_document(content)
+        dark = is_dark_theme(self)
+        refs = doc["references"]
+        fn_map = doc["footnote_index_by_id"]
 
-        lines = content.replace("\r\n", "\n").split("\n")
-        in_code = False
-        code_buf: list[str] = []
+        self._render_blocks_into(self.preview_box, doc["blocks"], refs, fn_map, dark, gen)
 
-        def _flush_code() -> None:
-            code_lbl = Gtk.Label(label="\n".join(code_buf))
-            code_lbl.set_xalign(0.0)
-            code_lbl.set_line_wrap(True)
-            code_lbl.set_max_width_chars(64)
-            code_lbl.set_selectable(True)
-            code_lbl.get_style_context().add_class("cn-cn-md-code")
-            self.preview_box.pack_start(code_lbl, False, False, 2)
-
-        for idx, line in enumerate(lines):
-            stripped = line.strip()
-            if stripped.startswith("```"):
-                if not in_code:
-                    in_code = True
-                    code_buf = []
-                else:
-                    _flush_code()
-                    in_code = False
-                    code_buf = []
-                continue
-            if in_code:
-                code_buf.append(line)
-                continue
-            if not stripped:
-                continue
-
-            if _HR_RE.match(stripped):
-                self.preview_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 6)
-                continue
-
-            if stripped.startswith("### "):
-                self.preview_box.pack_start(
-                    _make_wrapped_label(f"<b>{_inline_markdown_to_pango(stripped[4:].strip())}</b>"),
-                    False,
-                    False,
-                    2,
-                )
-                continue
-            if stripped.startswith("## "):
-                self.preview_box.pack_start(
-                    _make_wrapped_label(f"<span size='large' weight='bold'>{_inline_markdown_to_pango(stripped[3:].strip())}</span>"),
-                    False,
-                    False,
-                    4,
-                )
-                continue
-            if stripped.startswith("# "):
-                self.preview_box.pack_start(
-                    _make_wrapped_label(f"<span size='x-large' weight='bold'>{_inline_markdown_to_pango(stripped[2:].strip())}</span>"),
-                    False,
-                    False,
-                    6,
-                )
-                continue
-
-            cb = _CHECKBOX_RE.match(line)
-            if cb:
-                checked = cb.group(2).lower() == "x"
-                check_btn = Gtk.CheckButton()
-                check_btn.get_style_context().add_class("cn-cn-checkbox")
-                check_btn.set_active(checked)
-                body_markup = _inline_markdown_to_pango(cb.group(3).strip())
-                txt_lbl = _make_wrapped_label(f"<s>{body_markup}</s>" if checked else body_markup)
-                if checked:
-                    txt_lbl.get_style_context().add_class("dim-label")
-                check_btn.add(txt_lbl)
-                check_btn.connect("toggled", lambda _b, line_i=idx: self._on_preview_checkbox_toggled(line_i))
-                self.preview_box.pack_start(check_btn, False, False, 1)
-                continue
-
-            if stripped.startswith("> "):
-                quote_lbl = _make_wrapped_label(_inline_markdown_to_pango(stripped[2:].strip()))
-                quote_lbl.get_style_context().add_class("cn-cn-md-quote")
-                self.preview_box.pack_start(quote_lbl, False, False, 2)
-                continue
-
-            if re.match(r"^\s*[-*+]\s+", line):
-                item_text = re.sub(r"^\s*[-*+]\s+", "", line)
-                self.preview_box.pack_start(
-                    _make_wrapped_label(f"• {_inline_markdown_to_pango(item_text)}"),
-                    False,
-                    False,
-                    1,
-                )
-                continue
-
-            ord_m = _ORDERED_RE.match(line)
-            if ord_m:
-                self.preview_box.pack_start(
-                    _make_wrapped_label(
-                        f"{GLib.markup_escape_text(ord_m.group(1))}. {_inline_markdown_to_pango(ord_m.group(2))}"
-                    ),
-                    False,
-                    False,
-                    1,
-                )
-                continue
-
-            self.preview_box.pack_start(
-                _make_wrapped_label(_inline_markdown_to_pango(stripped), selectable=True),
-                False,
-                False,
-                1,
-            )
-
-        if in_code and code_buf:
-            _flush_code()
+        footnotes = doc.get("footnotes") or []
+        if footnotes:
+            self.preview_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 8)
+            fn_hdr = Gtk.Label(label="FUSSNOTEN")
+            fn_hdr.set_xalign(0.0)
+            fn_hdr.get_style_context().add_class("cn-cn-md-footnotes-title")
+            self.preview_box.pack_start(fn_hdr, False, False, 2)
+            for fn in footnotes:
+                idx = fn.get("index", 1)
+                raw_fn = str(fn.get("text") or "")
+                fn_markup = inline_markdown_to_pango(raw_fn, references=refs, footnote_index_by_id=fn_map, dark=dark)
+                fn_lbl = self._make_markup_label(f"<small><b>[{idx}]</b> {fn_markup}</small>", f"[{idx}] {raw_fn}", selectable=True)
+                self.preview_box.pack_start(fn_lbl, False, False, 1)
 
         self.preview_box.show_all()
 
@@ -1060,12 +1412,143 @@ class NotesPage(Gtk.Box):
             self.on_mutate()
         self._rebuild_list()
 
-    def _insert_snippet(self, snippet: str) -> None:
+    def _wrap_selection(self, before: str, after: str, placeholder: str) -> None:
         if self._find_selected_note() is None:
             return
         buf = self.text_view.get_buffer()
-        buf.insert_at_cursor(snippet)
+        bounds = buf.get_selection_bounds()
+        if bounds:
+            start_it, end_it = bounds
+            start_off = start_it.get_offset()
+            selected = buf.get_text(start_it, end_it, True)
+            buf.begin_user_action()
+            buf.delete(start_it, end_it)
+            ins = buf.get_iter_at_offset(start_off)
+            buf.insert(ins, f"{before}{selected}{after}")
+            buf.end_user_action()
+            sel_s = buf.get_iter_at_offset(start_off + len(before))
+            sel_e = buf.get_iter_at_offset(start_off + len(before) + len(selected))
+            buf.select_range(sel_s, sel_e)
+        else:
+            ins_mark = buf.get_insert()
+            start_off = buf.get_iter_at_mark(ins_mark).get_offset()
+            buf.begin_user_action()
+            buf.insert_at_cursor(f"{before}{placeholder}{after}")
+            buf.end_user_action()
+            sel_s = buf.get_iter_at_offset(start_off + len(before))
+            sel_e = buf.get_iter_at_offset(start_off + len(before) + len(placeholder))
+            buf.select_range(sel_s, sel_e)
         self.text_view.grab_focus()
+
+    def _prefix_lines(self, prefix: str, placeholder: str, *, ordered: bool = False) -> None:
+        if self._find_selected_note() is None:
+            return
+        buf = self.text_view.get_buffer()
+        bounds = buf.get_selection_bounds()
+        if bounds:
+            start_it, end_it = bounds
+            start_it.set_line_offset(0)
+            if not end_it.ends_line():
+                end_it.forward_to_line_end()
+            start_off = start_it.get_offset()
+            raw = buf.get_text(start_it, end_it, True)
+            out_lines: list[str] = []
+            for idx, ln in enumerate(raw.split("\n"), start=1):
+                p = f"{idx}. " if ordered else prefix
+                out_lines.append(f"{p}{ln}" if ln.strip() else ln)
+            replaced = "\n".join(out_lines)
+            buf.begin_user_action()
+            buf.delete(start_it, end_it)
+            buf.insert(buf.get_iter_at_offset(start_off), replaced)
+            buf.end_user_action()
+            sel_s = buf.get_iter_at_offset(start_off)
+            sel_e = buf.get_iter_at_offset(start_off + len(replaced))
+            buf.select_range(sel_s, sel_e)
+        else:
+            ins = buf.get_iter_at_mark(buf.get_insert())
+            need_nl = ins.get_line_offset() > 0
+            text_to_insert = ("\n" if need_nl else "") + prefix + placeholder
+            start_off = ins.get_offset() + (1 if need_nl else 0) + len(prefix)
+            buf.begin_user_action()
+            buf.insert_at_cursor(text_to_insert)
+            buf.end_user_action()
+            buf.select_range(buf.get_iter_at_offset(start_off), buf.get_iter_at_offset(start_off + len(placeholder)))
+        self.text_view.grab_focus()
+
+    def _insert_block(self, block_text: str) -> None:
+        if self._find_selected_note() is None:
+            return
+        buf = self.text_view.get_buffer()
+        ins = buf.get_iter_at_mark(buf.get_insert())
+        prefix = "" if ins.get_offset() == 0 else ("\n\n" if ins.get_line_offset() > 0 else "\n")
+        buf.begin_user_action()
+        buf.insert_at_cursor(f"{prefix}{block_text}\n")
+        buf.end_user_action()
+        self.text_view.grab_focus()
+
+    def _insert_footnote(self) -> None:
+        if self._find_selected_note() is None:
+            return
+        buf = self.text_view.get_buffer()
+        full = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+        existing_nums = [int(m) for m in re.findall(r"\[\^(\d+)\]", full)]
+        next_num = (max(existing_nums) + 1) if existing_nums else 1
+        marker = f"[^{next_num}]"
+        buf.begin_user_action()
+        buf.insert_at_cursor(marker)
+        end_it = buf.get_end_iter()
+        sep = "\n\n" if not full.endswith("\n\n") else ""
+        buf.insert(end_it, f"{sep}[^{next_num}]: Fußnotentext\n")
+        buf.end_user_action()
+        self.text_view.grab_focus()
+
+    def _on_editor_key_press(self, _tv: Gtk.TextView, event: Gdk.EventKey) -> bool:
+        state = event.state & Gtk.accelerator_get_default_mod_mask()
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        keyval = event.keyval
+
+        if ctrl and not shift:
+            if keyval in (Gdk.KEY_b, Gdk.KEY_B):
+                self._wrap_selection("**", "**", "fetter Text")
+                return True
+            if keyval in (Gdk.KEY_i, Gdk.KEY_I):
+                self._wrap_selection("*", "*", "kursiver Text")
+                return True
+            if keyval in (Gdk.KEY_u, Gdk.KEY_U):
+                self._wrap_selection("<u>", "</u>", "unterstrichen")
+                return True
+            if keyval in (Gdk.KEY_k, Gdk.KEY_K):
+                self._wrap_selection("[", "](https://)", "Linktext")
+                return True
+            if keyval in (Gdk.KEY_e, Gdk.KEY_E):
+                self._wrap_selection("`", "`", "code")
+                return True
+        elif ctrl and shift:
+            if keyval in (Gdk.KEY_x, Gdk.KEY_X):
+                self._wrap_selection("~~", "~~", "durchgestrichen")
+                return True
+            if keyval in (Gdk.KEY_h, Gdk.KEY_H):
+                self._wrap_selection("==", "==", "markiert")
+                return True
+        elif not ctrl and keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            buf = self.text_view.get_buffer()
+            ins = buf.get_iter_at_mark(buf.get_insert())
+            line_start = ins.copy()
+            line_start.set_line_offset(0)
+            if shift or keyval == Gdk.KEY_ISO_Left_Tab:
+                probe = line_start.copy()
+                probe.forward_chars(2)
+                if buf.get_text(line_start, probe, True) == "  ":
+                    buf.begin_user_action()
+                    buf.delete(line_start, probe)
+                    buf.end_user_action()
+                return True
+            buf.begin_user_action()
+            buf.insert_at_cursor("  ")
+            buf.end_user_action()
+            return True
+        return False
 
     def _on_new_note(self, _btn: Gtk.Button | None) -> None:
         self._flush_pending_save()

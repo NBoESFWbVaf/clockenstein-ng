@@ -7,6 +7,12 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.29.0] - 2027-01-01
+
+### Hinzugefügt
+- **Vollständige Nextcloud-Notes-Markdown-Unterstützung (GTK3 & Web-Vorschau):** Überschriften `H1`–`H6` (ATX & Setext), verschachtelte Inline-Formatierungen (**Fett**, *Kursiv*, ***Fett+Kursiv***, ~~Durchgestrichen~~, `<u>` Unterstrichen, `==` / `<mark>` Hervorheben, `^` / `<sup>` Hochgestellt, `~` / `<sub>` Tiefgestellt, Inline-Code `` ` `` / `` `` ``, `<kbd>`, Inline- & Block-Mathe `$` / `$$`, Backslash-Escapes, `<br>`), GFM-Tabellen mit Spaltenausrichtung, verschachtelte Aufzählungen, nummerierte Listen und interaktive Checklisten, Codeblöcke (` ``` ` & `~~~`) mit Sprachanzeige und Kopier-Button, verschachtelte Zitate sowie Nextcloud-/GFM-Hinweisboxen (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`), klappbare `<details><summary>`-Bereiche (inkl. klickbarer Checklisten darin), Bilder (`![alt](url)`), Referenz-Links, Autolinks und Fußnoten (`[^1]`).
+- **Modernes Lucide-Iconset & intelligente Formatierungs-Symbolleiste (GTK3 & Web-Vorschau):** Die Text-Toolbar in den Notizen wurde durch eine gruppierte, moderne Lucide-Vektor-Symbolleiste mit `H1`–`H6`-Auswahlmenü, einheitlichen Ansichts-Icons (*Schreiben*, *Geteilt*, *Vorschau*), automatischer Dark-/Light-Theme-Einfärbung unter GTK3, intelligenter Auswahl-Umschließung sowie Tastaturkürzeln (`Strg+B/I/U/K/E`, `Strg+Umschalt+X/H`, `Tab`/`Umschalt+Tab`) ersetzt (`notes_markdown.py`, `notes_workspace.py`, `theme.py`, `contactsNotesUtils.ts`, `NotesWorkspace.tsx`).
+
 ## [1.28.3] - 2027-01-01
 
 ### Geändert

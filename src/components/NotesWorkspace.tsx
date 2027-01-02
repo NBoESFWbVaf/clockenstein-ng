@@ -1,15 +1,52 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Asterisk,
+  Bold,
   BookOpen,
   CalendarDays,
+  Check,
   CheckSquare,
+  ChevronDown,
+  ChevronsUpDown,
+  Code,
+  Columns2,
+  Copy,
   Download,
+  Eye,
   FilePlus2,
+  Flame,
+  Heading,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
+  Highlighter,
+  Image as ImageIcon,
+  Info,
+  Italic,
+  Lightbulb,
+  Link2,
+  List,
+  ListOrdered,
+  ListTodo,
+  Minus,
+  PenLine,
   Pin,
+  Quote,
   RefreshCw,
   Search,
+  ShieldAlert,
+  SquareCode,
   Star,
+  Strikethrough,
+  Subscript,
+  Superscript,
+  Table as TableIcon,
   Trash2,
+  Underline,
   Upload,
   X,
 } from 'lucide-react';
@@ -19,9 +56,13 @@ import {
   countMarkdownWords,
   exportMarkdownNote,
   parseInlineTokens,
-  parseMarkdownBlocks,
+  parseMarkdownDocument,
   parseMarkdownNote,
   toggleMarkdownCheckboxAtLine,
+  type MarkdownBlock,
+  type MarkdownCalloutKind,
+  type MarkdownInlineToken,
+  type MarkdownParseContext,
 } from '../utils/contactsNotesUtils';
 
 export interface NotesWorkspaceHandle {
@@ -68,60 +109,457 @@ function downloadMarkdownFile(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-const SafeInlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
-  const tokens = useMemo(() => parseInlineTokens(text), [text]);
+const CALLOUT_META: Record<
+  MarkdownCalloutKind,
+  {
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    borderClass: string;
+    bgClass: string;
+    titleClass: string;
+  }
+> = {
+  note: {
+    label: 'Hinweis',
+    Icon: Info,
+    borderClass: 'border-sky-500/70',
+    bgClass: 'bg-sky-50/80 dark:bg-sky-950/35',
+    titleClass: 'text-sky-700 dark:text-sky-300',
+  },
+  tip: {
+    label: 'Tipp',
+    Icon: Lightbulb,
+    borderClass: 'border-[#1E8E5A]',
+    bgClass: 'bg-emerald-50/80 dark:bg-emerald-950/35',
+    titleClass: 'text-emerald-700 dark:text-emerald-300',
+  },
+  important: {
+    label: 'Wichtig',
+    Icon: ShieldAlert,
+    borderClass: 'border-violet-500/70',
+    bgClass: 'bg-violet-50/80 dark:bg-violet-950/35',
+    titleClass: 'text-violet-700 dark:text-violet-300',
+  },
+  warning: {
+    label: 'Warnung',
+    Icon: AlertTriangle,
+    borderClass: 'border-amber-500/80',
+    bgClass: 'bg-amber-50/80 dark:bg-amber-950/35',
+    titleClass: 'text-amber-700 dark:text-amber-300',
+  },
+  caution: {
+    label: 'Achtung',
+    Icon: Flame,
+    borderClass: 'border-red-500/80',
+    bgClass: 'bg-red-50/80 dark:bg-red-950/35',
+    titleClass: 'text-red-700 dark:text-red-300',
+  },
+};
+
+const RenderInlineTokens: React.FC<{ tokens: MarkdownInlineToken[] }> = ({ tokens }) => (
+  <>
+    {tokens.map((tok, idx) => {
+      if (tok.type === 'br') {
+        return <br key={idx} />;
+      }
+      if (tok.type === 'bold') {
+        return (
+          <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-100">
+            <RenderInlineTokens tokens={tok.children} />
+          </strong>
+        );
+      }
+      if (tok.type === 'italic') {
+        return (
+          <em key={idx} className="italic">
+            <RenderInlineTokens tokens={tok.children} />
+          </em>
+        );
+      }
+      if (tok.type === 'strike') {
+        return (
+          <del key={idx} className="line-through opacity-70">
+            <RenderInlineTokens tokens={tok.children} />
+          </del>
+        );
+      }
+      if (tok.type === 'underline') {
+        return (
+          <u key={idx} className="underline decoration-slate-500/80 underline-offset-2">
+            <RenderInlineTokens tokens={tok.children} />
+          </u>
+        );
+      }
+      if (tok.type === 'highlight') {
+        return (
+          <mark
+            key={idx}
+            className="rounded-xs bg-amber-200/80 px-1 py-0.5 text-slate-900 dark:bg-amber-400/25 dark:text-amber-100"
+          >
+            <RenderInlineTokens tokens={tok.children} />
+          </mark>
+        );
+      }
+      if (tok.type === 'sup') {
+        return (
+          <sup key={idx} className="text-[0.75em] leading-none">
+            <RenderInlineTokens tokens={tok.children} />
+          </sup>
+        );
+      }
+      if (tok.type === 'sub') {
+        return (
+          <sub key={idx} className="text-[0.75em] leading-none">
+            <RenderInlineTokens tokens={tok.children} />
+          </sub>
+        );
+      }
+      if (tok.type === 'code') {
+        return (
+          <code
+            key={idx}
+            className="rounded border border-slate-200 bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            {tok.value}
+          </code>
+        );
+      }
+      if (tok.type === 'kbd') {
+        return (
+          <kbd
+            key={idx}
+            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 shadow-[0_1px_0_rgba(0,0,0,0.08)] dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+          >
+            {tok.value}
+          </kbd>
+        );
+      }
+      if (tok.type === 'math') {
+        return (
+          <span
+            key={idx}
+            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12.5px] italic text-emerald-800 dark:bg-slate-800/80 dark:text-emerald-300"
+          >
+            {tok.value}
+          </span>
+        );
+      }
+      if (tok.type === 'footnote_ref') {
+        return (
+          <sup key={idx} className="ml-0.5 font-mono text-[10.5px] font-semibold text-[#1E8E5A] dark:text-emerald-400">
+            [{tok.index}]
+          </sup>
+        );
+      }
+      if (tok.type === 'image') {
+        return (
+          <img
+            key={idx}
+            src={tok.src}
+            alt={tok.alt}
+            title={tok.title || tok.alt}
+            loading="lazy"
+            className="my-1 inline-block max-h-48 rounded border border-slate-200 object-contain dark:border-slate-700"
+          />
+        );
+      }
+      if (tok.type === 'link') {
+        const isAnchor = tok.href.startsWith('#');
+        return (
+          <a
+            key={idx}
+            href={tok.href}
+            title={tok.title}
+            target={isAnchor ? undefined : '_blank'}
+            rel={isAnchor ? undefined : 'noopener noreferrer'}
+            className="text-[#1E8E5A] underline decoration-emerald-500/50 underline-offset-2 hover:text-[#18754A] dark:text-emerald-400 dark:hover:text-emerald-300"
+          >
+            <RenderInlineTokens tokens={tok.children} />
+          </a>
+        );
+      }
+      return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
+    })}
+  </>
+);
+
+const SafeInlineMarkdown: React.FC<{ text: string; context?: MarkdownParseContext }> = ({
+  text,
+  context,
+}) => {
+  const tokens = useMemo(() => parseInlineTokens(text, context), [text, context]);
+  return <RenderInlineTokens tokens={tokens} />;
+};
+
+const CodeBlockPreview: React.FC<{ language: string; code: string }> = ({ language, code }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
   return (
-    <>
-      {tokens.map((tok, idx) => {
-        if (tok.type === 'bold') {
-          return (
-            <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-100">
-              {tok.value}
-            </strong>
-          );
-        }
-        if (tok.type === 'italic') {
-          return (
-            <em key={idx} className="italic">
-              {tok.value}
-            </em>
-          );
-        }
-        if (tok.type === 'strike') {
-          return (
-            <del key={idx} className="line-through opacity-70">
-              {tok.value}
-            </del>
-          );
-        }
-        if (tok.type === 'code') {
-          return (
-            <code
-              key={idx}
-              className="rounded border border-slate-200 bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {tok.value}
-            </code>
-          );
-        }
-        if (tok.type === 'link') {
-          return (
-            <a
-              key={idx}
-              href={tok.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#1E8E5A] underline decoration-emerald-500/50 underline-offset-2 hover:text-[#18754A]"
-            >
-              {tok.label}
-            </a>
-          );
-        }
-        return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
-      })}
-    </>
+    <div className="overflow-hidden rounded-md border border-slate-200 bg-slate-100/90 dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-200/50 px-3 py-1 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+        <span className="font-mono uppercase tracking-wide">{language || 'Code'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          title="Code kopieren"
+        >
+          {copied ? <Check className="h-3 w-3 text-[#1E8E5A]" /> : <Copy className="h-3 w-3" />}
+          {copied ? 'Kopiert' : 'Kopieren'}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-slate-800 dark:text-slate-200">
+        <code>{code}</code>
+      </pre>
+    </div>
   );
 };
+
+const MarkdownBlocksView: React.FC<{
+  blocks: MarkdownBlock[];
+  context: MarkdownParseContext;
+  onToggleCheckbox: (lineIndex: number) => void;
+}> = ({ blocks, context, onToggleCheckbox }) => (
+  <div className="space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+    {blocks.map((block, idx) => {
+      const key = `${block.type}_${block.lineIndex}_${idx}`;
+
+      if (block.type === 'heading') {
+        const headingStyles: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
+          1: 'border-b border-slate-200 pb-1 pt-1 text-xl font-bold text-slate-900 dark:border-slate-800 dark:text-slate-100',
+          2: 'border-b border-slate-200/70 pb-0.5 pt-1.5 text-lg font-semibold text-slate-900 dark:border-slate-800/70 dark:text-slate-100',
+          3: 'pt-1 text-base font-semibold text-slate-900 dark:text-slate-100',
+          4: 'pt-1 text-sm font-semibold text-slate-900 dark:text-slate-100',
+          5: 'pt-0.5 text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300',
+          6: 'pt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400',
+        };
+        const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+        return (
+          <Tag key={key} id={block.slug || undefined} className={headingStyles[block.level]}>
+            <SafeInlineMarkdown text={block.text} context={context} />
+          </Tag>
+        );
+      }
+
+      if (block.type === 'checkbox') {
+        return (
+          <label
+            key={key}
+            style={{ paddingLeft: `${block.indent * 20 + 6}px` }}
+            className="flex cursor-pointer items-start gap-2.5 rounded py-1 pr-1.5 hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+          >
+            <input
+              type="checkbox"
+              checked={block.checked}
+              onChange={() => onToggleCheckbox(block.lineIndex)}
+              className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-[#1E8E5A] focus:ring-[#1E8E5A]"
+            />
+            <span
+              className={
+                block.checked
+                  ? 'text-slate-400 line-through dark:text-slate-500'
+                  : 'text-slate-800 dark:text-slate-200'
+              }
+            >
+              <SafeInlineMarkdown text={block.text} context={context} />
+            </span>
+          </label>
+        );
+      }
+
+      if (block.type === 'bullet') {
+        const marker = block.indent === 0 ? '•' : block.indent === 1 ? '◦' : '▪';
+        return (
+          <div
+            key={key}
+            style={{ paddingLeft: `${block.indent * 20 + 8}px` }}
+            className="flex items-start gap-2"
+          >
+            <span className="mt-0.5 shrink-0 text-slate-400 dark:text-slate-500">{marker}</span>
+            <span className="min-w-0 flex-1">
+              <SafeInlineMarkdown text={block.text} context={context} />
+            </span>
+          </div>
+        );
+      }
+
+      if (block.type === 'ordered') {
+        return (
+          <div
+            key={key}
+            style={{ paddingLeft: `${block.indent * 20 + 4}px` }}
+            className="flex items-start gap-2"
+          >
+            <span className="min-w-[1.35rem] shrink-0 text-right font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+              {block.number}.
+            </span>
+            <span className="min-w-0 flex-1">
+              <SafeInlineMarkdown text={block.text} context={context} />
+            </span>
+          </div>
+        );
+      }
+
+      if (block.type === 'callout') {
+        const meta = CALLOUT_META[block.kind];
+        const CalloutIcon = meta.Icon;
+        return (
+          <div
+            key={key}
+            className={`rounded-r-md border-l-[3px] px-3.5 py-2.5 ${meta.borderClass} ${meta.bgClass}`}
+          >
+            <div className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${meta.titleClass}`}>
+              <CalloutIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>{block.title || meta.label}</span>
+            </div>
+            {block.lines.length > 0 && (
+              <div className="space-y-1 text-sm text-slate-700 dark:text-slate-200">
+                {block.lines.map((ln, lIdx) => (
+                  <p key={lIdx}>
+                    <SafeInlineMarkdown text={ln} context={context} />
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      if (block.type === 'blockquote') {
+        return (
+          <blockquote
+            key={key}
+            style={{ marginLeft: `${Math.max(0, block.depth - 1) * 14}px` }}
+            className="space-y-1 rounded-r-md border-l-[3px] border-[#1E8E5A] bg-slate-100/70 px-3 py-2 text-sm italic text-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
+          >
+            {block.lines.map((ln, lIdx) => (
+              <p key={lIdx}>
+                <SafeInlineMarkdown text={ln} context={context} />
+              </p>
+            ))}
+          </blockquote>
+        );
+      }
+
+      if (block.type === 'table') {
+        const alignClass = (a: 'left' | 'center' | 'right') =>
+          a === 'center' ? 'text-center' : a === 'right' ? 'text-right' : 'text-left';
+        return (
+          <div
+            key={key}
+            className="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700"
+          >
+            <table className="w-full border-collapse text-xs">
+              <thead className="bg-slate-100/90 dark:bg-slate-800/80">
+                <tr>
+                  {block.headers.map((head, cIdx) => (
+                    <th
+                      key={cIdx}
+                      className={`border-b border-slate-200 px-3 py-2 font-semibold text-slate-800 dark:border-slate-700 dark:text-slate-100 ${alignClass(
+                        block.alignments[cIdx] ?? 'left'
+                      )}`}
+                    >
+                      <SafeInlineMarkdown text={head} context={context} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                {block.rows.map((row, rIdx) => (
+                  <tr
+                    key={rIdx}
+                    className="bg-white hover:bg-slate-50/90 dark:bg-slate-900/40 dark:hover:bg-slate-800/40"
+                  >
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className={`px-3 py-1.5 text-slate-700 dark:text-slate-200 ${alignClass(
+                          block.alignments[cIdx] ?? 'left'
+                        )}`}
+                      >
+                        <SafeInlineMarkdown text={cell} context={context} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      }
+
+      if (block.type === 'codeblock') {
+        return <CodeBlockPreview key={key} language={block.language} code={block.code} />;
+      }
+
+      if (block.type === 'mathblock') {
+        return (
+          <div
+            key={key}
+            className="overflow-x-auto rounded-md border border-slate-200 bg-slate-100/70 px-4 py-3 text-center font-mono text-xs italic text-emerald-800 dark:border-slate-700 dark:bg-slate-900/70 dark:text-emerald-300"
+          >
+            {block.code}
+          </div>
+        );
+      }
+
+      if (block.type === 'details') {
+        return (
+          <details
+            key={key}
+            className="rounded-md border border-slate-200 bg-white/80 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/50"
+          >
+            <summary className="cursor-pointer select-none text-sm font-medium text-slate-800 hover:text-[#1E8E5A] dark:text-slate-100 dark:hover:text-emerald-300">
+              <SafeInlineMarkdown text={block.summary} context={context} />
+            </summary>
+            <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+              <MarkdownBlocksView
+                blocks={block.blocks}
+                context={context}
+                onToggleCheckbox={onToggleCheckbox}
+              />
+            </div>
+          </details>
+        );
+      }
+
+      if (block.type === 'image') {
+        return (
+          <figure key={key} className="my-2">
+            <img
+              src={block.src}
+              alt={block.alt}
+              title={block.title || block.alt}
+              loading="lazy"
+              className="max-h-80 rounded-md border border-slate-200 object-contain dark:border-slate-700"
+            />
+            {(block.title || block.alt) && (
+              <figcaption className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {block.title || block.alt}
+              </figcaption>
+            )}
+          </figure>
+        );
+      }
+
+      if (block.type === 'hr') {
+        return <hr key={key} className="my-3 border-slate-200 dark:border-slate-800" />;
+      }
+
+      return (
+        <p key={key} className="whitespace-pre-wrap break-words">
+          <SafeInlineMarkdown text={block.text} context={context} />
+        </p>
+      );
+    })}
+  </div>
+);
 
 export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspaceProps>(({
   notes,
@@ -143,8 +581,22 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
   const [syncing, setSyncing] = useState(false);
   const [tagsDraft, setTagsDraft] = useState('');
 
+  const [headingMenuOpen, setHeadingMenuOpen] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const headingMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headingMenuOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (headingMenuRef.current && !headingMenuRef.current.contains(e.target as Node)) {
+        setHeadingMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [headingMenuOpen]);
 
   const ncSourcesCount = useMemo(
     () => sources.filter((s) => s.provider === 'nextcloud_notes').length,
@@ -199,9 +651,17 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
     return notes.find((n) => n.id === selectedId) ?? filteredNotes[0] ?? null;
   }, [filteredNotes, notes, selectedId]);
 
-  const previewBlocks = useMemo(
-    () => parseMarkdownBlocks(activeNote?.content ?? ''),
+  const parsedDoc = useMemo(
+    () => parseMarkdownDocument(activeNote?.content ?? ''),
     [activeNote?.content]
+  );
+
+  const mdContext = useMemo<MarkdownParseContext>(
+    () => ({
+      references: parsedDoc.references,
+      footnoteIndexById: parsedDoc.footnoteIndexById,
+    }),
+    [parsedDoc.footnoteIndexById, parsedDoc.references]
   );
 
   useEffect(() => {
@@ -251,23 +711,151 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
     handleCreateNew(true);
   };
 
-  const handleInsertSnippet = (snippet: string) => {
+  const applyEditorEdit = (nextContent: string, selStart: number, selEnd: number) => {
     if (!activeNote) return;
-    const el = textareaRef.current;
-    if (!el) {
-      onUpdateNote(activeNote.id, { content: `${activeNote.content}${snippet}` });
-      return;
-    }
-    const start = el.selectionStart ?? activeNote.content.length;
-    const end = el.selectionEnd ?? activeNote.content.length;
-    const nextContent =
-      activeNote.content.slice(0, start) + snippet + activeNote.content.slice(end);
     onUpdateNote(activeNote.id, { content: nextContent });
+    const el = textareaRef.current;
+    if (!el) return;
     window.requestAnimationFrame(() => {
       el.focus();
-      const cursor = start + snippet.length;
-      el.setSelectionRange(cursor, cursor);
+      el.setSelectionRange(selStart, selEnd);
     });
+  };
+
+  const handleWrapSelection = (before: string, after: string, placeholder: string) => {
+    if (!activeNote) return;
+    if (editorMode === 'preview') setEditorMode('split');
+    const el = textareaRef.current;
+    const text = activeNote.content;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const selected = text.slice(start, end);
+    const inner = selected || placeholder;
+    const nextContent = text.slice(0, start) + before + inner + after + text.slice(end);
+    const nextStart = start + before.length;
+    applyEditorEdit(nextContent, nextStart, nextStart + inner.length);
+  };
+
+  const handlePrefixLines = (prefix: string, placeholder: string, replaceHeading = false) => {
+    if (!activeNote) return;
+    if (editorMode === 'preview') setEditorMode('split');
+    const el = textareaRef.current;
+    const text = activeNote.content;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+
+    const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const nextNewline = text.indexOf('\n', end);
+    const lineEnd = nextNewline === -1 ? text.length : nextNewline;
+    const blockText = text.slice(lineStart, lineEnd);
+
+    if (!blockText.trim()) {
+      const inserted = `${prefix}${placeholder}`;
+      const nextContent = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+      applyEditorEdit(nextContent, lineStart + prefix.length, lineStart + inserted.length);
+      return;
+    }
+
+    const lines = blockText.split('\n');
+    const updated = lines
+      .map((ln, idx) => {
+        const cleaned = replaceHeading ? ln.replace(/^#{1,6}\s+/, '') : ln;
+        const effectivePrefix = prefix === '1. ' ? `${idx + 1}. ` : prefix;
+        return `${effectivePrefix}${cleaned}`;
+      })
+      .join('\n');
+    const nextContent = text.slice(0, lineStart) + updated + text.slice(lineEnd);
+    applyEditorEdit(nextContent, lineStart, lineStart + updated.length);
+  };
+
+  const handleInsertBlock = (blockSnippet: string) => {
+    if (!activeNote) return;
+    if (editorMode === 'preview') setEditorMode('split');
+    const el = textareaRef.current;
+    const text = activeNote.content;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const needsLead = start > 0 && text[start - 1] !== '\n' ? '\n\n' : start > 1 && text[start - 2] !== '\n' ? '\n' : '';
+    const needsTrail = end < text.length && text[end] !== '\n' ? '\n' : '';
+    const inserted = `${needsLead}${blockSnippet}${needsTrail}`;
+    const nextContent = text.slice(0, start) + inserted + text.slice(end);
+    const cursor = start + inserted.length;
+    applyEditorEdit(nextContent, cursor, cursor);
+  };
+
+  const handleInsertFootnote = () => {
+    if (!activeNote) return;
+    if (editorMode === 'preview') setEditorMode('split');
+    const nextNum = parsedDoc.footnotes.length + 1;
+    const el = textareaRef.current;
+    const text = activeNote.content;
+    const pos = el?.selectionEnd ?? text.length;
+    const marker = `[^${nextNum}]`;
+    const defLine = `\n\n[^${nextNum}]: Fußnotentext`;
+    const withMarker = text.slice(0, pos) + marker + text.slice(pos);
+    const nextContent = `${withMarker.trimEnd()}${defLine}\n`;
+    const defTextStart = nextContent.lastIndexOf('Fußnotentext');
+    applyEditorEdit(nextContent, defTextStart, defTextStart + 'Fußnotentext'.length);
+  };
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!activeNote) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && !e.shiftKey && key === 'b') {
+      e.preventDefault();
+      handleWrapSelection('**', '**', 'Fett');
+      return;
+    }
+    if (mod && !e.shiftKey && key === 'i') {
+      e.preventDefault();
+      handleWrapSelection('*', '*', 'Kursiv');
+      return;
+    }
+    if (mod && !e.shiftKey && key === 'u') {
+      e.preventDefault();
+      handleWrapSelection('<u>', '</u>', 'Unterstrichen');
+      return;
+    }
+    if (mod && !e.shiftKey && key === 'k') {
+      e.preventDefault();
+      handleWrapSelection('[', '](https://)', 'Linktext');
+      return;
+    }
+    if (mod && !e.shiftKey && key === 'e') {
+      e.preventDefault();
+      handleWrapSelection('`', '`', 'code');
+      return;
+    }
+    if (mod && e.shiftKey && key === 'x') {
+      e.preventDefault();
+      handleWrapSelection('~~', '~~', 'Durchgestrichen');
+      return;
+    }
+    if (mod && e.shiftKey && key === 'h') {
+      e.preventDefault();
+      handleWrapSelection('==', '==', 'Markiert');
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const text = activeNote.content;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const nextNl = text.indexOf('\n', end);
+      const lineEnd = nextNl === -1 ? text.length : nextNl;
+      const segment = text.slice(lineStart, lineEnd);
+      const lines = segment.split('\n');
+      const updated = e.shiftKey
+        ? lines.map((ln) => ln.replace(/^ {1,2}|\t/, '')).join('\n')
+        : lines.map((ln) => `  ${ln}`).join('\n');
+      const nextContent = text.slice(0, lineStart) + updated + text.slice(lineEnd);
+      const delta = updated.length - segment.length;
+      applyEditorEdit(nextContent, Math.max(lineStart, start + (e.shiftKey ? -2 : 2)), Math.max(lineStart, end + delta));
+    }
   };
 
   const handleToggleCheckbox = (lineIndex: number) => {
@@ -680,25 +1268,168 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                 </div>
               </div>
 
-              {/* Formatierungs- & Ansichtsleiste */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-5 py-2 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="flex flex-wrap items-center gap-1">
-                  {[
-                    { label: 'H2', snippet: '\n## Überschrift\n' },
-                    { label: 'Fett', snippet: '**Text**' },
-                    { label: 'Kursiv', snippet: '*Text*' },
-                    { label: 'Checkliste', snippet: '\n- [ ] Aufgabe' },
-                    { label: 'Liste', snippet: '\n- Punkt' },
-                    { label: 'Zitat', snippet: '\n> Hinweis' },
-                    { label: 'Code', snippet: '`code`' },
-                  ].map((item) => (
+              {/* Formatierungs- & Ansichtsleiste (Modernes Lucide-Iconset, Nextcloud-Markdown) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/75 px-4 py-1.5 dark:border-slate-800 dark:bg-slate-950/70">
+                <div className="flex flex-wrap items-center gap-0.5">
+                  {/* Überschriften H1–H6 */}
+                  <div ref={headingMenuRef} className="relative">
                     <button
-                      key={item.label}
                       type="button"
-                      onClick={() => handleInsertSnippet(item.snippet)}
-                      className="rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      onClick={() => setHeadingMenuOpen((prev) => !prev)}
+                      title="Überschrift (H1–H6)"
+                      aria-label="Überschrift auswählen"
+                      className={`inline-flex h-7 items-center gap-0.5 rounded px-1.5 text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 ${
+                        headingMenuOpen ? 'bg-slate-200/80 text-slate-900 dark:bg-slate-800 dark:text-slate-100' : ''
+                      }`}
                     >
-                      {item.label}
+                      <Heading className="h-4 w-4" strokeWidth={1.9} />
+                      <ChevronDown className="h-3 w-3 opacity-70" />
+                    </button>
+                    {headingMenuOpen && (
+                      <div className="absolute left-0 top-full z-30 mt-1 w-44 rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                        {(
+                          [
+                            { level: 1, label: 'Überschrift 1', Icon: Heading1, textCls: 'text-sm font-bold' },
+                            { level: 2, label: 'Überschrift 2', Icon: Heading2, textCls: 'text-[13px] font-semibold' },
+                            { level: 3, label: 'Überschrift 3', Icon: Heading3, textCls: 'text-xs font-semibold' },
+                            { level: 4, label: 'Überschrift 4', Icon: Heading4, textCls: 'text-xs font-medium' },
+                            { level: 5, label: 'Überschrift 5', Icon: Heading5, textCls: 'text-[11px] font-medium' },
+                            { level: 6, label: 'Überschrift 6', Icon: Heading6, textCls: 'text-[11px] text-slate-500 dark:text-slate-400' },
+                          ] as const
+                        ).map(({ level, label, Icon, textCls }) => (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() => {
+                              setHeadingMenuOpen(false);
+                              handlePrefixLines(`${'#'.repeat(level)} `, label, true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-slate-700 hover:bg-emerald-50 hover:text-[#1E8E5A] dark:text-slate-200 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                          >
+                            <Icon className="h-4 w-4 shrink-0 opacity-75" strokeWidth={1.85} />
+                            <span className={textCls}>{label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
+                  {/* Textformatierung */}
+                  {(
+                    [
+                      { id: 'bold', title: 'Fett (Strg+B)', Icon: Bold, run: () => handleWrapSelection('**', '**', 'Fett') },
+                      { id: 'italic', title: 'Kursiv (Strg+I)', Icon: Italic, run: () => handleWrapSelection('*', '*', 'Kursiv') },
+                      { id: 'underline', title: 'Unterstrichen (Strg+U)', Icon: Underline, run: () => handleWrapSelection('<u>', '</u>', 'Unterstrichen') },
+                      { id: 'strike', title: 'Durchgestrichen (Strg+Umschalt+X)', Icon: Strikethrough, run: () => handleWrapSelection('~~', '~~', 'Durchgestrichen') },
+                      { id: 'mark', title: 'Hervorheben / Markieren (Strg+Umschalt+H)', Icon: Highlighter, run: () => handleWrapSelection('==', '==', 'Markiert') },
+                      { id: 'sup', title: 'Hochgestellt (^…^)', Icon: Superscript, run: () => handleWrapSelection('^', '^', '2') },
+                      { id: 'sub', title: 'Tiefgestellt (~…~)', Icon: Subscript, run: () => handleWrapSelection('~', '~', '2') },
+                    ] as const
+                  ).map(({ id, title, Icon, run }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={run}
+                      title={title}
+                      aria-label={title}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                    </button>
+                  ))}
+
+                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
+                  {/* Listen & Checklisten */}
+                  {(
+                    [
+                      { id: 'checklist', title: 'Checkliste / Aufgabe', Icon: ListTodo, run: () => handlePrefixLines('- [ ] ', 'Aufgabe') },
+                      { id: 'ul', title: 'Aufzählungsliste', Icon: List, run: () => handlePrefixLines('- ', 'Listenpunkt') },
+                      { id: 'ol', title: 'Nummerierte Liste', Icon: ListOrdered, run: () => handlePrefixLines('1. ', 'Punkt') },
+                    ] as const
+                  ).map(({ id, title, Icon, run }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={run}
+                      title={title}
+                      aria-label={title}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                    </button>
+                  ))}
+
+                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
+                  {/* Blöcke & Struktur */}
+                  {(
+                    [
+                      { id: 'quote', title: 'Zitat', Icon: Quote, run: () => handlePrefixLines('> ', 'Zitat') },
+                      {
+                        id: 'callout',
+                        title: 'Hinweis-Box (Callout)',
+                        Icon: Info,
+                        run: () => handleInsertBlock('> [!NOTE]\n> Wichtiger Hinweis'),
+                      },
+                      { id: 'code', title: 'Inline-Code (Strg+E)', Icon: Code, run: () => handleWrapSelection('`', '`', 'code') },
+                      {
+                        id: 'codeblock',
+                        title: 'Codeblock',
+                        Icon: SquareCode,
+                        run: () => handleInsertBlock('```txt\nCode hier einfügen\n```'),
+                      },
+                      {
+                        id: 'table',
+                        title: 'Tabelle einfügen',
+                        Icon: TableIcon,
+                        run: () =>
+                          handleInsertBlock(
+                            '| Spalte 1 | Spalte 2 | Spalte 3 |\n| --- | :---: | ---: |\n| Wert A | Wert B | 100 |\n| Wert C | Wert D | 200 |'
+                          ),
+                      },
+                      { id: 'hr', title: 'Trennlinie', Icon: Minus, run: () => handleInsertBlock('---') },
+                      {
+                        id: 'details',
+                        title: 'Klappbereich (<details>)',
+                        Icon: ChevronsUpDown,
+                        run: () => handleInsertBlock('<details>\n<summary>Mehr anzeigen</summary>\n\nVerborgener Inhalt\n</details>'),
+                      },
+                    ] as const
+                  ).map(({ id, title, Icon, run }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={run}
+                      title={title}
+                      aria-label={title}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
+                    </button>
+                  ))}
+
+                  <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
+                  {/* Links, Bilder & Fußnoten */}
+                  {(
+                    [
+                      { id: 'link', title: 'Link einfügen (Strg+K)', Icon: Link2, run: () => handleWrapSelection('[', '](https://)', 'Linktext') },
+                      { id: 'image', title: 'Bild einfügen', Icon: ImageIcon, run: () => handleWrapSelection('![', '](https://)', 'Bildbeschreibung') },
+                      { id: 'footnote', title: 'Fußnote einfügen', Icon: Asterisk, run: handleInsertFootnote },
+                    ] as const
+                  ).map(({ id, title, Icon, run }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={run}
+                      title={title}
+                      aria-label={title}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      <Icon className="h-[15px] w-[15px]" strokeWidth={1.85} />
                     </button>
                   ))}
                 </div>
@@ -706,21 +1437,22 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                 <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
                   {(
                     [
-                      ['write', 'Schreiben'],
-                      ['split', 'Geteilt'],
-                      ['preview', 'Vorschau'],
-                    ] as Array<[EditorMode, string]>
-                  ).map(([mode, label]) => (
+                      ['write', 'Schreiben', PenLine],
+                      ['split', 'Geteilt', Columns2],
+                      ['preview', 'Vorschau', Eye],
+                    ] as Array<[EditorMode, string, React.ComponentType<{ className?: string }>]>
+                  ).map(([mode, label, ModeIcon]) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => setEditorMode(mode)}
-                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                         editorMode === mode
                           ? 'bg-[#1E8E5A] text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                       }`}
                     >
+                      <ModeIcon className="h-3.5 w-3.5" />
                       {label}
                     </button>
                   ))}
@@ -738,7 +1470,8 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
                     ref={textareaRef}
                     value={activeNote.content}
                     onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
-                    placeholder="Markdown schreiben… (z. B. - [ ] Checklisten-Eintrag)"
+                    onKeyDown={handleEditorKeyDown}
+                    placeholder="Markdown schreiben… (Tabellen, Checklisten, Callouts, Codeblöcke, Fußnoten, Strg+B/I/K)"
                     className={`min-h-[260px] w-full resize-none bg-white p-5 font-mono text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
                       editorMode === 'split'
                         ? 'border-b border-slate-200 lg:border-b-0 lg:border-r dark:border-slate-800'
@@ -749,131 +1482,37 @@ export const NotesWorkspace = forwardRef<NotesWorkspaceHandle, NotesWorkspacePro
 
                 {editorMode !== 'write' && (
                   <div className="min-h-0 overflow-y-auto bg-slate-50/40 p-5 dark:bg-slate-950/30">
-                    {previewBlocks.length === 0 ? (
+                    {parsedDoc.blocks.length === 0 && parsedDoc.footnotes.length === 0 ? (
                       <p className="text-xs text-slate-400 dark:text-slate-500">
-                        Noch kein Inhalt – schreiben Sie links Markdown oder fügen Sie eine
-                        Checkliste ein.
+                        Noch kein Inhalt – schreiben Sie links Markdown oder nutzen Sie die
+                        Formatierungsleiste oben.
                       </p>
                     ) : (
-                      <div className="space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                        {previewBlocks.map((block) => {
-                          if (block.type === 'heading') {
-                            if (block.level === 1) {
-                              return (
-                                <h1
-                                  key={block.lineIndex}
-                                  className="pt-1 text-xl font-semibold text-slate-900 dark:text-slate-100"
-                                >
-                                  <SafeInlineMarkdown text={block.text} />
-                                </h1>
-                              );
-                            }
-                            if (block.level === 2) {
-                              return (
-                                <h2
-                                  key={block.lineIndex}
-                                  className="pt-1 text-base font-semibold text-slate-900 dark:text-slate-100"
-                                >
-                                  <SafeInlineMarkdown text={block.text} />
-                                </h2>
-                              );
-                            }
-                            return (
-                              <h3
-                                key={block.lineIndex}
-                                className="pt-1 text-sm font-semibold text-slate-900 dark:text-slate-100"
-                              >
-                                <SafeInlineMarkdown text={block.text} />
-                              </h3>
-                            );
-                          }
-
-                          if (block.type === 'checkbox') {
-                            return (
-                              <label
-                                key={block.lineIndex}
-                                className="flex cursor-pointer items-start gap-2.5 rounded px-1.5 py-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={block.checked}
-                                  onChange={() => handleToggleCheckbox(block.lineIndex)}
-                                  className="mt-1 h-4 w-4 rounded border-slate-300 text-[#1E8E5A] focus:ring-[#1E8E5A]"
-                                />
-                                <span
-                                  className={
-                                    block.checked
-                                      ? 'text-slate-400 line-through dark:text-slate-500'
-                                      : 'text-slate-800 dark:text-slate-200'
-                                  }
-                                >
-                                  <SafeInlineMarkdown text={block.text} />
-                                </span>
-                              </label>
-                            );
-                          }
-
-                          if (block.type === 'bullet') {
-                            return (
-                              <div key={block.lineIndex} className="flex items-start gap-2 pl-2">
-                                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" />
-                                <span>
-                                  <SafeInlineMarkdown text={block.text} />
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          if (block.type === 'ordered') {
-                            return (
-                              <div key={block.lineIndex} className="flex items-start gap-2 pl-1">
-                                <span className="min-w-[1.25rem] font-mono text-xs tabular-nums text-slate-500">
-                                  {block.number}.
-                                </span>
-                                <span>
-                                  <SafeInlineMarkdown text={block.text} />
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          if (block.type === 'blockquote') {
-                            return (
-                              <blockquote
-                                key={block.lineIndex}
-                                className="border-l-2 border-[#1E8E5A] bg-slate-100/70 px-3 py-1.5 text-sm italic text-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
-                              >
-                                <SafeInlineMarkdown text={block.text} />
-                              </blockquote>
-                            );
-                          }
-
-                          if (block.type === 'codeblock') {
-                            return (
-                              <pre
-                                key={block.lineIndex}
-                                className="overflow-x-auto rounded-md border border-slate-200 bg-slate-100 p-3 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                              >
-                                <code>{block.code}</code>
-                              </pre>
-                            );
-                          }
-
-                          if (block.type === 'hr') {
-                            return (
-                              <hr
-                                key={block.lineIndex}
-                                className="my-3 border-slate-200 dark:border-slate-800"
-                              />
-                            );
-                          }
-
-                          return (
-                            <p key={block.lineIndex}>
-                              <SafeInlineMarkdown text={block.text} />
-                            </p>
-                          );
-                        })}
+                      <div className="space-y-4">
+                        <MarkdownBlocksView
+                          blocks={parsedDoc.blocks}
+                          context={mdContext}
+                          onToggleCheckbox={handleToggleCheckbox}
+                        />
+                        {parsedDoc.footnotes.length > 0 && (
+                          <div className="mt-5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                              Fußnoten
+                            </div>
+                            <ol className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                              {parsedDoc.footnotes.map((fn) => (
+                                <li key={fn.id} className="flex items-start gap-2">
+                                  <span className="font-mono font-semibold text-[#1E8E5A] dark:text-emerald-400">
+                                    [{fn.index}]
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <SafeInlineMarkdown text={fn.text} context={mdContext} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
